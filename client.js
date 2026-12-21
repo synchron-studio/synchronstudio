@@ -5,7 +5,7 @@
    Modus B: Realtime (eigene Videos ohne Timings)
    ═══════════════════════════════════════════════════════════════ */
 
-const APP_VERSION = "9.30.0";
+const APP_VERSION = "9.31.0";
 
 // Letzte Fehler & Warnungen für „🐞 Problem melden“ mitschreiben — bleibt nur im Speicher
 // dieses Browsers, verschickt wird nichts automatisch.
@@ -851,6 +851,27 @@ document.body.insertAdjacentHTML("beforeend",
    </div>`);
 
 const PATCH_NOTES = [
+  { v: "9.31.0", items: [
+    "🍿 Premiere startet bei allen gleichzeitig: bei Mitspielern lief der Film schon während des 3-2-1-Countdowns los und begann danach noch einmal",
+    "🔁 Bessern zwei Leute gleichzeitig Lines nach, wird keiner mehr aus der Kabine geworfen, sobald der andere fertig ist",
+    "🎬 Startet der Host, während jemand noch nachbessert, kommt derjenige sauber mit in die Premiere",
+    "🔇 „Nochmal ansehen“ läuft nicht mehr im Hintergrund in Lobby und Kabine weiter, wenn der Host weiterschaltet",
+    "▶ Take anhören: schnelles Mehrfachklicken spielt ihn nicht mehr mehrmals übereinander",
+    "🎭 Editor: Klick auf eine Figur macht sie zur Sprecherin der Zeile — vorher landete die Line im Export weiter bei der alten Rolle (Strg-Klick = zusätzliche Sprecherin)",
+    "⏱ Editor: mit den Start-Knöpfen verschobene Lines werden auch so exportiert; die Szenen-ID kommt automatisch aus dem Titel",
+    "🖼 Editor: neues Figurenbild wird wirklich exportiert, keine Fragen mehr nach Dateien, die es nie gab, automatische Standbilder kommen nach dem Öffnen wieder",
+    "🗑 Editor: Projekt löschen fragt vorher nach, entfernte Tonspuren bleiben weg, doppelte Figurennamen werden verhindert, Strg+S teilt keine Lines mehr"
+  ], itemsEn: [
+    "🍿 The premiere starts for everyone at once: for guests the film already began during the 3-2-1 countdown and then started again",
+    "🔁 When two people fix lines at the same time, nobody gets thrown out of the booth once the other one finishes",
+    "🎬 If the host starts while someone is still fixing a line, that player joins the premiere cleanly",
+    "🔇 A replay no longer keeps running in the background in lobby and booth when the host moves on",
+    "▶ Listening to a take: clicking quickly no longer plays it several times on top of itself",
+    "🎭 Editor: clicking a character makes it the speaker of the line — before, the export kept the old role (Ctrl+click = additional speaker)",
+    "⏱ Editor: lines moved with the start buttons are exported that way too; the scene ID comes from the title automatically",
+    "🖼 Editor: a new character picture is really exported, no more questions about files that never existed, automatic stills come back after reopening",
+    "🗑 Editor: deleting a project asks first, removed audio tracks stay removed, duplicate character names are prevented, Ctrl+S no longer splits lines"
+  ] },
   { v: "9.30.0", items: [
     "🔍 Großer Projekt-Check: jede Zeile Code durchgesehen, alles automatisch geprüft (Buttons, Übersetzungen, alle 148 Szenen und ihre Dateien)",
     "🔁 Wer zwei Rollen spricht, kann jetzt auch die Lines der zweiten Rolle nach dem Abgeben neu aufnehmen (vorher nur die der ersten)",
@@ -3886,6 +3907,8 @@ show = function(id) {
   _origShow(id);
   // Vorschau aus der Lobby weiterlaufen lassen = Geister-Ton in Booth/Premiere
   if (id !== "scr-lobby") stopLobbyPreview();
+  // Siegerehrung: Wiederholung stoppen, aber ein laufendes Video-Speichern nicht abbrechen
+  if (id === "scr-final" && $("dl-progress")?.style.display === "none") stopPremPlayback();
   updateLobbyMusic();
   if (id === "scr-lobby" || id === "scr-wait") { startTipRotation(); renderSettingsView(); } else clearInterval(tipTimer);
   // Ingame (Booth/Aufnahme) ruhig halten: keine Ablenkung
@@ -4502,6 +4525,7 @@ let premiereLocked = false;   // true sobald die Premiere offiziell abgespielt w
 let pendingPremGo = false;    // premGo kam, Mix war aber noch nicht fertig
 let myPremLocalReady = false; // dieser Client hat loadMix + Video-Puffer fertig
 let premGoRetryTimer = null;
+let premStartLaeuft = -1;     // mixLoadToken des Starts, der gerade läuft (Countdown bis Video spielt), sonst -1
 
 
 // ═════════════════════════════════════════════════════════════
@@ -9318,24 +9342,25 @@ async function onLineRecorded() {
   }
 }
 
-let previewSrc = null;
+let previewSrc = null, previewToken = 0;
 $("btn-line-play").onclick = async () => {
   const l = myLines[curLine];
   if (!l || !takes[l.idx] || takes[l.idx] === "SKIP") return;
   if (previewSrc) { try { previewSrc.stop(); } catch {} previewSrc = null; }
+  const token = ++previewToken;   // schnelles Mehrfachklicken spielte den Take mehrmals übereinander
   try {
     const ctx = getCtx();
     const rawBuf = await ctx.decodeAudioData(await toArrayBuffer(takes[l.idx]));
-    if (myLines[curLine] !== l) return;   // inzwischen andere Line
+    if (token !== previewToken || recording || recBusy || myLines[curLine] !== l) return;   // inzwischen andere Line
     const effRole = myEffectiveRole(l);
     const buf = processTakeBuffer(ctx, rawBuf, micSettings.gate, effRole.effect, effRole.fxAmount);   // Gate + ggf. Studio-Aufbereitung
     // Videobild läuft synchron mit (leise), kein Standbild mehr
     const v = $("booth-video");
     v.pause(); v.currentTime = l.t; v.volume = boothVol * 0.6; v.playbackRate = 1;
     await v.play().catch(() => {});   // Bild ist nur Beiwerk — der Take soll trotzdem hörbar sein
-    if (myLines[curLine] !== l) return;
+    if (token !== previewToken || recording || recBusy || myLines[curLine] !== l) return;
     await prepareFxTrim(buf, effRole);
-    if (myLines[curLine] !== l) return;
+    if (token !== previewToken || recording || recBusy || myLines[curLine] !== l) return;
     const src = ctx.createBufferSource();
     src.buffer = buf;
     src.playbackRate.value = effectPitch(effRole.effect);
@@ -10790,6 +10815,7 @@ $("btn-back-lobby").onclick = () => {
   backToLobby();
 };
 function backToLobby(keepMatch) {
+  stopPremPlayback();
   exitCinemaMode();
   resetTeamRound();
   nextRoundArmed = false;
@@ -10797,7 +10823,7 @@ function backToLobby(keepMatch) {
   if (!keepMatch) { match.round = 1; match.totals = {}; match.buddyGivers = {}; myBuddyUsed = false; }
   players.forEach(p => { p.ready = false; p.done = 0; p.total = 0; p.prem = false; p.premPct = 0; });
   mixItems = []; collected.clear(); collectedOuttakes.clear(); takes = {}; outtakes = []; meineAbgaben = []; outtakesCache = null;
-  finalTracksData = null; premiereLocked = false; redoMode = null; premWatched = false;
+  finalTracksData = null; premiereLocked = false; pendingPremGo = false; redoMode = null; premWatched = false;
   clearTimeout(outtakesPrecacheTimer); outtakesPrecacheTimer = null;
   resetPremPlayerGains();
   pendingRate = false; rateSent = false; ratingDone = false; allRatings.clear(); myStars = {}; myBuddy = null;
@@ -11841,11 +11867,15 @@ function renderRedoPanel(containerId) {
 
 // ── Host: patcht einen einzelnen Take in den bestehenden Mix und verteilt neu ──
 async function applyTrackUpdate(role, lineIdx, startAt, rawBuf, effect, gate, boost, fxAmount, pan) {
-  if (!finalTracksData) return;
+  if (premiereLocked) return;   // Premiere läuft schon — ein neuer Mix würde sie bei allen abbrechen
   try {
-    const ctx = getCtx();
     const ab = await toArrayBuffer(rawBuf);
     const entry = { startAt, idx: lineIdx, buf: ab, effect, gate, boost, fxAmount, pan };
+    if (premiereLocked) return;
+    if (!finalTracksData) {   // Mix noch nicht gebaut: in der gesammelten Spur austauschen, sonst ging der Take verloren
+      if (collected.has(role)) collected.set(role, [...collected.get(role).filter(it => it.idx !== lineIdx), entry]);
+      return;
+    }
     finalTracksData = finalTracksData.map(track => {
       if (track.role !== role) return track;
       const items = track.items.filter(it => it.idx !== lineIdx);
@@ -12753,7 +12783,9 @@ async function loadMix(data, metaMsg) {
   if (metaMsg) attachMetaToTracks(data, metaMsg);
   applyLocalLineMeta(data);
   if (metaMsg && metaMsg.playerGains) ingestPremPlayerGains(metaMsg.playerGains);
-  show("scr-playback");
+  // Bessert gerade selbst eine Line nach? Dann im Hintergrund laden statt aus der Kabine zu werfen
+  if (redoMode !== null) redoReturnScreen = "scr-playback";
+  else show("scr-playback");
   exitCinemaMode();
   status("play-status", tt("Decoding tracks …", "Dekodiere Spuren …"));
   invalidatePremCache();
@@ -13422,6 +13454,14 @@ function premStart(opts) {
     });
   } catch {}
   pendingPremGo = false;
+  if (redoMode !== null) {   // noch beim Nachbessern → zurück zur Premiere, statt sie unsichtbar laufen zu lassen
+    stopSceneRecordings();
+    redoMode = null;
+    cancelAnimationFrame(vizRAF);
+    try { $("booth-video").pause(); } catch {}
+    show("scr-playback");
+    showToast(tt("🍿 The premiere is starting — your old take stays in.", "🍿 Die Premiere startet — dein alter Take bleibt drin."), "join");
+  }
   myPremLocalReady = myPremLocalReady || mixItems.length > 0;
   premiereLocked = true;
   premPaused = false;
@@ -13436,14 +13476,23 @@ function premStart(opts) {
   enterCinemaMode();
   // Zahlen-Countdown — weiße Balken nur in der Booth, nie hier
   // Rejoin mitten in der Premiere: ohne Countdown sofort starten
-  if (opts && opts.skipCountdown) playMix(false);
-  else countdown({ wipe: false }).then(() => playMix(false));
+  const token = premStartLaeuft = mixLoadToken;
+  const fertig = () => { if (premStartLaeuft === token) premStartLaeuft = -1; };
+  if (opts && opts.skipCountdown) playMix(false).finally(fertig);
+  else countdown({ wipe: false }).then(() => {
+    // Während des Countdowns zurück in die Lobby / neuer Mix? Dann nicht mehr losspielen
+    if (token !== mixLoadToken || !premiereLocked || !document.querySelector("#scr-playback.active")) return;
+    return playMix(false);
+  }).finally(fertig);
   if (isHost) broadcastState();
 }
 
 /** Gast: premGo reliable verarbeiten (auch wenn Mix noch lädt). */
 function onPremGoMsg(msg) {
   if (isHost) return;
+  // Die Wiederholungen des Hosts kommen schon während des Countdowns an — früher startete der
+  // Film beim Gast dadurch sofort und nach dem Countdown gleich noch einmal
+  if (premStartLaeuft !== -1 && premStartLaeuft === mixLoadToken) return;
   if (mixItems.length && $("play-video") && ($("play-video").src || sceneVideoSrc())) {
     if (premiereLocked && document.querySelector("#scr-playback.active") && !$("play-video").paused && !$("play-video").ended) {
       return; // läuft schon
@@ -13479,6 +13528,7 @@ function broadcastPremGoReliable() {
   clearTimeout(premGoRetryTimer);
   let n = 0;
   const tick = () => {
+    if (!premiereLocked) return;   // inzwischen zurück in der Lobby
     n++;
     broadcast({ t: "premGo", skipCountdown: true });
     broadcastState(); // premiereLocked mitschicken
@@ -14939,7 +14989,16 @@ $("btn-back").onclick = () => {
   if (!isHost) { sendHost({ t: "hostCmd", cmd: "backScene" }); return; }
   SFX.back(); scene = null; broadcast({ t: "again" }); resetForNewRound(); $("scene-card").style.display = "none";
 };
+/** Laufende Premiere/Wiederholung anhalten — sonst liefen Bild und Ton nach dem Weiterschalten
+ *  des Hosts unsichtbar in Lobby und Kabine weiter. */
+function stopPremPlayback() {
+  premSyncGen++; premStalled = false;
+  playNodes.forEach(n => { try { n.stop(); } catch {} });
+  playNodes = [];
+  try { $("play-video").pause(); } catch {}
+}
 function resetForNewRound() {
+  stopPremPlayback();
   resetTeamRound();
   nextRoundArmed = false;
   players.forEach(p => {
@@ -14957,7 +15016,7 @@ function resetForNewRound() {
   invalidatePremCache();
   clearSceneCaches();
   pendingPhaseRestore = null;
-  finalTracksData = null; premiereLocked = false; redoMode = null;
+  finalTracksData = null; premiereLocked = false; pendingPremGo = false; redoMode = null;
   // Booth-Anzeige und Vorhören nicht im Hintergrund weiterlaufen lassen
   try { cancelAnimationFrame(vizRAF); vizRAF = null; } catch {}
   try { if (origSrc) { origSrc.stop(); origSrc = null; } } catch {}

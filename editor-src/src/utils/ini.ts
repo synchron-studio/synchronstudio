@@ -45,7 +45,7 @@ preselected_dub_characters=${formatIniArray(preselected)}
  * Generate clip INI string (e.g., 01_buzz.ini)
  */
 export function generateClipIni(clip: TimelineClip, disableDubTimestamps?: boolean): string {
-  const caption = (clip.caption || '').replace(/\r?\n/g, ' ');
+  const caption = (clip.caption || clip.captionDe || '').replace(/\r?\n/g, ' ');
   const image = clip.imageFilename || 'default.png';
   const characters = clip.dubCharacters.length > 0 ? clip.dubCharacters : ['Unknown'];
 

@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { Character, TimelineClip } from '../types';
 import { applySmartQuotes, getSmartFilenameForCharacter } from '../utils/ini';
+import { toggleSpeaker } from '../utils/clipHelpers';
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
 
 interface ClipInspectorProps {
@@ -146,15 +147,9 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({
     onUpdateClip(selectedClip.id, { caption: newCaption });
   };
 
-  const handleToggleCharacter = (charName: string) => {
-    const current = selectedClip.dubCharacters;
-    let updated: string[];
-    if (current.includes(charName)) {
-      updated = current.filter((c) => c !== charName);
-    } else {
-      updated = [...current, charName];
-    }
-    
+  const handleToggleCharacter = (charName: string, addToOthers = false) => {
+    const updated = toggleSpeaker(selectedClip.dubCharacters, charName, addToOthers);
+
     const primaryCharName = updated[0];
     const primaryChar = characters.find((c) => c.name === primaryCharName);
     const autoImage = primaryChar
@@ -271,7 +266,8 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({
                   <button
                     key={c.id}
                     type="button"
-                    onClick={() => handleToggleCharacter(c.name)}
+                    onClick={(e) => handleToggleCharacter(c.name, e.ctrlKey || e.metaKey || e.shiftKey)}
+                    title="Click: this character speaks the line · Ctrl/Shift+click: add as another speaker"
                     className={`px-2 py-1 rounded-md text-[10px] font-bold flex items-center justify-between gap-1 border transition-all truncate cursor-pointer ${
                       isAssigned
                         ? 'text-white border-transparent'

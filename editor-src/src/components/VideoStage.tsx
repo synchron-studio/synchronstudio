@@ -85,7 +85,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
       resizeObserver.observe(captionRef.current);
     }
     return () => resizeObserver.disconnect();
-  }, [activeClip?.caption, localCaptionOffset]);
+  }, [activeClip?.caption, activeClip?.captionDe, localCaptionOffset]);
 
   const initialMeasure = useRef({
     containerWidth: 0,
@@ -447,7 +447,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
         )}
 
         {/* Subtitle / Caption Overlay (Bottom Center with Edge Snapping & Alignment) */}
-        {activeClip && activeClip.caption && (
+        {activeClip && (activeClip.caption || activeClip.captionDe) && (
           <div 
             className={`absolute inset-0 pointer-events-none flex px-4 overflow-hidden z-10 justify-center ${
               isUpperHalf ? 'items-start pt-[12px]' : 'items-end pb-[12px]'
@@ -481,7 +481,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
                     hasVideo ? 'cursor-ns-resize hover:border-amber-500/60 hover:bg-[#121214]/95' : 'cursor-default'
                   }`}
                 >
-                  {activeClip.caption}
+                  {activeClip.caption || activeClip.captionDe}
                 </span>
 
                 {/* Badge on bottom if top-anchored */}

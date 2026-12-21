@@ -321,7 +321,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
     clip: TimelineClip,
     type: 'move' | 'trim-start' | 'trim-end'
   ) => {
-    if (!hasVideo) return;
+    if (!hasVideo || e.button !== 0) return;   // Rechtsklick öffnet nur das Menü, zieht nichts
     e.stopPropagation();
     const isCtrl = e.ctrlKey || e.metaKey;
     const isShift = e.shiftKey;
@@ -435,7 +435,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
         const newStart = Number(Math.max(0, Math.min(initialClipEnd - 0.5, startSnap.time)).toFixed(3));
         const updatedDubTimestamps = disableDubTimestamps
           ? [newStart]
-          : initialDubTimestamps.map((ts) => Math.max(newStart, ts));
+          : initialDubTimestamps.map((ts) => (Math.abs(ts - initialClipStart) < 0.005 ? newStart : Math.max(newStart, ts)));
         onUpdateClip(draggingClipId, {
           startTime: newStart,
           dubTimestamps: updatedDubTimestamps,
@@ -769,7 +769,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
                 const leftPx = Math.round(clip.startTime * pixelsPerSecond);
                 const widthPx = Math.round(Math.max(20, (clip.endTime - clip.startTime) * pixelsPerSecond));
                 const isSelected = selectedClipIds.includes(clip.id) || clip.id === selectedClipId;
-                const primaryChar = characters.find((c) => clip.dubCharacters.includes(c.name));
+                const primaryChar = characters.find((c) => c.name === clip.dubCharacters[0]);
                 const clipColor = primaryChar?.color || '#3b82f6';
 
                 // Collision detection for lane stacking
@@ -814,7 +814,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
                       <Film className="w-3.5 h-3.5 shrink-0" style={{ color: clipColor }} />
                       <span className="font-sans font-bold tracking-wide truncate">{clip.filename}</span>
                       <span className="text-[10px] text-zinc-400 font-normal truncate">
-                        {clip.caption}
+                        {clip.caption || clip.captionDe}
                       </span>
                     </div>
 
@@ -877,7 +877,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
                   style={{ left: `${leftPx}px`, width: `${widthPx}px`, top: `${topPx}px` }}
                   className="absolute h-6 bg-amber-500/10 border border-amber-500/20 rounded text-[10px] text-amber-100 truncate px-2 flex items-center font-medium font-sans"
                 >
-                  {clip.caption}
+                  {clip.caption || clip.captionDe}
                 </div>
               );
             })}

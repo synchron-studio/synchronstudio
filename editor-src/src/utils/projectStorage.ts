@@ -44,6 +44,15 @@ export async function loadMediaFileFromStorage(projectId: string, type: MediaKin
   }
 }
 
+/** Eine einzelne Spur löschen (Papierkorb im Editor) — sonst war sie beim nächsten Öffnen wieder da. */
+export async function removeMediaFileFromStorage(projectId: string, type: MediaKind) {
+  try {
+    await mediaStorage.removeItem(`${projectId}_${type}`);
+  } catch (err) {
+    console.error(`Failed to remove ${type} from IndexedDB:`, err);
+  }
+}
+
 export async function deleteMediaFilesFromStorage(projectId: string) {
   try {
     await mediaStorage.removeItem(`${projectId}_video`);

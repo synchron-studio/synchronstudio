@@ -3,6 +3,7 @@ import { Character, MediaSource, PackInfo, TimelineClip } from '../types';
 import { parsePackInfoIni, parseClipIni } from './ini';
 import { createAvatarSvgDataUrl } from './sampleData';
 import { decodeAudioFile } from './audio';
+import { isAutoImageName } from './clipHelpers';
 
 const IMAGE_RE = /\.(png|jpe?g|webp|gif)$/i;
 const AUDIO_TYPES: Record<string, string> = { wav: 'audio/wav', mp3: 'audio/mpeg', ogg: 'audio/ogg', m4a: 'audio/mp4', opus: 'audio/ogg' };
@@ -147,7 +148,7 @@ export async function importDraftZip(file: File): Promise<DraftState> {
     if (parsed.clips) {
       parsed.clips.forEach((c: any) => {
         const clipImg = c.originalImageFilename || c.imageFilename;
-        if (clipImg && clipImg !== 'default.png' && !c.imageUrl) {
+        if (clipImg && !c.imageUrl && (c.originalImageFilename || !isAutoImageName(clipImg, c, characters))) {
           const imgName = clipImg.split(/[/\\]/).pop();
           if (imgName && !missingFiles.includes(imgName)) {
             missingFiles.push(imgName);
@@ -222,11 +223,11 @@ export async function importDraftZip(file: File): Promise<DraftState> {
       const keyName = cleanCharKey(char.name);
       // Nur den Dateinamen vergleichen, nicht den Ordner — Szenen-Exporte legen die
       // Bilder unter scenes/<id>/ ab, und dort wurden sie vorher nie gefunden.
-      const matchingKey = Object.keys(zip.files).find((k) => {
-        if (zip.files[k].dir || !IMAGE_RE.test(k)) return false;
-        const cleanK = cleanCharKey(baseNameOf(k).replace(IMAGE_RE, '').replace(/_avatar$/i, ''));
-        return !!cleanK && (cleanK === keyName || cleanK.startsWith(keyName) || keyName.startsWith(cleanK));
-      });
+      // Erst der genaue Name, dann ähnliche — sonst bekam „Goku“ das Bild von „Goku Black“.
+      const images = Object.keys(zip.files).filter((k) => !zip.files[k].dir && IMAGE_RE.test(k));
+      const keyOf = (k: string) => cleanCharKey(baseNameOf(k).replace(IMAGE_RE, '').replace(/_avatar$/i, ''));
+      const matchingKey = images.find((k) => !!keyName && keyOf(k) === keyName) ||
+        images.find((k) => !!keyName && !!keyOf(k) && (keyOf(k).startsWith(keyName) || keyName.startsWith(keyOf(k))));
       if (matchingKey) charZipFile = zip.file(matchingKey);
     }
 

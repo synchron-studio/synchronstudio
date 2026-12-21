@@ -37,6 +37,9 @@ function toPlainU8(data: Uint8Array | string): Uint8Array {
   return out;
 }
 
+/** blob:-Adressen gelten nur in diesem Browser-Tab — in einer Datei wären sie kaputte Bilder. */
+const noBlobUrl = (url?: string) => (url?.startsWith('blob:') ? undefined : url);
+
 function u8ToBlob(data: Uint8Array | string, type: string): Blob {
   return new Blob([toPlainU8(data)], { type });
 }
@@ -50,6 +53,13 @@ export function slugifySceneId(title: string, fallback = 'newscene'): string {
     .replace(/[^a-z0-9]/g, '')
     .slice(0, 40);
   return s || fallback;
+}
+
+/** Szenen-ID für den Export. „newscene“ ist nur der Startwert neuer Projekte und wird vom Import
+ *  abgelehnt — dann lieber aus dem Titel ableiten, den man oben im Editor eintippt. */
+export function effectiveSceneId(packInfo: PackInfo): string {
+  const own = packInfo.sceneId && packInfo.sceneId !== 'newscene' ? packInfo.sceneId : '';
+  return slugifySceneId(own || packInfo.title || 'scene');
 }
 
 function panForIndex(i: number, n: number): number {
@@ -255,6 +265,8 @@ export interface SynchronstudioExportResult {
   missingAudioLines: number;
   videoBytes?: number;
   silentLines?: number;
+  unassignedLines?: number;   // Zeilen ohne (noch vorhandene) Figur → landeten bei der ersten Rolle
+  fallbackRole?: string;
 }
 
 export async function exportSynchronstudioZip(
@@ -277,15 +289,18 @@ export async function exportSynchronstudioZip(
     onProgress?.({ status, percent: Math.min(100, maxP) });
   };
 
-  const sceneId = slugifySceneId(packInfo.sceneId || packInfo.title);
+  const sceneId = effectiveSceneId(packInfo);
   const title = (packInfo.title || sceneId).trim();
   const sorted = [...clips].sort((a, b) => a.startTime - b.startTime);
   const zip = new JSZip();
   let videoFailed = false;
   let oversize = false;
   let missingAudioLines = 0;
+  let unassignedLines = 0;
 
   if (!sorted.length) throw new Error('The timeline has no clips yet — add at least one line before exporting.');
+
+  if (!characters.length) throw new Error('There are no characters yet — create at least one character before exporting.');
 
   upd('Preparing…', 2);
   check();
@@ -326,8 +341,10 @@ export async function exportSynchronstudioZip(
     check();
     const clip = sorted[i];
     const n = String(i + 1).padStart(2, '0');
-    const who = clip.dubCharacters[0] || rolesSource[0]?.name || 'Role';
-    const rid = roleIndex.has(who) ? roleIndex.get(who)! : 0;
+    const speaker = clip.dubCharacters.find((n) => roleIndex.has(n));
+    if (!speaker) unassignedLines++;
+    const rid = speaker ? roleIndex.get(speaker)! : 0;
+    const who = rolesSource[rid].name;
     // Die Zeile beginnt da, wo der Clip beginnt — lag der Dub-Zeitpunkt später, wurde vorher der
     // Anfang der Stimme abgeschnitten (z. B. „Ta-“ von „Tanjiro“ fehlte im Original-Ton).
     const t = +Math.max(0, Math.min(clip.startTime, clip.dubTimestamps?.[0] ?? clip.startTime)).toFixed(3);
@@ -462,13 +479,13 @@ export async function exportSynchronstudioZip(
       '_draft_project.json',
       JSON.stringify(
         {
-          packInfo: { ...packInfo, sceneId, iconBlob: undefined, fillerImageBlob: undefined },
+          packInfo: { ...packInfo, sceneId, iconBlob: undefined, fillerImageBlob: undefined, iconUrl: noBlobUrl(packInfo.iconUrl), fillerImageUrl: noBlobUrl(packInfo.fillerImageUrl) },
           characters: characters.map((c) => ({
             ...c,
             avatarFile: undefined,
             avatarUrl: c.avatarUrl?.startsWith('blob:') ? undefined : c.avatarUrl,
           })),
-          clips: sorted.map((c) => ({ ...c, audioBlob: undefined })),
+          clips: sorted.map((c) => ({ ...c, audioBlob: undefined, imageUrl: noBlobUrl(c.imageUrl) })),
         },
         null,
         2
@@ -488,7 +505,7 @@ export async function exportSynchronstudioZip(
     );
     check();
     upd('Done!', 100);
-    return { archive, videoFailed, oversize, missingAudioLines, videoBytes: sceneMp4?.size, silentLines: lineAudioStats.silent };
+    return { archive, videoFailed, oversize, missingAudioLines, videoBytes: sceneMp4?.size, silentLines: lineAudioStats.silent, unassignedLines, fallbackRole: rolesSource[0].name };
   } catch (e: any) {
     if (e instanceof ExportCancelled) throw e;
     console.error('JSZip generateAsync failed', e);

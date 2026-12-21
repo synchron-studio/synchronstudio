@@ -13,7 +13,7 @@ interface CharacterManagerProps {
   onUpdateCharacter?: (charId: string, updatedChar: Character, oldCharName: string) => void;
   onRemoveCharacter: (id: string) => void;
   onTogglePreselected: (charName: string) => void;
-  onAssignToActiveClip?: (charName: string) => void;
+  onAssignToActiveClip?: (charName: string, addToOthers?: boolean) => void;
   setIsLoading?: (loading: boolean) => void;
   setLoadingMessage?: (msg: string) => void;
 }
@@ -114,9 +114,17 @@ export const CharacterManager: React.FC<CharacterManagerProps> = ({
     setEditAutoScreenshot(char.autoScreenshot || false);
   };
 
+  // Zeilen gehören über den NAMEN zu einer Figur — zwei gleiche Namen würden im Export zu einer Rolle verschmelzen
+  const nameTaken = (name: string, ownId?: string) => {
+    const key = name.trim().toLowerCase();
+    if (!characters.some((c) => c.id !== ownId && c.name.trim().toLowerCase() === key)) return false;
+    alert(`There is already a character called “${name.trim()}”. Please use a different name.`);
+    return true;
+  };
+
   const handleSaveEdit = (e: React.FormEvent, char: Character) => {
     e.preventDefault();
-    if (!editName.trim()) return;
+    if (!editName.trim() || nameTaken(editName, char.id)) return;
 
     const safeName = editName.trim().toLowerCase().replace(/[^a-z0-9]/gi, '_');
     const ext = editAvatarFilename ? (editAvatarFilename.split('.').pop() || 'png') : (char.avatarFilename?.split('.').pop() || 'png');
@@ -131,6 +139,8 @@ export const CharacterManager: React.FC<CharacterManagerProps> = ({
       avatarFilename: formattedFilename,
       originalFilename: editAvatarFilename || undefined,
       avatarUrl: avatar,
+      // Neues Bild gewählt? Dann die alte Datei vergessen — der Export nahm sonst weiter das alte Bild
+      avatarFile: avatar === char.avatarUrl ? char.avatarFile : undefined,
       color: editColor,
       autoScreenshot: editAutoScreenshot,
     };
@@ -144,7 +154,7 @@ export const CharacterManager: React.FC<CharacterManagerProps> = ({
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newName.trim()) return;
+    if (!newName.trim() || nameTaken(newName)) return;
 
     const safeName = newName.trim().toLowerCase().replace(/[^a-z0-9]/gi, '_');
     const ext = avatarFilename ? (avatarFilename.split('.').pop() || 'png') : 'png';
@@ -480,7 +490,7 @@ export const CharacterManager: React.FC<CharacterManagerProps> = ({
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <button
-                          onClick={() => onAssignToActiveClip(char.name)}
+                          onClick={(e) => onAssignToActiveClip(char.name, e.ctrlKey || e.metaKey || e.shiftKey)}
                           className={`px-1.5 py-0.5 rounded text-[10px] font-medium flex items-center gap-1 transition-colors border cursor-pointer ${
                             isAssignedToClip
                               ? 'bg-amber-500/20 text-amber-300 border-transparent'

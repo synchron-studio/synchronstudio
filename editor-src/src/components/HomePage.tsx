@@ -34,6 +34,8 @@ export const HomePage: React.FC<HomePageProps> = ({
 
   const handleDelete = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
+    const title = projectsList.find((p) => p.id === id)?.title || 'this project';
+    if (!window.confirm(`Delete “${title}” with its video and audio from this browser? This cannot be undone.`)) return;
     deleteSavedProject(id);
     setProjectsList(getSavedProjectsList());
     if (onDeleteProject) {

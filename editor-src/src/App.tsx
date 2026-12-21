@@ -15,6 +15,7 @@ import {
   SAMPLE_CHARACTERS,
   SAMPLE_CLIPS,
   SAMPLE_PACK_INFO,
+  isPlaceholderAvatar,
 } from './utils/sampleData';
 import {
   decodeAudioFile,
@@ -26,7 +27,7 @@ import {
 import { downloadBlob } from './utils/media';
 import { getSmartFilenameForCharacter, reindexClipsByCharacter } from './utils/ini';
 import { captureFrameAtTime, ZipExportProgress } from './utils/zipExporter';
-import { exportSynchronstudioZip, slugifySceneId } from './utils/ssExport';
+import { effectiveSceneId, exportSynchronstudioZip } from './utils/ssExport';
 import { exportChoicerVoicerPack } from './utils/cvExport';
 import { importDraftZip } from './utils/zipImporter';
 import { detectSpeechSegments } from './utils/detectLines';
@@ -36,8 +37,10 @@ import {
   deleteSavedProject,
   saveMediaFileToStorage,
   loadMediaFileFromStorage,
-  SavedProject 
+  removeMediaFileFromStorage,
+  SavedProject
 } from './utils/projectStorage';
+import { isAutoImageName, toggleSpeaker } from './utils/clipHelpers';
 import { X } from 'lucide-react';
 
 export default function App() {
@@ -57,6 +60,13 @@ export default function App() {
   const [clips, setClips] = useState<TimelineClip[]>([]);
   const [selectedClipId, setSelectedClipId] = useState<string | undefined>();
   const [selectedClipIds, setSelectedClipIds] = useState<string[]>([]);
+
+  // Genau einen Clip (oder keinen) auswählen. Vorher wurde an vielen Stellen nur selectedClipId
+  // gesetzt — die alte Mehrfachauswahl blieb stehen und bezog sich auf andere Clips.
+  const selectOnly = (id?: string) => {
+    setSelectedClipIds(id ? [id] : []);
+    setSelectedClipId(id);
+  };
 
   const handleSelectClip = (
     clipId?: string,
@@ -183,7 +193,8 @@ export default function App() {
       setVocalsMedia(undefined);
       setCurrentTime(0);
       setDuration(0);
-      setSelectedClipId(undefined);
+      selectOnly();
+      setPendingAutoDetect(null);
       setHasActiveProject(false);
     }
   };
@@ -194,6 +205,11 @@ export default function App() {
       return;
     }
     setSessionProjectLoaded(true);
+    // Medien des vorherigen Projekts nicht ins neue übernehmen, solange dessen Dateien noch laden
+    setVideoMedia(undefined);
+    setBackingTrackMedia(undefined);
+    setVocalsMedia(undefined);
+    setPendingAutoDetect(null);
 
     setProjectId(project.id);
     setPackInfo(project.packInfo);
@@ -205,7 +221,7 @@ export default function App() {
     // Check IndexedDB for persisted media
     const persistedVideo = await loadMediaFileFromStorage(project.id, 'video');
     const persistedBackingTrack = await loadMediaFileFromStorage(project.id, 'backingTrack');
-    const persistedVocals = project.vocalsName ? await loadMediaFileFromStorage(project.id, 'vocals') : null;
+    const persistedVocals = await loadMediaFileFromStorage(project.id, 'vocals');
 
     const missingFiles: string[] = [];
     
@@ -238,7 +254,7 @@ export default function App() {
         if (
           clipImg &&
           clipImg !== 'default.png' &&
-          !clipImg.endsWith('_avatar.png') &&
+          (clip.originalImageFilename || !isAutoImageName(clipImg, clip, project.characters || [])) &&
           !clip.imageUrl
         ) {
           if (!missingFiles.includes(clipImg)) {
@@ -295,7 +311,7 @@ export default function App() {
     }
 
     setCurrentTime(0);
-    setSelectedClipId(project.clips?.[0]?.id);
+    selectOnly(project.clips?.[0]?.id);
     setView('editor');
   };
 
@@ -414,6 +430,7 @@ export default function App() {
       ) {
         return; // Don't trigger shortcuts when typing in inputs
       }
+      if (view !== 'editor' || e.ctrlKey || e.metaKey || e.altKey) return;   // z. B. Strg+S teilte sonst den Clip
 
       if (e.code === 'Space') {
         e.preventDefault();
@@ -433,7 +450,7 @@ export default function App() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isPlaying, duration, currentTime, videoMedia]);
+  }, [isPlaying, duration, currentTime, videoMedia, view]);
 
   useEffect(() => {
     const handleKeyUp = (e: KeyboardEvent) => {
@@ -447,7 +464,7 @@ export default function App() {
     const handleSplit = () => handleSplitAtPlayhead();
     document.addEventListener('split-clip-shortcut', handleSplit);
     return () => document.removeEventListener('split-clip-shortcut', handleSplit);
-  }, [clips, currentTime]);
+  }, [clips, currentTime, selectedClipId, characters, duration, videoMedia]);
 
   useEffect(() => {
     const handleContext = (e: MouseEvent) => {
@@ -608,6 +625,7 @@ export default function App() {
   const handleRemoveVocals = () => {
     if (vocalsMedia?.url) URL.revokeObjectURL(vocalsMedia.url);
     setVocalsMedia(undefined);
+    removeMediaFileFromStorage(projectId, 'vocals');   // sonst taucht sie beim nächsten Öffnen wieder auf
   };
 
   // Pack Icon & Filler Uploads
@@ -749,15 +767,12 @@ export default function App() {
     });
   };
 
-  const handleAssignToActiveClip = (charName: string) => {
+  const handleAssignToActiveClip = (charName: string, addToOthers = false) => {
     if (!selectedClipId) return;
     setClips((prev) =>
       prev.map((c) => {
         if (c.id === selectedClipId) {
-          const isAssigned = c.dubCharacters.includes(charName);
-          const updatedChars = isAssigned
-            ? c.dubCharacters.filter((n) => n !== charName)
-            : [...c.dubCharacters, charName];
+          const updatedChars = toggleSpeaker(c.dubCharacters, charName, addToOthers);
             
           let updatedFilename = c.filename;
           const primaryChar = updatedChars[0];
@@ -780,10 +795,22 @@ export default function App() {
   const handleUpdateClip = useCallback(
     (clipId: string, updates: Partial<TimelineClip>) => {
       setClips((prev) =>
-        prev.map((clip) => (clip.id === clipId ? { ...clip, ...updates } : clip))
+        prev.map((clip) => {
+          if (clip.id !== clipId) return clip;
+          const next = { ...clip, ...updates };
+          if (updates.endTime !== undefined && duration > 0) next.endTime = Math.min(duration, next.endTime);
+          // Start/Ende per Knopf verschoben: der Dub-Zeitpunkt muss mit, sonst exportierte
+          // der Editor weiter die alte Startzeit
+          if (!updates.dubTimestamps && (updates.startTime !== undefined || updates.endTime !== undefined)) {
+            next.dubTimestamps = clip.dubTimestamps.map((ts) =>
+              Math.abs(ts - clip.startTime) < 0.005 ? next.startTime : Math.max(next.startTime, Math.min(next.endTime, ts))
+            );
+          }
+          return next;
+        })
       );
     },
-    []
+    [duration]
   );
 
   const captureFrameAtTimeLocal = (time: number): Promise<string> => {
@@ -840,27 +867,23 @@ export default function App() {
       return needsCapture;
     });
 
-    if (clipsToCapture.length > 0) {
-      const runCaptures = async () => {
-        const clipToCapture = clipsToCapture[0];
-        try {
-          const imgUrl = await captureFrameAtTimeLocal(clipToCapture.startTime);
-          if (imgUrl) {
-            setClips((prev) =>
-              prev.map((c) =>
-                c.id === clipToCapture.id
-                  ? { ...c, imageUrl: imgUrl, capturedAtTime: clipToCapture.startTime }
-                  : c
-              )
-            );
-          }
-        } catch (e) {
-          console.error('Auto-capture error:', e);
-        }
-      };
-      runCaptures();
-    }
-  }, [clips, characters]);
+    if (!clipsToCapture.length || !videoMedia?.url) return;
+    let cancelled = false;
+    // Kurz warten (beim Ziehen ändert sich der Clip ständig). Schlägt ein Bild fehl, das nächste
+    // versuchen — vorher blockierte ein Fehlschlag alle weiteren.
+    const timer = setTimeout(async () => {
+      for (const clip of clipsToCapture) {
+        const imgUrl = await captureFrameAtTimeLocal(clip.startTime).catch(() => '');
+        if (cancelled) return;
+        if (!imgUrl) continue;
+        setClips((prev) =>
+          prev.map((c) => (c.id === clip.id ? { ...c, imageUrl: imgUrl, capturedAtTime: clip.startTime } : c))
+        );
+        return;   // löst diesen Effekt für den nächsten Clip neu aus
+      }
+    }, 250);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [clips, characters, videoMedia?.url]);
 
   const handleClipDragEnd = (clipId: string) => {
     // Handled automatically by the sync effect!
@@ -930,7 +953,7 @@ export default function App() {
     };
 
     setClips((prev) => reindexClipsByCharacter([...prev, newClip], characters));
-    setSelectedClipId(newClip.id);
+    selectOnly(newClip.id);
   };
 
   const handleExportDraft = () => {
@@ -960,7 +983,9 @@ export default function App() {
         const { avatarPath: _oldAvatarPath, ...charData } = c as any;
         return {
           ...charData,
-          avatarPath: c.avatarFile?.name || c.originalFilename || c.avatarFilename || `${c.name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_avatar.png`,
+          // Nur bei echtem Bild — sonst fragte der Import nach Dateien, die es nie gab
+          avatarPath: isPlaceholderAvatar(avatarUrl) ? undefined
+            : c.avatarFile?.name || c.originalFilename || c.avatarFilename || `${c.name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_avatar.png`,
         };
       }),
       clips: clips.map(({ imageUrl, audioBlob, ...c }) => {
@@ -1003,18 +1028,18 @@ export default function App() {
       filename: newFilename,
       startTime: newStart,
       endTime: newEnd,
-      dubTimestamps: [Number((newStart + 0.1).toFixed(3))],
+      dubTimestamps: [newStart],
     };
 
     setClips((prev) => reindexClipsByCharacter([...prev, dupClip], characters));
-    setSelectedClipId(dupClip.id);
+    selectOnly(dupClip.id);
   };
 
   const handleSplitAtPlayhead = () => {
     if (!videoMedia) return;
-    const clipToSplit = clips.find(
-      (c) => currentTime > c.startTime + 0.5 && currentTime < c.endTime - 0.5
-    );
+    const canSplit = (c: TimelineClip) => currentTime > c.startTime + 0.5 && currentTime < c.endTime - 0.5;
+    // Bei überlappenden Clips den ausgewählten teilen, nicht irgendeinen
+    const clipToSplit = clips.find((c) => c.id === selectedClipId && canSplit(c)) || clips.find(canSplit);
 
     if (!clipToSplit) {
       return;
@@ -1059,7 +1084,7 @@ export default function App() {
       id: `clip_${Date.now()}`,
       filename: rightFilename,
       startTime: splitPoint,
-      dubTimestamps: [Number((splitPoint + 0.1).toFixed(3))],
+      dubTimestamps: [splitPoint],
       imageFilename: splitImageFilename,
       imageUrl: splitImageUrl,
     };
@@ -1070,7 +1095,7 @@ export default function App() {
         characters
       )
     );
-    setSelectedClipId(rightClip.id);
+    selectOnly(rightClip.id);
   };
 
   // Automatisch erkannte, noch nicht bearbeitete Zeilen (dürfen bei neuer Erkennung ersetzt werden)
@@ -1115,7 +1140,7 @@ export default function App() {
     const source = vocalsBuffer ? 'the vocals track' : backing ? 'the video audio (minus backing track)' : 'the video audio';
     if (newClips.length > 0) {
       setClips(reindexClipsByCharacter([...kept, ...newClips], characters));
-      setSelectedClipId(newClips[0].id);
+      selectOnly(newClips[0].id);
       showAlert(
         `Found ${newClips.length} voice lines in ${source}. Now just type the texts and set the right character for each line.` +
           (auto ? ' (You can turn automatic detection off under “Vocals Only”.)' : ''),
@@ -1196,7 +1221,8 @@ export default function App() {
       });
       setCharacters([]);
       setClips([]);
-      setSelectedClipId(undefined);
+      selectOnly();
+      setPendingAutoDetect(null);
       setVideoMedia(undefined);
       setBackingTrackMedia(undefined);
       setVocalsMedia(undefined);
@@ -1223,8 +1249,8 @@ export default function App() {
       setSessionProjectLoaded(true);
       setProjectId(newProjectId);
       setPackInfo(draft.packInfo);
-      setCharacters(draft.characters);
-      setClips(draft.clips);
+      setCharacters(draft.characters || []);
+      setClips(draft.clips || []);
       
       // Load video if exists
       if (draft.videoMedia?.file) {
@@ -1247,7 +1273,8 @@ export default function App() {
       }
 
       setVocalsMedia(undefined);
-      setSelectedClipId(undefined);
+      setPendingAutoDetect(null);
+      selectOnly();
       setCurrentTime(0);
 
       if (draft.missingFiles && draft.missingFiles.length > 0) {
@@ -1307,7 +1334,7 @@ export default function App() {
     exportAbortControllerRef.current = controller;
 
     try {
-      const { archive: zippedBlob, videoFailed, oversize, missingAudioLines, videoBytes, silentLines } = await exportSynchronstudioZip(
+      const { archive: zippedBlob, videoFailed, oversize, missingAudioLines, videoBytes, silentLines, unassignedLines, fallbackRole } = await exportSynchronstudioZip(
         packInfo,
         characters,
         clips,
@@ -1320,7 +1347,7 @@ export default function App() {
       );
 
       // Trigger file download
-      const cleanTitle = slugifySceneId(packInfo.sceneId || packInfo.title || 'scene');
+      const cleanTitle = effectiveSceneId(packInfo);
       const downloadFilename = `${cleanTitle}_synchronstudio.zip`;
 
       // Kurz vor Schluss abgebrochen? Dann auch nichts mehr herunterladen
@@ -1332,6 +1359,7 @@ export default function App() {
       if (videoFailed) notes.push('The video could not be encoded in the browser. The ZIP contains the source video and backing track in _source/ — merge them with ffmpeg before adding the scene to the game.');
       const noText = clips.filter((c) => !(c.caption || '').trim() && !(c.captionDe || '').trim()).length;
       if (noText) notes.push(`✏️ ${noText} line(s) have no text yet (they show as “(line N)” in the game).`);
+      if (unassignedLines) notes.push(`⚠ ${unassignedLines} line(s) have no character from your roster — they were given to “${fallbackRole}”. Click a character for these lines and export again.`);
       if (silentLines) notes.push(`⚠ ${silentLines} line(s) are almost silent at their position in the vocals track. Check with “Play Vocals Only” that the vocals match the video (same start, same length) before using this export.`);
       if (videoBytes) notes.push(`Scene video: ${mb(videoBytes)} (${videoQuality === 'original' ? 'original quality' : 'compact'}). ZIP: ${mb(zippedBlob.size)}.`);
       if (oversize) notes.push('The scene video is larger than ~20 MB (CDN limit) — it loads a bit slower in the game. Choose “Compact” for a smaller file.');
@@ -1384,7 +1412,7 @@ export default function App() {
         (progress) => setExportProgress(progress),
         controller.signal
       );
-      const cleanTitle = slugifySceneId(packInfo.sceneId || packInfo.title || 'scene');
+      const cleanTitle = effectiveSceneId(packInfo);
       if (controller.signal.aborted) return;
       downloadBlob(archive, `${cleanTitle}_choicervoicer.zip`);
 
@@ -1506,12 +1534,12 @@ export default function App() {
               onUploadFillerImage={handleUploadFillerImage}
               onRemoveVideo={() => {
                 setVideoMedia(undefined);
-                setSelectedClipId(undefined);
-                setSelectedClipIds([]);
+                selectOnly();
+                removeMediaFileFromStorage(projectId, 'video');
                 setDuration(0);
                 setCurrentTime(0);
               }}
-              onRemoveBackingTrack={() => setBackingTrackMedia(undefined)}
+              onRemoveBackingTrack={() => { setBackingTrackMedia(undefined); removeMediaFileFromStorage(projectId, 'backingTrack'); }}
               onRemovePackIcon={() =>
                 setPackInfo((prev) => ({
                   ...prev,
@@ -1667,8 +1695,8 @@ export default function App() {
                   let acceptTypes = '';
                   let requiredLabel = '';
                   if (isVideo) {
-                    acceptTypes = 'video/mp4';
-                    requiredLabel = 'video/mp4 file only';
+                    acceptTypes = '.mp4,.m4v,.mov,.webm,video/mp4,video/quicktime,video/webm';
+                    requiredLabel = '.mp4, .mov or .webm video';
                   } else if (isAudio) {
                     acceptTypes = '.wav,.mp3,.ogg,audio/wav,audio/mpeg,audio/ogg';
                     requiredLabel = '.wav, .mp3, or .ogg audio';
