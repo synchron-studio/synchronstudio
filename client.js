@@ -5,7 +5,7 @@
    Modus B: Realtime (eigene Videos ohne Timings)
    ═══════════════════════════════════════════════════════════════ */
 
-const APP_VERSION = "9.34.0";
+const APP_VERSION = "9.34.1";
 
 // Letzte Fehler & Warnungen für „🐞 Problem melden“ mitschreiben — bleibt nur im Speicher
 // dieses Browsers, verschickt wird nichts automatisch.
@@ -863,6 +863,11 @@ document.body.insertAdjacentHTML("beforeend",
    </div>`);
 
 const PATCH_NOTES = [
+  { v: "9.34.1", items: [
+    "🎬 Neue Szene: Code Geass — Snow"
+  ], itemsEn: [
+    "🎬 New scene: Code Geass — Snow"
+  ]},
   { v: "9.34.0", items: [
     "🎙 Kabine aufgeräumt: drei große Knöpfe (Anhören, Aufnehmen, Weiter), auf dem Handy immer am unteren Rand sichtbar",
     "🧰 Effekt, Verschieben, Stimme und Einstellungen liegen jetzt in vier kleinen Werkzeugen, der aktuelle Wert steht direkt drauf",
@@ -2647,6 +2652,9 @@ const AVATAR_CHARS = [
   { img: "scenes/avengers_doomsday_special_look_de/mr_fantastic.png", label: "Mr. Fantastic · Avengers: Doomsday — Special Look (DE)" },
   { img: "scenes/avengers_doomsday_special_look_de/thor.png", label: "Thor · Avengers: Doomsday — Special Look (DE)" },
   { img: "scenes/avengers_doomsday_special_look_de/doom.png", label: "Doom · Avengers: Doomsday — Special Look (DE)" },
+  { img: "scenes/code_geass_snow/cc.png", label: "CC · Code Geass — Snow" },
+  { img: "scenes/code_geass_snow/lelouch.png", label: "Lelouch · Code Geass — Snow" },
+  { img: "scenes/code_geass_snow/kallen.png", label: "Kallen · Code Geass — Snow" },
 ];
 // ── Schwebende Hintergrund-Punkte: Mix aus Farbverlauf-Kreisen und ganz dezenten Charakterbildern aus unseren Szenen ──
 (function buildFloaties() {
