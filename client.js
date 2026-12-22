@@ -5,7 +5,7 @@
    Modus B: Realtime (eigene Videos ohne Timings)
    ═══════════════════════════════════════════════════════════════ */
 
-const APP_VERSION = "9.32.1";
+const APP_VERSION = "9.32.2";
 
 // Letzte Fehler & Warnungen für „🐞 Problem melden“ mitschreiben — bleibt nur im Speicher
 // dieses Browsers, verschickt wird nichts automatisch.
@@ -75,7 +75,6 @@ const OVERSIZE_MP4 = new Set([
   "scenes/bleach_the_defeat_of_sosuke_aizen.mp4", // 36.0 MB (automatisch importiert)
   "scenes/chainsaw_man_reze_car_scene.mp4", // 66.1 MB (automatisch importiert)
   "scenes/avengers_thanos_meets_dr_strange.mp4", // 82.5 MB (automatisch importiert)
-  "scenes/avengers_doomsday_final_trailer.mp4", // 83.9 MB (automatisch importiert)
   "scenes/cyberpunk_edgerunners_2_last_scene.mp4", // 82.2 MB (automatisch importiert)
   "scenes/code_geass_episode_1_teil1.mp4", // 88.2 MB (automatisch importiert)
   "scenes/code_geass_episode_1_teil2.mp4", // 88.1 MB (automatisch importiert)
@@ -860,6 +859,11 @@ document.body.insertAdjacentHTML("beforeend",
    </div>`);
 
 const PATCH_NOTES = [
+  { v: "9.32.2", items: [
+    "🎬 Neue Szene: Avengers: Doomsday — Special Look (DE), ersetzt den Final Trailer"
+  ], itemsEn: [
+    "🎬 New scene: Avengers: Doomsday — Special Look (DE), replaces the Final Trailer"
+  ]},
   { v: "9.32.1", items: [
     "🎬 Neue Szene: Code Geass episode 1 — Teil 1/3",
     "🎬 Neue Szene: Code Geass episode 1 — Teil 2/3",
@@ -2532,13 +2536,6 @@ const AVATAR_CHARS = [
   { img: "scenes/chainsaw_man_reze_car_scene/reze_bomb.png", label: "Reze (Bomb) · Chainsaw Man — Reze Car Scene" },
   { img: "scenes/avengers_thanos_meets_dr_strange/dr_strange.png", label: "Dr Strange · Avengers — Thanos Meets Dr Strange" },
   { img: "scenes/avengers_thanos_meets_dr_strange/thanos.png", label: "Thanos · Avengers — Thanos Meets Dr Strange" },
-  { img: "scenes/avengers_doomsday_final_trailer/steve_rogers.png", label: "Steve Rogers · Avengers: Doomsday — Final Trailer" },
-  { img: "scenes/avengers_doomsday_final_trailer/peggy_carter.png", label: "Peggy Carter · Avengers: Doomsday — Final Trailer" },
-  { img: "scenes/avengers_doomsday_final_trailer/reed_richards.png", label: "Reed Richards · Avengers: Doomsday — Final Trailer" },
-  { img: "scenes/avengers_doomsday_final_trailer/steve_s_kid.png", label: "Steve's Kid · Avengers: Doomsday — Final Trailer" },
-  { img: "scenes/avengers_doomsday_final_trailer/victor_von_doom.png", label: "Victor Von Doom · Avengers: Doomsday — Final Trailer" },
-  { img: "scenes/avengers_doomsday_final_trailer/thor_odinson.png", label: "Thor Odinson · Avengers: Doomsday — Final Trailer" },
-  { img: "scenes/avengers_doomsday_final_trailer/scott_summers.png", label: "Scott Summers · Avengers: Doomsday — Final Trailer" },
   { img: "scenes/cyberpunk_edgerunners_2_last_scene/roman.png", label: "Roman · Cyberpunk: Edgerunners 2 — Last Scene" },
   { img: "scenes/cyberpunk_edgerunners_2_last_scene/d_david.png", label: "D (David) · Cyberpunk: Edgerunners 2 — Last Scene" },
   { img: "scenes/cyberpunk_edgerunners_2_last_scene/omi.png", label: "Omi · Cyberpunk: Edgerunners 2 — Last Scene" },
@@ -2595,6 +2592,9 @@ const AVATAR_CHARS = [
   { img: "scenes/code_geass_episode_1/charles.png", label: "Charles · Code Geass episode 1 — Teil 3/3" },
   { img: "scenes/code_geass_episode_1/singer_3_back_up_vocals.png", label: "singer 3 back up vocals · Code Geass episode 1 — Teil 3/3" },
   { img: "scenes/code_geass_episode_1/singer_3.png", label: "singer 3 · Code Geass episode 1 — Teil 3/3" },
+  { img: "scenes/avengers_doomsday_special_look_de/mr_fantastic.png", label: "Mr. Fantastic · Avengers: Doomsday — Special Look (DE)" },
+  { img: "scenes/avengers_doomsday_special_look_de/thor.png", label: "Thor · Avengers: Doomsday — Special Look (DE)" },
+  { img: "scenes/avengers_doomsday_special_look_de/doom.png", label: "Doom · Avengers: Doomsday — Special Look (DE)" },
 ];
 // ── Schwebende Hintergrund-Punkte: Mix aus Farbverlauf-Kreisen und ganz dezenten Charakterbildern aus unseren Szenen ──
 (function buildFloaties() {
@@ -2826,6 +2826,7 @@ const AVATAR_SERIES_WORDS = [
   ["Gachiakuta", /gachiakuta/i],
   ["My Hero Academia", /hero academia/i],
   ["Megamind", /megamind/i],
+  ["Code Geass", /code.?geass|lelouch/i],
 ];
 const AVATAR_FOLDER_SERIES = new Map();
 for (const [name, ids] of Object.entries(AVATAR_SERIES)) for (const id of ids.split(" ").filter(Boolean)) AVATAR_FOLDER_SERIES.set(id, name);
