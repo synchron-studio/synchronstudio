@@ -541,7 +541,8 @@ function buildCvScene({ dir, metas, allMetas, a, b, id, rawTitle, avatarDir, vid
   const muteWindows = (!backingName && videoHasAudio)
     ? metas.map(m => [Math.max(0, m.t - a - 0.06), m.t - a + (m.dur || 2) + 0.06]) : [];
   const seek = a > 0 ? ['-ss', a.toFixed(3)] : [];
-  const encode = (width, crf, maxKbps, copy) => {
+  // crf-Betrieb, unveränderte Übernahme (copy) oder zwei Durchgänge mit fester Datenrate (kbps)
+  const encode = ({ width = 3840, crf, copy, kbps }) => {
     let audioIn, audioMap, af = 'apad';
     if (backingName) { audioIn = [...seek, '-i', path.join(dir, backingName)]; audioMap = '1:a:0'; }
     else if (videoHasAudio) {
@@ -549,35 +550,37 @@ function buildCvScene({ dir, metas, allMetas, a, b, id, rawTitle, avatarDir, vid
       const cond = muteWindows.map(([x, y]) => `between(t,${x.toFixed(3)},${y.toFixed(3)})`).join('+') || '0';
       af = `volume=enable='${cond}':volume=0,apad`;
     } else { audioIn = ['-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo']; audioMap = '1:a:0'; }
-    const rate = maxKbps ? ['-maxrate', `${maxKbps}k`, '-bufsize', `${maxKbps * 2}k`] : [];
+    const scale = ['-vf', `scale='trunc(min(${width},iw)/2)*2':-2`];
+    const pass = kbps ? ['-b:v', `${kbps}k`, '-maxrate', `${kbps * 3}k`, '-bufsize', `${kbps * 6}k`, '-passlogfile', path.join(out, 'x264pass')] : [];
+    if (kbps) ffmpegRun([...seek, '-i', videoSrc, '-map', '0:v:0', '-t', len.toFixed(3), ...scale, '-c:v', 'libx264', '-preset', 'slow', ...pass, '-pass', '1', '-pix_fmt', 'yuv420p', '-an', '-f', 'mp4', os.devNull], 'Das Video');   // gleiches Format wie Durchgang 2 — sonst passt die Bilderzahl bei schwankender Bildrate nicht
+    const video = copy ? ['-c:v', 'copy']
+      : [...scale, '-c:v', 'libx264', '-preset', 'slow', ...(kbps ? [...pass, '-pass', '2'] : ['-crf', String(crf)]), '-pix_fmt', 'yuv420p'];
     ffmpegRun([...seek, '-i', videoSrc, ...audioIn, '-map', '0:v:0', '-map', audioMap, '-t', len.toFixed(3),
-      ...(copy ? ['-c:v', 'copy'] : ['-vf', `scale='trunc(min(${width},iw)/2)*2':-2`, '-c:v', 'libx264', '-preset', long ? 'veryfast' : 'slow', '-crf', String(crf), ...rate, '-pix_fmt', 'yuv420p']),
-      '-af', af, '-c:a', 'aac', '-b:a', long ? '128k' : '192k', '-ac', '2', '-movflags', '+faststart', mp4], 'Das Video');
+      ...video,
+      '-af', af, '-c:a', 'aac', '-b:a', '192k', '-ac', '2', '-movflags', '+faststart', mp4], 'Das Video');
   };
-  // Obergrenze, damit die Datei sicher unter GitHubs 100 MB bleibt (mit Reserve)
-  const capKbps = Math.max(350, Math.min(4000, Math.floor((88 * 1048576 * 8 / len - 128000) / 1000)));
-  if (long) {
-    progress(`Wandle ${rawTitle} um (${Math.round(len / 60)} min Video)`);
-    encode(1280, 23, capKbps);
-  } else {
-    // Qualität vor Dateigröße: Originalauflösung behalten. H.264 wird unverändert übernommen, alles
-    // andere mit CRF 18 umgewandelt (praktisch kein sichtbarer Unterschied) — schrittweise mehr
-    // Kompression nur, wenn die Datei sonst für GitHub zu groß wäre.
-    const fits = () => fs.statSync(mp4).size <= MAX_FILE_BYTES;
-    const mb = () => (fs.statSync(mp4).size / 1048576).toFixed(1);
-    progress(`Wandle ${rawTitle} um (${Math.round(len)} s Video)`);
-    let ok = false;
-    if (isBrowserH264(videoSrc)) {
-      try { encode(0, 0, 0, true); ok = fits(); } catch { ok = false; }
-      if (ok) notes.push(`Video unverändert übernommen (${mb()} MB).`);
-    }
-    for (const crf of ok ? [] : [18, 20, 22, 24]) {
-      encode(3840, crf);
-      if ((ok = fits())) { notes.push(`Video in Originalauflösung, Qualitätsstufe CRF ${crf} (${mb()} MB).`); break; }
-    }
+  // Qualität vor Dateigröße: Originalauflösung behalten. H.264 wird unverändert übernommen, alles
+  // andere mit CRF 18 umgewandelt (praktisch kein sichtbarer Unterschied). Nur wenn die Datei für
+  // GitHub zu groß wäre: mehr Kompression, zuletzt zwei Durchgänge mit genau passender Datenrate.
+  const fits = () => fs.statSync(mp4).size <= MAX_FILE_BYTES;
+  const mb = () => (fs.statSync(mp4).size / 1048576).toFixed(1);
+  progress(`Wandle ${rawTitle} um (${Math.round(len)} s Video)`);
+  let ok = false;
+  if (a === 0 && !long && isBrowserH264(videoSrc)) {
+    try { encode({ copy: true }); ok = fits(); } catch { ok = false; }
+    if (ok) notes.push(`Video unverändert übernommen (${mb()} MB).`);
   }
-  if (fs.statSync(mp4).size > MAX_FILE_BYTES) encode(1280, 28, capKbps);
-  if (fs.statSync(mp4).size > MAX_FILE_BYTES) encode(854, 30, Math.floor(capKbps * 0.8));
+  for (const crf of ok ? [] : long ? [20] : [18, 20, 22, 24]) {
+    encode({ crf });
+    if ((ok = fits())) { notes.push(`Video in Originalauflösung, Qualitätsstufe CRF ${crf} (${mb()} MB).`); break; }
+  }
+  for (const target of ok ? [] : [88, 80]) {
+    const kbps = Math.max(300, Math.floor((target * 1048576 * 8 / len - 192000) / 1000));
+    const width = kbps >= 3500 ? 3840 : kbps >= 1000 ? 1920 : kbps >= 500 ? 1280 : 854;
+    encode({ width, kbps });
+    if ((ok = fits())) { notes.push(`Video in zwei Durchgängen auf die für GitHub größtmögliche Qualität gebracht (${kbps} kbit/s, höchstens ${width} px breit, ${mb()} MB).`); break; }
+  }
+  if (!ok) throw new ImportError('Das Video ist auch nach dem Umwandeln noch zu groß für GitHub.');
   if (!backingName) notes.push(videoHasAudio
     ? 'Im Pack fehlte _backing_track — als Hintergrund dient der Videoton, an den Stellen der Zeilen stummgeschaltet (sonst wären die Originalstimmen zu hören). Mit einem Backing-Track (Ton ohne Stimmen) klingt es besser.'
     : 'Im Pack fehlte _backing_track und das Video hat keinen Ton — die Szene läuft ohne Hintergrundton.');
