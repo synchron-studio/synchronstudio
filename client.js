@@ -5,7 +5,7 @@
    Modus B: Realtime (eigene Videos ohne Timings)
    ═══════════════════════════════════════════════════════════════ */
 
-const APP_VERSION = "9.32.2";
+const APP_VERSION = "9.32.3";
 
 // Letzte Fehler & Warnungen für „🐞 Problem melden“ mitschreiben — bleibt nur im Speicher
 // dieses Browsers, verschickt wird nichts automatisch.
@@ -692,22 +692,24 @@ function beginSceneVideoLoad(src) {
   })();
 }
 
+// iPhone meldet nach Anruf, Siri o. Ä. „interrupted“ statt „suspended“
+function ctxAsleep() { return !!audioCtx && (audioCtx.state === "suspended" || audioCtx.state === "interrupted"); }
 function getCtx() {
   if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
   // Bei Host-Pause nicht automatisch resume — sonst kämpft Pause gegen Klick/Visibility
-  if (audioCtx.state === "suspended" && !premPaused) audioCtx.resume();
+  if (ctxAsleep() && !premPaused) audioCtx.resume().catch(() => {});
   return audioCtx;
 }
 // Handy (vor allem iOS) pausiert den Ton, sobald die App kurz im Hintergrund war.
 // Beim Zurückkommen und bei der nächsten Berührung wieder anstoßen.
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible" && audioCtx && audioCtx.state === "suspended" && !premPaused) {
+  if (document.visibilityState === "visible" && ctxAsleep() && !premPaused) {
     try { audioCtx.resume(); } catch {}
   }
 });
 ["pointerdown", "touchstart", "click"].forEach(ev => {
   document.addEventListener(ev, () => {
-    if (audioCtx && audioCtx.state === "suspended" && !premPaused) { try { audioCtx.resume(); } catch {} }
+    if (ctxAsleep() && !premPaused) { try { audioCtx.resume(); } catch {} }
   }, { capture: true, passive: true });
 });
 
@@ -859,6 +861,11 @@ document.body.insertAdjacentHTML("beforeend",
    </div>`);
 
 const PATCH_NOTES = [
+  { v: "9.32.3", items: [
+    "📱 iPhone: Aufnahmen gehen nicht mehr mit „leer/zu kurz“ verloren — das Spiel schreibt den Ton jetzt zusätzlich selbst mit"
+  ], itemsEn: [
+    "📱 iPhone: takes no longer get lost with “empty/too short” — the game now also captures the sound itself"
+  ]},
   { v: "9.32.2", items: [
     "🎬 Neue Szene: Avengers: Doomsday — Special Look (DE), ersetzt den Final Trailer"
   ], itemsEn: [
@@ -3012,6 +3019,7 @@ async function buildMic() {
       micHP.connect(gateAn);                       // Pegel-Analyse fürs Gate-Lämpchen (rein visuell)
       micHP.connect(micGain);                       // Aufgenommenes Signal bleibt roh/ungegatet!
       micGain.connect(recDest); micGain.connect(vizAn);
+      await setupPcmTap(ctx);
       startGateLoop();
     }
     if (micSrcNode) micSrcNode.disconnect();
@@ -3128,6 +3136,129 @@ function startGateLoop() {
 }
 
 function recStream() { return recDest.stream; }
+
+// ── Sicherheits-Mitschnitt ──
+// Manche Browser (vor allem auf dem iPhone) liefern aus dem MediaRecorder ab und zu eine leere oder
+// unlesbare Datei, obwohl das Mikro läuft. Deshalb schreibt das Spiel denselben Ton zusätzlich
+// direkt aus der Mikro-Kette mit und nimmt diesen Mitschnitt, wenn die Datei nichts taugt.
+let pcmTap = null;               // { active(an/aus) }
+const pcmListeners = new Set();  // laufende Mitschnitte
+async function setupPcmTap(ctx) {
+  const deliver = block => { for (const fn of pcmListeners) fn(block); };
+  const still = ctx.createGain(); still.gain.value = 0; still.connect(ctx.destination);   // stumm, hält den Knoten aber am Laufen
+  try {
+    if (!ctx.audioWorklet || typeof AudioWorkletNode === "undefined") throw new Error("kein AudioWorklet");
+    const code = `registerProcessor("ss-tap", class extends AudioWorkletProcessor {
+      constructor() { super(); this.on = false; this.buf = new Float32Array(1024); this.n = 0;
+        this.port.onmessage = e => { this.on = e.data; this.n = 0; }; }
+      process(inputs) {
+        if (!this.on) return true;
+        const x = inputs[0] && inputs[0][0], len = x ? x.length : 128;
+        for (let i = 0; i < len; i++) {
+          this.buf[this.n++] = x ? x[i] : 0;
+          if (this.n === 1024) { this.port.postMessage(this.buf.slice(0)); this.n = 0; }
+        }
+        return true;
+      }
+    });`;
+    const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+    try { await Promise.race([ctx.audioWorklet.addModule(url), new Promise((_, rej) => setTimeout(() => rej(new Error("Zeit abgelaufen")), 3000))]); }
+    finally { URL.revokeObjectURL(url); }
+    const node = new AudioWorkletNode(ctx, "ss-tap", { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1, channelCountMode: "explicit" });
+    node.port.onmessage = e => deliver(e.data);
+    micGain.connect(node); node.connect(still);
+    pcmTap = { active: on => node.port.postMessage(on) };
+  } catch (e) {
+    console.warn("Mitschnitt ohne AudioWorklet:", e);
+    try {
+      const node = ctx.createScriptProcessor(2048, 1, 1);
+      node.onaudioprocess = ev => { if (pcmListeners.size) deliver(new Float32Array(ev.inputBuffer.getChannelData(0))); };
+      micGain.connect(node); node.connect(still);
+      pcmTap = { active() {} };
+    } catch (e2) { console.warn("Kein Mitschnitt möglich:", e2); pcmTap = null; }
+  }
+}
+function startPcmCapture() {
+  if (!pcmTap) return null;
+  const blocks = [];
+  const fn = b => blocks.push(b);
+  if (!pcmListeners.size) pcmTap.active(true);
+  pcmListeners.add(fn);
+  return () => { pcmListeners.delete(fn); if (!pcmListeners.size) pcmTap.active(false); return blocks; };
+}
+function pcmToWav(blocks, rate, seconds) {
+  const total = blocks.reduce((n, b) => n + b.length, 0);
+  const len = Math.min(total, Math.ceil((seconds + 0.05) * rate));
+  const data = new Float32Array(len);
+  let o = 0;
+  for (const b of blocks) { if (o >= len) break; data.set(b.subarray(0, Math.min(b.length, len - o)), o); o += b.length; }
+  let peak = 0;
+  for (let i = 0; i < len; i++) { const a = Math.abs(data[i]); if (a > peak) peak = a; }
+  return { peak, seconds: len / rate, blob: () => audioBufferToWav({ numberOfChannels: 1, sampleRate: rate, length: len, getChannelData: () => data }) };
+}
+/** Die normale Aufnahme prüfen; ist sie leer, unlesbar, stumm oder viel zu kurz, den Mitschnitt nehmen. */
+async function bestTake(chunks, blocks, seconds) {
+  const ctx = getCtx();
+  let native = null, decoded = null;
+  try { if (chunks.length) native = await new Blob(chunks, { type: chunks[0].type || "" }).arrayBuffer(); } catch (e) { console.warn("Take-Blob:", e); }
+  if (outtakeBufOk(native)) {
+    try { decoded = await Promise.race([ctx.decodeAudioData(native.slice(0)), new Promise((_, rej) => setTimeout(() => rej(new Error("Zeit abgelaufen")), 5000 + seconds * 100))]); }
+    catch (e) { console.warn("Take nicht lesbar:", e); }
+  }
+  const pcm = blocks && blocks.length ? pcmToWav(blocks, ctx.sampleRate, seconds) : null;
+  const pcmOk = !!pcm && pcm.seconds >= 0.15 && pcm.peak > 0;
+  const nativeOk = !!decoded && decoded.duration >= Math.min(seconds * 0.5, Math.max(0.1, seconds - 0.4))
+    && !(pcmOk && pcm.peak > 0.02 && bufferPeak(decoded) < pcm.peak * 0.02);
+  if (nativeOk) return native;
+  if (pcmOk) {
+    console.warn("Aufnahme unbrauchbar, nutze Mitschnitt:", chunks.length, "Teile,", native ? native.byteLength : 0, "Bytes,", decoded ? decoded.duration.toFixed(2) + " s" : "unlesbar");
+    return pcm.blob().arrayBuffer();
+  }
+  return decoded ? native : null;
+}
+/**
+ * Aufnahme mit doppeltem Boden: verhält sich wie ein MediaRecorder (state, start, stop, onstop),
+ * liefert an onstop aber gleich den fertigen, geprüften Take (ArrayBuffer oder null).
+ */
+function takeRecorder() {
+  const chunks = [];
+  let rec = null, endPcm = null, t0 = 0, state = "inactive", recDone = Promise.resolve();
+  try { rec = voiceRecorder(); } catch (e) { console.warn("MediaRecorder:", e); }
+  const api = {
+    onstop: null,
+    get state() { return state; },
+    start() {
+      endPcm = startPcmCapture();
+      if (rec) {
+        rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+        rec.onerror = e => console.warn("MediaRecorder-Fehler:", e.error || e);
+        recDone = new Promise(res => { rec.onstop = res; });
+        try { rec.start(); } catch (e) { console.warn("MediaRecorder-Start:", e); rec = null; recDone = Promise.resolve(); }
+      }
+      if (!rec && !endPcm) throw new Error("Recording not possible");
+      t0 = performance.now(); state = "recording";
+    },
+    stop() {
+      if (state !== "recording") return;
+      state = "inactive";
+      const seconds = (performance.now() - t0) / 1000;
+      // Kein requestData() vor stop(): stop() liefert die Daten ohnehin, doppelt angefragt gingen sie auf dem iPhone verloren
+      try { if (rec && rec.state !== "inactive") rec.stop(); } catch (e) { console.warn("MediaRecorder-Stopp:", e); recDone = Promise.resolve(); }
+      const wait = ms => new Promise(res => setTimeout(res, ms));
+      (async () => {
+        const [, blocks] = await Promise.all([
+          Promise.race([recDone, wait(2500)]),
+          wait(90).then(() => endPcm ? endPcm() : null)    // letzte Blöcke sind noch unterwegs
+        ]);
+        if (!api.onstop) return;                            // inzwischen verworfen
+        let buf = null;
+        try { buf = await bestTake(chunks, blocks, seconds); } catch (e) { console.warn("Take:", e); }
+        if (api.onstop) api.onstop(buf);
+      })();
+    }
+  };
+  return api;
+}
 async function ensureMic() {
   if (micStream?.getAudioTracks().some(track => track.readyState === "live")) return true;
   return buildMic();
@@ -3532,18 +3663,16 @@ async function runMicTest(statusId, playback) {
   micTestBusy = true;
   try {
     status(statusId, tt("🎤 Speak for 3 seconds …", "🎤 Sprich jetzt 3 Sekunden …"));
-    const rec = voiceRecorder();
-    const chunks = [];
-    rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+    const rec = takeRecorder();
     const stopped = new Promise(res => { rec.onstop = res; });
     rec.start(); SFX.rec();
     await new Promise(r => setTimeout(r, 3000));
     try { if (rec.state !== "inactive") rec.stop(); } catch {}
     SFX.stop();
-    await stopped;
-    if (!chunks.length) throw new Error("empty");
+    const take = await stopped;
+    if (!take) throw new Error("empty");
     const ctx = getCtx();
-    const buf = await ctx.decodeAudioData(await new Blob(chunks, { type: chunks[0].type || "" }).arrayBuffer());
+    const buf = await ctx.decodeAudioData(take);
     // Sicherheitsnetz, falls das Ende-Signal ausbleibt (z. B. Ton pausiert) — Knopf nie dauerhaft sperren
     await Promise.race([playback(ctx, buf), new Promise(r => setTimeout(r, (buf.duration || 3) * 2000 + 2000))]);
   } catch (e) {
@@ -8836,7 +8965,7 @@ function pushLocalOuttake(ot) {
   outtakes.push(ot);
   if (outtakes.length > OUTTAKE_MAX) outtakes.shift();
 }
-let lineRec = null, lineChunks = [], recTimer = null, recStartT = 0, recMax = 0;
+let lineRec = null, recTimer = null, recStartT = 0, recMax = 0;
 let recAbortOuttake = false;   // Abbrechen → Clip als Outtake, Take nicht ersetzen
 let recPrepCancel = false;     // Countdown/Vorbereitung abbrechen
 
@@ -9364,10 +9493,9 @@ $("btn-line-rec").onclick = async () => {
     v.pause(); v.volume = boothVol; v.playbackRate = 1;
     await StudioReliability.seekMedia(v, l.t, { cancelled: () => recPrepCancel });
 
-    lineChunks = [];
-    lineRec = voiceRecorder();
-    lineRec.ondataavailable = e => { if (e.data.size) lineChunks.push(e.data); };
-    lineRec.onstop = onLineRecorded;
+    lineRec = takeRecorder();
+    const takeSignal = sceneAudioController.signal;
+    lineRec.onstop = buf => onLineRecorded(buf, l, takeSignal);
     await playMedia(v);
     // KEIN Event-Warten mehr (Race!): pollen, bis das Video wirklich läuft
     await new Promise((res, rej) => {
@@ -9421,7 +9549,6 @@ function forceRecReset() {
   stopRecCue();
   try { $("booth-video").pause(); } catch {}
   if (lineRec && lineRec.state === "recording") {
-    try { if (typeof lineRec.requestData === "function") lineRec.requestData(); } catch {}
     try { lineRec.stop(); } catch {}
   }
   setAbortBtn(false);
@@ -9529,13 +9656,12 @@ function curtainsClose() {
 }
 
 function stopLineRec() {
-  recBusy = false;
+  recBusy = { t: performance.now() };   // bis der Take geprüft ist — onLineRecorded gibt wieder frei
   recording = false;
   clearInterval(recTimer);
   stopRecCue();
   $("booth-video").pause();
   if (lineRec && lineRec.state === "recording") {
-    try { if (typeof lineRec.requestData === "function") lineRec.requestData(); } catch {}
     try { lineRec.stop(); } catch {}
   }
   setAbortBtn(false);
@@ -9544,23 +9670,12 @@ function stopLineRec() {
   SFX.stop();
 }
 
-async function onLineRecorded() {
-  const signal = sceneAudioController.signal;
+async function onLineRecorded(buf, l, signal) {
   const wasAbort = recAbortOuttake;
   recAbortOuttake = false;
   recBusy = false;
   setAbortBtn(false);
   ["btn-line-scene","btn-line-skip","btn-line-orig"].forEach(id => { const el = $(id); if (el) el.disabled = false; });
-  const l = myLines[curLine];
-  if (!l) return;
-
-  let buf = null;
-  try {
-    if (lineChunks.length) {
-      buf = await new Blob(lineChunks, { type: lineChunks[0]?.type || "audio/webm" }).arrayBuffer();
-    }
-  } catch (e) { console.warn("Take-Blob:", e); }
-
   if (signal.aborted) return;
   // Abbrechen mitten in der Line → Blooper behalten, bisherigen Take nicht anfassen
   if (wasAbort) {
@@ -10050,7 +10165,7 @@ function stopSceneRecordings() {
   if (v) { v.onended = null; v.pause(); }
   $("onair").classList.remove("live");
 }
-let rtRecorder = null, rtChunks = [];
+let rtRecorder = null;
 
 async function startRealtime() {
   rememberPlayedScene();
@@ -10079,15 +10194,13 @@ async function startRealtime() {
   await countdown();
   if (stale()) return;
   $("onair").classList.add("live");
-  rtChunks = []; meineAbgaben = [];
-  rtRecorder = voiceRecorder();
-  rtRecorder.ondataavailable = e => { if (e.data.size) rtChunks.push(e.data); };
-  rtRecorder.onstop = async () => {
+  meineAbgaben = [];
+  rtRecorder = takeRecorder();
+  rtRecorder.onstop = buf => {
     $("onair").classList.remove("live");
     status("rec-status", tt("Recording done — collecting all tracks …", "Aufnahme fertig — sammle alle Spuren ein …"));
-    const buf = await new Blob(rtChunks, { type: rtChunks[0]?.type }).arrayBuffer();
     if (stale()) return;
-    const items = [{ startAt: 0, buf }];
+    const items = buf ? [{ startAt: 0, buf }] : [];
     if (isHost) collectTracks(myRole(), items);
     else abgeben({ t: "tracks", role: myRole(), items });
   };

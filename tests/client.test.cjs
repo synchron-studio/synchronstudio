@@ -663,3 +663,21 @@ test('premiere volume messages can be serialized by PeerJS (plain objects)', t =
   assert.ok(msg);
   assert.notEqual(Object.getPrototypeOf(msg.gains), null, 'binarypack needs a normal object');
 });
+
+test('an empty browser recording falls back to the direct microphone capture', async t => {
+  const w=app(t, `
+    voiceRecorder=()=>({state:'inactive',start(){this.state='recording';},stop(){this.state='inactive';this.ondataavailable({data:{size:0}});this.onstop();}});
+    getCtx=()=>({sampleRate:1000,decodeAudioData:async()=>{throw new Error('unreadable');}});
+    pcmTap={active(){}};
+    window.rec=takeRecorder();window.feed=n=>{for(const f of pcmListeners)f(new Float32Array(n).fill(0.5));};window.open=()=>pcmListeners.size;
+    window.head=b=>String.fromCharCode(...new Uint8Array(b,0,4));`);
+  // jsdom-Blob kennt arrayBuffer() je nach Version nicht
+  w.Blob.prototype.arrayBuffer ||= function () { return new Promise(res => { const r=new w.FileReader(); r.onload=()=>res(r.result); r.readAsArrayBuffer(this); }); };
+  const done=new Promise(res=>{w.rec.onstop=res;});
+  w.rec.start();assert.equal(w.rec.state,'recording');
+  w.feed(400);await delay(300);w.rec.stop();
+  const take=await done;
+  assert.ok(take,'take was lost');
+  assert.equal(w.head(take),'RIFF');
+  assert.equal(w.open(),0);
+});
