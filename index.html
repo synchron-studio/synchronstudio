@@ -99,11 +99,6 @@
   body.phone .floaties span:nth-child(n+7){display:none}
   body.still .floaties{display:none}
   body.phone .grain,body.still .grain,body.phone::after,body.still::after{animation:none}
-  .line-shift{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin:12px 0 4px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#121218}
-  .line-shift button{padding:8px 12px;font-size:.82rem;white-space:nowrap}
-  .line-shift input{flex:1 1 150px;min-width:120px;accent-color:var(--amber)}
-  #line-shift-val{min-width:92px;text-transform:none}
-  @media(max-width:600px){.line-shift{display:grid;grid-template-columns:auto 1fr auto}.line-shift .tag:first-child{grid-column:1/3;order:1}#line-shift-reset{order:3;justify-self:end}#line-shift-val{order:2;grid-column:1/3}#line-shift-back{order:4}.line-shift input{order:5;min-width:0;width:100%}#line-shift-fwd{order:6}}
   .wrap{max-width:980px;margin:0 auto;padding:0 20px;position:relative;z-index:1}
 
   /* 🖼️ Feste Seitenpanels links & rechts — nur auf breiten Bildschirmen, damit nichts überlappt */
@@ -1059,7 +1054,6 @@
     .logo{font-size:1.45rem}
     button{min-height:44px;padding:12px 16px;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
     button.big{min-height:52px;width:100%}
-    .boothbtns button{flex:1 1 140px}
     .lineplate{padding:8px 12px 9px}
     .lineplate .lcap{font-size:.95rem}
     .lineplate .lde{font-size:.8rem}
@@ -1091,12 +1085,6 @@
   .rectime{height:6px;background:#1c1c25;border-radius:99px;overflow:hidden;margin:10px 0 8px}
   .rectime i{display:block;height:100%;width:0;background:var(--grad)}
 
-  .boothbtns{display:flex;gap:10px;flex-wrap:wrap;margin:4px 0 8px}
-  #btn-line-rec.recording{background:var(--grad);border:none;color:#14060a;animation:pulse 1.1s infinite}
-  #btn-line-abort{
-    display:none;border-color:#6e1520;color:#f0a0a8;background:linear-gradient(180deg,#2a1418,#1a0e10)
-  }
-  #btn-line-abort:hover{filter:brightness(1.08)}
   .load-reassure{
     display:none;margin:8px 0 0;padding:8px 12px;
     font-family:var(--font-mono);font-size:.72rem;letter-spacing:.04em;line-height:1.35;
@@ -1105,62 +1093,135 @@
   }
   .load-reassure.show{display:block}
 
-  /* Booth: Einstellungen unter den Aktionsknöpfen, einklappbar */
-  .booth-settings{
-    margin-top:12px;border:1px solid var(--line);border-radius:12px;
-    background:
-      repeating-linear-gradient(96deg,rgba(255,255,255,.014) 0 1px,transparent 1px 4px),
-      linear-gradient(180deg,#16161c,#101014);
-    box-shadow:inset 0 1px 0 rgba(255,255,255,.05);
-  }
-  .booth-settings > summary{
-    cursor:pointer;list-style:none;padding:12px 14px;
-    font-family:var(--font-mono);font-size:.7rem;letter-spacing:.14em;text-transform:uppercase;
-    color:var(--amber);user-select:none;display:flex;align-items:center;gap:8px;
-  }
-  .booth-settings > summary::-webkit-details-marker{display:none}
-  .booth-settings > summary::before{
-    content:"";width:0;height:0;border-style:solid;border-width:5px 0 5px 7px;
-    border-color:transparent transparent transparent var(--amber);opacity:.85;
-    transition:transform .12s ease;
-  }
-  .booth-settings[open] > summary::before{transform:rotate(90deg)}
-  .booth-settings .booth-settings-body{padding:2px 14px 14px;border-top:1px solid var(--line)}
-  #scr-booth .video-wipe-host{
-    overflow:hidden;border-radius:12px;border:1px solid var(--line);background:#050508;
-  }
-  #scr-booth canvas.viz{margin:10px 0 2px}
-  #scr-booth .viz-legend{margin:0 0 8px}
-  /* Kabine auf Handys (hochkant und quer): Aufnehmen / Anhören / Weiter stehen direkt unter Video und
-     Wellenform, zwei Knöpfe pro Zeile. Vorher lag „Aufnehmen“ 550–620 px unter dem Video —
-     beim Einsprechen sah man auf dem Handy weder Bild noch Text. */
+  /* ── Kabine: drei große Knöpfe, darunter Werkzeuge, von denen immer nur eins offen ist ── */
+  .booth-card{display:flex;flex-direction:column}
+  .booth-card .booth-head{flex-wrap:nowrap;align-items:center;margin-bottom:12px}
+  .booth-role{min-width:0}
+  .booth-role > div{min-width:0}
+  .booth-role .rname{overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+  .booth-pos{display:flex;align-items:center;gap:12px;flex-shrink:0}
+  #btn-line-prev{padding:9px 13px}
+  #scr-booth .video-wipe-host{overflow:hidden;border-radius:12px;border:1px solid var(--line);background:#050508;max-height:260px;flex-shrink:0}
+  #booth-video{max-height:260px;width:100%;display:block}
+  #scr-booth canvas.viz{height:96px;margin:10px 0 0}
+  #scr-booth .rectime{height:4px;margin:6px 0 0}
+  #scr-booth #booth-status{margin:8px 0;min-height:1.4em}
+  .booth-listen{display:flex;gap:8px;margin-bottom:4px}
+  .booth-listen button{padding:8px 14px;font-size:.86rem;white-space:nowrap}
+  #btn-line-skip{margin-left:auto;color:var(--muted)}
+
+  /* klebt am unteren Rand, falls das Fenster zu niedrig ist — Aufnehmen bleibt immer erreichbar */
+  .boothbtns{display:grid;grid-template-columns:1fr 1.4fr 1fr;gap:10px;position:sticky;bottom:0;z-index:6;padding:8px 0;background:linear-gradient(180deg,transparent,#17171c 25%)}
+  .boothbtns button.big{min-width:0;min-height:58px;width:100%;padding:12px 10px;white-space:nowrap}
+  /* Es gibt immer genau einen „nächsten Schritt“: erst Aufnehmen (Bernstein), mit Take dann Weiter (Grün) */
+  #btn-line-next:not(:disabled){
+    background:linear-gradient(180deg,#6fe6ac,#3bb67c);border-color:#1d6b47;color:#04170d;text-shadow:0 1px 0 rgba(255,255,255,.25);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 2px 0 #14523a,0 6px 20px rgba(95,227,161,.22)}
+  .has-take #btn-line-rec:not(.recording){background:linear-gradient(180deg,#2e261a,#1f1a13);border-color:#8a5a11;color:var(--amber);text-shadow:none;box-shadow:inset 0 1px 0 rgba(255,255,255,.06),0 2px 0 #0d0d11}
+  #btn-line-rec.recording{background:var(--grad);border:none;color:#14060a;animation:pulse 1.1s infinite}
+  #btn-line-abort{border-color:#6e1520;color:#f0a0a8;background:linear-gradient(180deg,#2a1418,#1a0e10)}
+  .is-rec #btn-line-play{display:none}
+  .is-rec .booth-listen,.is-rec .booth-tools{opacity:.35;pointer-events:none}
+  .is-rec .booth-panels{display:none}
+
+  .booth-tools{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:6px}
+  .booth-tools button{min-width:0;padding:9px 6px;display:flex;flex-direction:column;align-items:center;gap:3px;transition:border-color .15s,background .15s}
+  .booth-tools b{font-size:.86rem;font-weight:600;white-space:nowrap}
+  .booth-tools small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--font-mono);font-size:.68rem;color:var(--muted)}
+  .booth-tools small.set{color:var(--amber)}
+  .booth-tools button[aria-expanded=true]{border-color:var(--amber);background:linear-gradient(180deg,#2e261a,#1f1a13)}
+  .booth-panel{margin-top:8px;padding:14px;border:1px solid var(--line);border-radius:12px;background:#121218;display:flex;flex-direction:column;gap:12px;scroll-margin:12px 0 96px}
+  .booth-panel[hidden]{display:none}
+  .booth-panel input[type=range],.booth-panel input[type=checkbox]{accent-color:var(--amber)}
+  .booth-panel .tag{text-transform:none;letter-spacing:.02em}
+  .booth-line{display:flex;align-items:center;gap:10px}
+  .booth-line > .tag:first-child{flex:0 0 150px}
+  .booth-line input[type=range]{flex:1;min-width:0}
+  .booth-line .val{min-width:44px;text-align:right}
+  .booth-line button{padding:9px 14px;font-size:.86rem}
+  .booth-line .speedbtn{width:auto;padding:7px 14px}
+  .booth-note{margin:-6px 0 0;font-size:.8rem;color:var(--muted);line-height:1.4}
+  .booth-check{display:flex;gap:10px;align-items:flex-start;cursor:pointer;font-size:.9rem;line-height:1.4;color:var(--muted)}
+  .booth-check input{width:18px;height:18px;flex-shrink:0;margin-top:1px}
+  .booth-check strong{color:var(--text)}
+  #booth-gate-lamp{display:inline-block;width:9px;height:9px;border-radius:50%;background:#3a3a46;margin-left:4px}
+  #rec-cue-wrap{display:flex;flex-direction:column;gap:10px}
+
+  .line-shift{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:10px}
+  .line-shift #line-shift-val{grid-column:1/3;font-size:.86rem;color:var(--text)}
+  .line-shift button{padding:9px 13px;font-size:.86rem;white-space:nowrap}
+  .line-shift input{min-width:0;width:100%}
+
+  .fx-row,.fx-grid{display:flex;flex-wrap:wrap;gap:8px}
+  .fx-chip{padding:8px 12px;font-size:.86rem;line-height:1.25;text-align:left;border-radius:9px}
+  .fx-chip small{display:block;margin-top:1px;font-weight:400;font-size:.72rem;color:var(--muted)}
+  .fx-chip.on{border-color:var(--amber);color:var(--amber);background:linear-gradient(180deg,#2e261a,#1f1a13)}
+  .fx-chip.playing{box-shadow:0 0 0 2px rgba(240,168,48,.35),0 0 16px rgba(240,168,48,.3)}
+  .fx-tabs{display:flex;gap:4px;border-bottom:1px solid var(--line)}
+  .fx-tabs button{flex:0 1 auto;padding:9px 12px;font-size:.84rem;white-space:nowrap;background:none;border:none;border-bottom:2px solid transparent;border-radius:0;box-shadow:none;color:var(--muted)}
+  .fx-tabs button[aria-pressed=true]{color:var(--amber);border-bottom-color:var(--amber)}
+  .fx-grid{min-height:104px;align-content:flex-start}
+  #btn-fx-fav[aria-pressed=true]{color:var(--amber);border-color:#8a5a11}
+  #booth-leave{display:none}
+
+  /* Handy: Video, Text und Welle oben, die drei großen Knöpfe kleben immer am unteren Rand.
+     Vorher lag „Aufnehmen“ unter dem sichtbaren Bereich — beim Einsprechen fehlten Bild oder Knopf. */
   @media (max-width:700px), (max-height:500px) and (orientation:landscape){
-    #btn-line-rec,#btn-line-abort{order:-3}
-    #btn-line-play{order:-2}
-    #btn-line-next{order:-1}
-    .boothbtns{gap:8px}
-    .boothbtns button.big{flex:1 1 calc(50% - 4px);min-width:0;width:auto;padding-left:8px;padding-right:8px}
-    #scr-booth canvas.viz{height:104px}
-  }
-  /* Handys: Textstreifen unter statt über das Video — auf dem kleinen Bild verdeckte er bis zu
-     zwei Drittel, inklusive der Münder, nach denen man das Timing ausrichtet */
-  @media (max-width:700px), (max-height:500px) and (orientation:landscape){
+    /* Kopfleiste in der Kabine auf eine Zeile: Sprache und Musik braucht hier keiner */
+    body.booth-on header{padding:7px 12px;margin:8px 0;flex-wrap:nowrap}
+    body.booth-on .logo{font-size:1.15rem}
+    body.booth-on .logo span,body.booth-on .lang-switch,body.booth-on #music-toggle,body.booth-on #music-vol,body.booth-on #music-viz{display:none}
+    body.booth-on header .row{flex-wrap:nowrap}
+    body.booth-on #btn-mic-settings{min-height:38px;padding:5px 12px}
+    body.booth-on .onair{font-size:.8rem;padding:7px 11px;letter-spacing:.12em}
+    body.booth-on #patchnotes-btn,body.booth-on #leave-btn{display:none !important}
+    #booth-leave{display:block;margin:4px auto 0;color:var(--muted);font-size:.86rem}
+    body.booth-on{padding-bottom:calc(20px + env(safe-area-inset-bottom,0px))}
+
+    .booth-card{padding:12px 12px 0}
+    .booth-card .booth-head{margin-bottom:8px}
+    .booth-role .tag{display:none}
+    .booth-role img{width:38px;height:38px}
+    .booth-role .rname{font-size:1.12rem;line-height:1.15}
+    .linecount{font-size:1.35rem}
+    .linecount small{display:none}
+    /* Textstreifen unter statt über das Video — er verdeckte sonst die Münder */
+    #scr-booth .video-wipe-host{max-height:none}
+    #booth-video{max-height:min(260px,28vh);object-fit:contain}
     #scr-booth .lineplate{position:static;border-top:2px solid rgba(240,168,48,.4);padding:8px 12px 9px;
       background:linear-gradient(180deg,#14141a,#0c0c11);box-shadow:none}
     #scr-booth .lineplate .lcap{font-size:1rem}
-    #scr-booth .video-wipe-host{max-height:none !important}  /* Video + Textstreifen untereinander */
-    /* Im Spiel stören die festen Ecken-Knöpfe: Patch Notes weg, „Raum verlassen“ kompakt */
-    body.ingame #patchnotes-btn{display:none}
-    body.ingame #leave-btn{padding:9px 12px !important;font-size:.76rem !important;opacity:.85}
+    #scr-booth canvas.viz{height:72px;margin-top:8px}
+    #scr-booth #booth-status{margin:6px 0;font-size:.82rem}
+    .booth-listen{margin-bottom:0}
+    .booth-listen button{padding:8px 11px}
+    .booth-tools{gap:6px;margin-top:8px}
+    .booth-tools b{font-size:.74rem}
+    .booth-tools button{padding:8px 3px}
+    .boothbtns{order:9;gap:8px;margin:10px -12px 0;
+      padding:10px 12px calc(10px + env(safe-area-inset-bottom,0px));
+      background:linear-gradient(180deg,rgba(19,19,24,.94),#131318 30%);border-top:1px solid var(--line);border-radius:0 0 var(--radius) var(--radius)}
+    .boothbtns button.big{min-height:54px;padding:8px 4px;font-size:.92rem}
+    .is-rec .boothbtns{grid-template-columns:1.25fr 1.35fr .95fr}
+    .booth-line > .tag:first-child{flex-basis:104px}
+    #tool-voice .booth-line{flex-wrap:wrap}
+    #my-line-gain-warn{flex-basis:100%;text-align:right}
+    .line-shift{grid-template-columns:1fr 1fr}
+    .line-shift #line-shift-val{grid-column:1}
+    .line-shift input{grid-column:1/3;grid-row:2;height:34px}
+    .fx-row{flex-wrap:nowrap;overflow-x:auto;margin:0 -14px;padding:2px 14px 6px;scrollbar-width:none}
+    .fx-row::-webkit-scrollbar{display:none}
+    .fx-row .fx-chip{flex-shrink:0}
+    .fx-tabs button{flex:1 1 0;padding:9px 2px;font-size:.8rem}
+    .fx-grid{display:grid;grid-template-columns:1fr 1fr;min-height:0}
+    .fx-grid .fx-chip{width:100%;min-width:0}
   }
-  /* Handy quer: wenig Höhe — Video kleiner, drei Knöpfe pro Zeile, Legende weg */
+  /* Handy quer: wenig Höhe */
   @media (max-height:500px) and (orientation:landscape){
-    #scr-booth .video-wipe-host{max-height:none !important}
-    #booth-video{max-height:36vh !important}
-    #booth-video{object-fit:contain}
-    #scr-booth .viz-legend{display:none}
-    .boothbtns button.big{flex-basis:calc(33.33% - 6px);min-height:44px;padding-top:8px;padding-bottom:8px}
-    #scr-booth canvas.viz{height:56px}
+    #booth-video{max-height:38vh}
+    #scr-booth canvas.viz{height:48px}
+    .boothbtns button.big{min-height:44px}
+    .boothbtns{padding-top:6px;padding-bottom:calc(6px + env(safe-area-inset-bottom,0px))}
   }
 
   .prompter{margin-top:14px;min-height:60px}
@@ -1890,14 +1951,17 @@
 
   <!-- LINE-BOOTH: Zeile für Zeile einsprechen -->
   <section class="screen" id="scr-booth">
-    <div class="card">
+    <div class="card booth-card">
       <div class="booth-head">
         <div class="booth-role"><img id="booth-avatar" alt="" style="display:none"><div><span class="tag" data-i18n="booth.role">Your role</span><div class="rname" id="booth-rolename">—</div></div></div>
-        <div class="linecount" id="booth-count">1/1<small data-i18n="booth.line">Voiceline</small></div>
+        <div class="booth-pos">
+          <button type="button" class="ghost" id="btn-line-prev" data-i18n-title="booth.prev" title="Previous line" aria-label="Previous line">⬅</button>
+          <div class="linecount" id="booth-count">1/1<small data-i18n="booth.line">Voiceline</small></div>
+        </div>
       </div>
 
-      <div class="video-wipe-host" style="max-height:260px">
-        <video id="booth-video" playsinline preload="auto" style="max-height:260px;width:100%;display:block"></video>
+      <div class="video-wipe-host">
+        <video id="booth-video" playsinline preload="auto"></video>
         <div class="lineplate">
           <div class="lwho" id="line-who">—</div>
           <div class="lcap" id="line-text">—</div>
@@ -1912,100 +1976,116 @@
       </div>
       <div class="bar" id="booth-bar" style="display:none"><i></i></div>
 
-      <canvas class="viz" id="viz"></canvas>
-      <p class="tag viz-legend"><span style="color:#c84bff" data-i18n="booth.viz.orig">■ Original on top</span> &nbsp; <span style="color:#5aaaff" data-i18n="booth.viz.you">■ Your voice below</span> &nbsp; <span style="opacity:.65" data-i18n="booth.viz.dash">dashed = original ends here</span></p>
+      <canvas class="viz" id="viz" data-i18n-title="booth.viz.title" title="Top: original · bottom: you · dashed: the original ends here"></canvas>
+      <div class="rectime"><i id="rectime-fill"></i></div>
+      <p class="status" id="booth-status" data-i18n="booth.status">Unlimited tries — record until it clicks.</p>
+
+      <div class="booth-listen">
+        <button type="button" class="ghost" id="btn-line-scene" data-i18n="booth.scene">🎬 Scene</button>
+        <button type="button" class="ghost" id="btn-line-orig" style="display:none" data-i18n="booth.orig">🗣 Original</button>
+        <button type="button" class="ghost" id="btn-line-skip" style="display:none" data-i18n="booth.skip" data-i18n-title="booth.skip.title" title="Don’t dub this line, keep the original voice">⏭ Skip</button>
+      </div>
 
       <div class="boothbtns">
-        <button class="big ghost" id="btn-line-prev" data-i18n="booth.prev">⬅ Previous</button>
-        <button class="big" id="btn-line-scene" data-i18n="booth.scene">🎬 Watch scene</button>
-        <button class="big" id="btn-line-orig" style="display:none" data-i18n="booth.orig">🗣 Hear original</button>
-        <button class="big primary" id="btn-line-rec" data-i18n="booth.rec">⏺ Record</button>
-        <button class="big ghost" id="btn-line-abort" type="button" data-i18n="booth.abort" data-i18n-title="booth.abort.title" title="Keep failed attempt as outtake, don’t replace take">✕ Cancel</button>
+        <button class="big ghost" id="btn-line-abort" type="button" style="display:none" data-i18n="booth.abort" data-i18n-title="booth.abort.title" title="Keep failed attempt as outtake, don’t replace take">✕ Cancel</button>
         <button class="big" id="btn-line-play" disabled data-i18n="booth.play">▶ Listen</button>
-        <button class="big" id="btn-line-next" disabled data-i18n="booth.next">✅ Good, next</button>
-        <button class="big ghost" id="btn-line-skip" style="display:none" data-i18n="booth.skip">⏭ Skip (keep original)</button>
+        <button class="big primary" id="btn-line-rec" data-i18n="booth.rec">⏺ Record</button>
+        <button class="big" id="btn-line-next" disabled data-i18n="booth.next">✅ Next</button>
       </div>
-      <div class="line-shift" id="line-shift" style="display:none">
-        <span class="tag" data-i18n="booth.shift">↔ Shift take</span>
-        <button type="button" class="ghost" id="line-shift-back" data-i18n="booth.shift.back">◀ earlier</button>
-        <input type="range" id="line-shift-range" min="-1.5" max="1.5" step="0.01" value="0" data-i18n-title="booth.shift.title" title="Keeps your take and only moves when it starts" aria-label="Shift take">
-        <button type="button" class="ghost" id="line-shift-fwd" data-i18n="booth.shift.fwd">later ▶</button>
-        <span class="tag" id="line-shift-val"></span>
-        <button type="button" class="ghost" id="line-shift-reset" aria-label="Reset">↺</button>
+
+      <div class="booth-tools" id="booth-tools">
+        <button type="button" class="ghost" data-tool="fx" aria-expanded="false" aria-controls="tool-fx"><b data-i18n="booth.tool.fx">🎭 Effect</b><small id="tool-fx-val"></small></button>
+        <button type="button" class="ghost" data-tool="shift" aria-expanded="false" aria-controls="tool-shift" data-i18n-title="booth.shift.title" title="Keeps your take and only moves when it starts"><b data-i18n="booth.tool.shift">↔ Shift</b><small id="tool-shift-val"></small></button>
+        <button type="button" class="ghost" data-tool="voice" aria-expanded="false" aria-controls="tool-voice"><b data-i18n="booth.tool.voice">🔊 Volume</b><small id="tool-voice-val"></small></button>
+        <button type="button" class="ghost" data-tool="more" aria-expanded="false" aria-controls="tool-more"><b data-i18n="booth.tool.more">⚙ More</b><small data-i18n="booth.tool.more.sub">Mic, tempo</small></button>
       </div>
-      <p class="status" id="booth-status" data-i18n="booth.status">Unlimited tries — record until it clicks.</p>
-      <div class="rectime"><i id="rectime-fill"></i></div>
 
-      <details class="booth-settings">
-        <summary data-i18n="booth.settings">🎚 Settings</summary>
-        <div class="booth-settings-body">
-          <label class="tag" style="display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap">
-            <span data-i18n="booth.gate">🎚 Noise gate (pauses + background noise):</span> <span id="booth-gate-val">50%</span>
-            <input type="range" id="booth-gate" min="0" max="1" step="0.05" value="0.5" style="flex:1;max-width:220px;accent-color:var(--amber)">
-            <span id="booth-gate-lamp" style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#3a3a46" data-i18n-title="mic.gate.lamp" title="green = gate open (you are audible)"></span>
-          </label>
-          <p class="tag" style="margin:2px 0 0;opacity:.75" data-i18n="booth.gate.hint">Medium = keyboard/noise gone in pauses. Very high also ducks next to speech — too high can sound muffled.</p>
-
-          <div class="row" style="margin:12px 0 10px;gap:16px">
-            <span class="tag" data-i18n="booth.speed">Practice tempo:</span>
-            <button class="rolebtn speedbtn mine" data-s="1" style="width:auto;padding:6px 12px">1×</button>
-            <button class="rolebtn speedbtn" data-s="0.75" style="width:auto;padding:6px 12px">0.75×</button>
-            <button class="rolebtn speedbtn" data-s="0.5" style="width:auto;padding:6px 12px">0.5×</button>
-            <span style="flex:1"></span>
-            <span class="tag" data-i18n="booth.video">🔊 Video</span>
-            <input type="range" id="booth-vol" min="0" max="1" step="0.05" value="0.55" style="width:120px;accent-color:var(--amber)">
-          </div>
-          <label style="display:flex;gap:8px;align-items:center;cursor:pointer;margin-bottom:8px;font-size:.9rem;color:var(--muted)">
-            <input type="checkbox" id="rec-timer" checked style="accent-color:var(--amber);width:17px;height:17px">
-            <span data-i18n="booth.timer">⏱ 3-sec countdown before recording · Space = record / stop</span>
-          </label>
-          <label style="display:flex;gap:8px;align-items:center;cursor:pointer;margin-bottom:8px;font-size:.9rem;color:var(--muted)">
-            <input type="checkbox" id="rec-wipe" style="accent-color:var(--amber);width:17px;height:17px">
-            <span data-i18n="booth.wipe">⬜ White bar countdown (Synchronstudios style) — instead of numbers</span>
-          </label>
-          <div id="rec-cue-wrap" style="margin-bottom:10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#121218">
-            <label style="display:flex;gap:8px;align-items:center;cursor:pointer;font-size:.92rem;font-weight:600">
-              <input type="checkbox" id="rec-cue-orig" style="accent-color:var(--amber);width:17px;height:17px">
-              <span data-i18n="booth.cue">🗣 Hear original while recording</span>
-            </label>
-            <p class="tag" style="margin:6px 0 8px;opacity:.8" data-i18n="booth.cue.hint">Ear help only — not mixed into the take. Best with headphones.</p>
-            <label class="tag" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-              <span data-i18n="booth.cue.vol">Cue volume:</span> <span id="rec-cue-vol-val">45%</span>
-              <input type="range" id="rec-cue-vol" min="0" max="1" step="0.05" value="0.45" style="flex:1;max-width:220px;accent-color:var(--amber)">
-            </label>
-          </div>
-          <label class="tag" style="display:flex;gap:8px;align-items:flex-start;margin-bottom:10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#121218;text-transform:none;letter-spacing:.02em;line-height:1.35">
-            <input type="checkbox" id="strip-role-fx" style="accent-color:var(--amber);width:17px;height:17px;margin-top:2px;flex-shrink:0">
-            <span data-i18n-html="booth.fx.off.html"><strong style="color:var(--amber)">Role effect off</strong> — the scene effect (e.g. monster) no longer applies to you. Per line you can still pick one yourself.</span>
-          </label>
-          <label class="tag" style="display:flex;gap:8px;align-items:center;margin-bottom:6px">
-            <span data-i18n="booth.fx.line">🎚 Your effect for this line:</span>
-            <select id="my-effect-select" style="flex:1;max-width:260px"></select>
-          </label>
-          <div class="row" style="margin:0 0 10px;gap:10px;align-items:center">
+      <div class="booth-panels">
+        <div class="booth-panel" id="tool-fx" data-panel="fx" hidden>
+          <span class="tag" data-i18n="booth.fx.quick">Favourites &amp; last used</span>
+          <div class="fx-row" id="fx-quick"></div>
+          <div class="fx-tabs" id="fx-tabs"></div>
+          <div class="fx-grid" id="fx-grid"></div>
+          <div class="booth-line">
             <span class="tag" data-i18n="booth.fx.amt">Strength</span>
-            <input type="range" id="my-effect-amount" min="0" max="1" step="0.05" value="1" style="flex:1;max-width:200px">
-            <span class="tag" id="my-effect-amount-val" style="min-width:38px">100%</span>
-            <button class="ghost" id="btn-fx-preview" style="padding:6px 12px;font-size:.82rem" data-i18n="booth.fx.prev">🔊 Preview</button>
+            <input type="range" id="my-effect-amount" min="0" max="1" step="0.05" value="1" aria-label="Strength">
+            <span class="tag val" id="my-effect-amount-val">100%</span>
           </div>
-          <div class="row" style="margin:0 0 10px;gap:10px;align-items:center">
-            <span class="tag" data-i18n="booth.gain">🔊 Your volume</span>
-            <input type="range" id="my-line-gain" min="0.05" max="4" step="0.05" value="1" style="flex:1;max-width:200px" data-i18n-title="booth.gain.title" title="Too loud (e.g. from effects)? Turn down. Too quiet? Turn up — for preview, premiere & save.">
-            <span class="tag" id="my-line-gain-val" style="min-width:44px">100%</span>
-            <span class="tag" id="my-line-gain-warn" style="color:var(--hot);display:none" data-i18n="booth.gain.warn">⚠ clipping</span>
+          <div class="booth-line">
+            <button type="button" class="ghost" id="btn-fx-preview" data-i18n="booth.fx.prev">🔊 Preview</button>
+            <button type="button" class="ghost" id="btn-fx-fav" aria-pressed="false"></button>
           </div>
-          <div style="margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#121218">
-            <div class="tag" style="margin-bottom:8px" data-i18n="booth.pan">🎧 Where does the voice come from? (Stereo)</div>
-            <div class="pan-btns" id="my-line-pan"></div>
-            <p class="tag" style="margin:8px 0 0;opacity:.75;text-transform:none;letter-spacing:.02em;font-size:.72rem;line-height:1.35" data-i18n="booth.pan.hint">Default is center. Change only if you want left/right — applies to premiere &amp; save.</p>
+          <label class="booth-check">
+            <input type="checkbox" id="strip-role-fx">
+            <span data-i18n-html="booth.fx.off.html"><strong>Role effect off</strong> — the scene effect (e.g. monster) no longer applies to you.</span>
+          </label>
+        </div>
+
+        <div class="booth-panel" id="tool-shift" data-panel="shift" hidden>
+          <div class="line-shift" id="line-shift">
+            <span class="tag" id="line-shift-val"></span>
+            <button type="button" class="ghost" id="line-shift-reset" data-i18n="booth.shift.reset">↺ Reset</button>
+            <button type="button" class="ghost" id="line-shift-back" data-i18n="booth.shift.back">◀ earlier</button>
+            <input type="range" id="line-shift-range" min="-1.5" max="1.5" step="0.01" value="0" aria-label="Shift take">
+            <button type="button" class="ghost" id="line-shift-fwd" data-i18n="booth.shift.fwd">later ▶</button>
           </div>
         </div>
-      </details>
+
+        <div class="booth-panel" id="tool-voice" data-panel="voice" hidden>
+          <div class="booth-line">
+            <span class="tag" data-i18n="booth.gain">Your volume</span>
+            <input type="range" id="my-line-gain" min="0.05" max="4" step="0.05" value="1" data-i18n-title="booth.gain.title" title="Too loud (e.g. from effects)? Turn down. Too quiet? Turn up — for preview, premiere & save.">
+            <span class="tag val" id="my-line-gain-val">100%</span>
+            <span class="tag" id="my-line-gain-warn" style="color:var(--hot);display:none" data-i18n="booth.gain.warn">⚠ clipping</span>
+          </div>
+          <span class="tag" data-i18n="booth.pan">🎧 Where does the voice come from? (Stereo)</span>
+          <div class="pan-btns" id="my-line-pan"></div>
+        </div>
+
+        <div class="booth-panel" id="tool-more" data-panel="more" hidden>
+          <div class="booth-line">
+            <span class="tag"><span data-i18n="booth.gate">Noise gate</span> <span id="booth-gate-lamp" data-i18n-title="mic.gate.lamp" title="green = gate open (you are audible)"></span></span>
+            <input type="range" id="booth-gate" min="0" max="1" step="0.05" value="0.5" aria-label="Noise gate">
+            <span class="tag val" id="booth-gate-val">50%</span>
+          </div>
+          <p class="booth-note" data-i18n="booth.gate.hint">Medium = keyboard/noise gone in pauses. Very high also ducks next to speech — too high can sound muffled.</p>
+          <div class="booth-line">
+            <span class="tag" data-i18n="booth.video">Video volume</span>
+            <input type="range" id="booth-vol" min="0" max="1" step="0.05" value="0.55" aria-label="Video">
+          </div>
+          <div class="booth-line speed">
+            <span class="tag" data-i18n="booth.speed">Practice tempo</span>
+            <button type="button" class="rolebtn speedbtn mine" data-s="1">1×</button>
+            <button type="button" class="rolebtn speedbtn" data-s="0.75">0.75×</button>
+            <button type="button" class="rolebtn speedbtn" data-s="0.5">0.5×</button>
+          </div>
+          <label class="booth-check">
+            <input type="checkbox" id="rec-timer" checked>
+            <span data-i18n="booth.timer">3-sec countdown before recording · Space = record / stop</span>
+          </label>
+          <label class="booth-check">
+            <input type="checkbox" id="rec-wipe">
+            <span data-i18n="booth.wipe">White bar countdown (Synchronstudios style) — instead of numbers</span>
+          </label>
+          <div id="rec-cue-wrap">
+            <label class="booth-check">
+              <input type="checkbox" id="rec-cue-orig">
+              <span data-i18n-html="booth.cue.html"><strong>Hear original while recording</strong> — only in your ear, not in the take. Best with headphones.</span>
+            </label>
+            <div class="booth-line">
+              <span class="tag" data-i18n="booth.cue.vol">Original volume</span>
+              <input type="range" id="rec-cue-vol" min="0" max="1" step="0.05" value="0.45" aria-label="Original volume">
+              <span class="tag val" id="rec-cue-vol-val">45%</span>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
     <div class="card">
       <h2 data-i18n="booth.studio">Studio status</h2>
       <div class="players" id="booth-players"></div>
     </div>
+    <button type="button" class="ghost" id="booth-leave" data-i18n="booth.leave">🚪 Leave room</button>
   </section>
 
   <!-- DUELL-ABSTIMMUNG -->
@@ -2395,10 +2475,10 @@
       <button class="primary" id="btn-ach-close" data-i18n="ach.close">Close</button>
     </div>
   </div>
-  <script src="i18n.js?v=9.33.0"></script>
-  <script src="fix-webm-duration.js?v=9.33.0"></script>
-  <script src="reliability.js?v=9.33.0"></script>
-  <script src="client.js?v=9.33.0"></script>
+  <script src="i18n.js?v=9.34.0"></script>
+  <script src="fix-webm-duration.js?v=9.34.0"></script>
+  <script src="reliability.js?v=9.34.0"></script>
+  <script src="client.js?v=9.34.0"></script>
   <!-- Besucherzähler (GoatCounter) — Stats: https://synchronstudio.goatcounter.com -->
   <script data-goatcounter="https://synchronstudio.goatcounter.com/count"
           async src="https://gc.zgo.at/count.js"></script>

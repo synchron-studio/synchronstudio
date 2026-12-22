@@ -5,7 +5,7 @@
    Modus B: Realtime (eigene Videos ohne Timings)
    ═══════════════════════════════════════════════════════════════ */
 
-const APP_VERSION = "9.33.0";
+const APP_VERSION = "9.34.0";
 
 // Letzte Fehler & Warnungen für „🐞 Problem melden“ mitschreiben — bleibt nur im Speicher
 // dieses Browsers, verschickt wird nichts automatisch.
@@ -863,6 +863,17 @@ document.body.insertAdjacentHTML("beforeend",
    </div>`);
 
 const PATCH_NOTES = [
+  { v: "9.34.0", items: [
+    "🎙 Kabine aufgeräumt: drei große Knöpfe (Anhören, Aufnehmen, Weiter), auf dem Handy immer am unteren Rand sichtbar",
+    "🧰 Effekt, Verschieben, Stimme und Einstellungen liegen jetzt in vier kleinen Werkzeugen, der aktuelle Wert steht direkt drauf",
+    "🎭 Effekte einfach antippen und sofort hören, mit Favoriten und den zuletzt benutzten ganz vorn",
+    "🕶 Blind-Modus: Die Effekt-Vorschau verrät die Originalstimme nicht mehr"
+  ], itemsEn: [
+    "🎙 Tidier booth: three big buttons (Listen, Record, Next), always visible at the bottom on phones",
+    "🧰 Effect, shift, volume and settings now live in four small tools that show their current value",
+    "🎭 Just tap an effect to hear it right away, with favourites and last used ones in front",
+    "🕶 Blind mode: the effect preview no longer gives away the original voice"
+  ]},
   { v: "9.33.0", items: [
     "↔ Take verschieben: guten Take behalten und nur früher oder später einsetzen lassen, in der Kabine und beim Nachbessern vor der Premiere",
     "🎚 Auto-Ausgleich passt jetzt jede Line an die Originalstimme an (Klang und Lautstärke)",
@@ -4428,6 +4439,7 @@ show = function(id) {
   [spL, spR].forEach(sp => { if (sp) sp.style.visibility = showPanels ? "visible" : "hidden"; });
   if (showPanels) setTimeout(renderDrawBoard, 30);   // Canvas war ggf. gerade erst sichtbar -> Größe neu berechnen & zeichnen
   document.body.classList.toggle("ingame", calm);
+  document.body.classList.toggle("booth-on", id === "scr-booth");
   document.body.classList.toggle("still", id === "scr-avatar");   // hunderte Bilder: Hintergrund steht still
 };
 
@@ -4532,7 +4544,7 @@ function LOBBY_TIPS() {
     tt("🕶 Blind mode: no translation, no original — pure improvisation.", "🕶 Blind-Modus: keine Übersetzung, kein Original — reines Improvisieren."),
     tt("🐢 In the editor you can watch scenes at 0.5× to time lips better.", "🐢 Im Editor kannst du Szenen in 0.5× ansehen, um Lippen besser zu timen."),
     tt("🎮 While you wait: TicTacToe, click battle, reaction duel and type racer wait below!", "🎮 Während ihr wartet: TicTacToe, Klick-Battle, Reaktions-Duell und Tipp-Renner warten unten!"),
-    tt("🗣 “Hear original” shows you the real delivery before you record.", "🗣 „Original anhören” zeigt dir die echte Betonung, bevor du aufnimmst."),
+    tt("🗣 “Original” in the booth plays you the real delivery before you record.", "🗣 „Original“ in der Kabine spielt dir die echte Betonung vor, bevor du aufnimmst."),
     tt("⭐ After each round you rate each other — best speaker gets the crown 👑", "⭐ Nach jeder Runde bewertet ihr euch gegenseitig — bester Sprecher kriegt die Krone 👑"),
     tt("⬇ The finished result can be saved as video — perfect for TikTok.", "⬇ Das fertige Ergebnis lässt sich als Video speichern — perfekt für TikTok."),
     tt("🎨 Build your own scenes in the scene editor — no Choicer-Voicer pack needed.", "🎨 Baut euch eigene Szenen im Szenen-Editor — kein Choicer-Voicer-Pack nötig."),
@@ -7336,18 +7348,18 @@ function effectLabel(key) {
   const k = key || "none";
   const map = {
     none: tt("Normal", "Normal"),
-    vintage_1990: tt("Vintage / 90s tape", "Vintage / 90er Tape"),
-    radio: tt("Walkie-talkie", "Funkgerät"),
-    telefon: tt("Phone", "Telefon"),
+    vintage_1990: tt("📼 90s tape", "📼 90er-Tape"),
+    radio: tt("📟 Walkie-talkie", "📟 Funkgerät"),
+    telefon: tt("📞 Phone", "📞 Telefon"),
     hall: tt("🏛 Large hall", "🏛 Große Halle"),
-    megaphone: tt("Megaphone", "Megafon"),
-    underwater: tt("Underwater", "Unter Wasser"),
-    helium: tt("Helium", "Helium"),
-    monster: tt("Monster", "Monster"),
-    robot: tt("Robot", "Roboter"),
-    chorus: tt("Doppelgänger", "Doppelgänger"),
-    echo: tt("Slapback echo", "Nachschlag-Echo"),
-    titan: tt("Titan (very deep)", "Titan (sehr tief)"),
+    megaphone: tt("📣 Megaphone", "📣 Megafon"),
+    underwater: tt("🌊 Underwater", "🌊 Unter Wasser"),
+    helium: tt("🎈 Helium", "🎈 Helium"),
+    monster: tt("👹 Monster", "👹 Monster"),
+    robot: tt("🤖 Robot", "🤖 Roboter"),
+    chorus: tt("👯 Doppelgänger", "👯 Doppelgänger"),
+    echo: tt("🔁 Slapback echo", "🔁 Nachschlag-Echo"),
+    titan: tt("🗿 Titan (very deep)", "🗿 Titan (sehr tief)"),
     studio: tt("🎙 Studio quality (helps bad mics)", "🎙 Studio-Qualität (rettet schlechte Mikros)"),
     far: tt("📏 A few steps away", "📏 Ein paar Schritte entfernt"),
     veryfar: tt("📏 Far away (shouting distance)", "📏 Weit weg (Rufweite)"),
@@ -7356,7 +7368,7 @@ function effectLabel(key) {
     nextroom: tt("🏠 From the next room", "🏠 Aus dem Nebenzimmer"),
     above: tt("⬆ From above / from a rooftop", "⬆ Von oben / vom Dach"),
     whisper: tt("🤫 Whisper (close to ear)", "🤫 Flüstern (dicht am Ohr)"),
-    shout: tt("📣 Shouting", "📣 Rufen / Schreien"),
+    shout: tt("🗯 Shouting", "🗯 Rufen / Schreien"),
     crowd: tt("👥 In a crowd", "👥 In einer Menschenmenge"),
     pa: tt("📢 PA / loudspeaker announcement", "📢 Lautsprecher-Durchsage"),
     tv: tt("📺 From a TV / small speaker", "📺 Aus dem Fernseher / kleiner Box"),
@@ -9345,6 +9357,7 @@ function startBooth() {
   $("onair").classList.add("live");
   SFX.go();
   startVizOn("viz");
+  openBoothTool(null);
   renderLine();
 }
 
@@ -9379,11 +9392,12 @@ function lineSecondaryText(l) {
 
 function renderLine() {
   const l = myLines[curLine];
+  stopBoothPlayback();
   if (!l) return finishBooth();
   origReqId++;   // Line gewechselt -> jede noch wartende "Original anhören"-Anfrage von vorher wird ungültig
   if (origSrc) { try { origSrc.stop(); } catch {} origSrc = null; }
   stopRecCue();
-  const ob = $("btn-line-orig"); if (ob) ob.textContent = tt("🗣 Listen to original", "🗣 Original anhören");
+  const ob = $("btn-line-orig"); if (ob) ob.textContent = t("booth.orig");
   syncBoothGateUI();
   $("booth-count").innerHTML = `${curLine + 1}/${myLines.length}<small>Voiceline</small>`;
   $("line-who").textContent = l.who + (l.chars.length > 1 ? tt(" (together!)", " (zusammen!)") : "");
@@ -9399,30 +9413,19 @@ function renderLine() {
   const prevBtn = $("btn-line-prev");
   if (prevBtn) { prevBtn.style.display = redoMode !== null ? "none" : ""; prevBtn.disabled = curLine <= 0; }
   $("btn-line-next").textContent = redoMode !== null
-    ? tt("✅ Update & back", "✅ Aktualisieren & zurück")
-    : tt("✅ Good, next", "✅ Passt, weiter");
+    ? tt("✅ Done", "✅ Fertig")
+    : t("booth.next");
   const sk = $("btn-line-skip"); if (sk) sk.style.display = lineHasOrig(l) ? "" : "none";
   const og = $("btn-line-orig"); if (og) og.style.display = (lineHasOrig(l) && !scene.blind) ? "" : "none";
   const cueWrap = $("rec-cue-wrap");
   if (cueWrap) cueWrap.style.display = (lineHasOrig(l) && !scene.blind) ? "" : "none";
-  const efSel = $("my-effect-select");
-  if (efSel) {
-    const baseRole = roleOf(roleOfLine(l) ?? myRole()) || { effect: "none" };
-    const sceneDefault = effectiveRole(baseRole, l).effect;
-    const stdLabel = stripRoleFx
-      ? tt("Normal (role FX off)", "Normal (Rollen-Effekt aus)")
-      : effectLabel(sceneDefault);
-    efSel.innerHTML = `<option value="">🎭 ${esc(tt("Default", "Standard"))} (${esc(stdLabel)})</option>` +
-      effectOptionsHtml();
-    efSel.value = myEffectOverrides[l.idx] || "";
-  }
   const sx = $("strip-role-fx");
   if (sx) sx.checked = !!stripRoleFx;
-  syncFxAmountUI(l);
+  fxPreviewRaw = null; fxPreviewCacheKey = null;
+  renderFxPicker(l);
   syncLineGainUI(l);
   syncLinePanUI(l);
-  syncLineShiftUI(l); clearTimeout(shiftPlayT);
-  stopFxPreview(); fxPreviewRaw = null; fxPreviewCacheKey = null;
+  syncLineShiftUI(l);
   $("rectime-fill").style.width = "0";
   if (lineHasOrig(l)) previewRefViz(l); else { cancelAnimationFrame(vizRAF); const c = $("viz"); if (c) { const g = c.getContext("2d"); g.clearRect(0,0,c.width,c.height); } }
   if (takes[l.idx] && takes[l.idx] !== "SKIP") showTakeWave(l);
@@ -9622,6 +9625,7 @@ function boothButtons_unused(dis) { ["btn-line-scene","btn-line-play","btn-line-
 function setAbortBtn(show) {
   const b = $("btn-line-abort");
   if (b) b.style.display = show ? "" : "none";
+  $("scr-booth").classList.toggle("is-rec", !!show);   // Anhören macht Platz für Abbrechen, Werkzeuge treten zurück
 }
 function abortLineRec() {
   // Countdown / Vorbereitung: sauber abbrechen, nichts speichern
@@ -9648,7 +9652,10 @@ function boothFocusVideo() {
   const host = document.querySelector("#scr-booth .video-wipe-host");
   if (!host || !document.querySelector("#scr-booth.active")) return;
   const r = host.getBoundingClientRect();
-  if (r.top >= 0 && r.bottom <= window.innerHeight) return;
+  // Auf dem Handy klebt die Knopfleiste am unteren Rand und verdeckt dort einen Streifen
+  const bar = document.querySelector("#scr-booth .boothbtns");
+  const covered = bar && getComputedStyle(bar).position === "sticky" ? bar.offsetHeight : 0;
+  if (r.top >= 0 && r.bottom <= window.innerHeight - covered) return;
   try { host.scrollIntoView({ block: "start", behavior: "smooth" }); } catch { host.scrollIntoView(true); }
 }
 $("btn-line-rec").onclick = async () => {
@@ -9659,6 +9666,7 @@ $("btn-line-rec").onclick = async () => {
     return;
   }
   recBusy = { t: performance.now() };
+  stopBoothPlayback();   // sonst nimmt das Mikro die eigene Vorschau mit auf
   boothFocusVideo();
   recPrepCancel = false;
   recAbortOuttake = false;
@@ -9854,7 +9862,7 @@ function stopLineRec() {
     try { lineRec.stop(); } catch {}
   }
   setAbortBtn(false);
-  $("btn-line-rec").textContent = tt("⏺ Record again", "⏺ Nochmal aufnehmen");
+  $("btn-line-rec").textContent = tt("⏺ Again", "⏺ Nochmal");
   $("btn-line-rec").classList.remove("recording");
   SFX.stop();
 }
@@ -9938,10 +9946,23 @@ async function rollBoothVideo(v, l, volume, rate, alive) {
   return Math.max(0, Math.min(1, v.currentTime - l.t));
 }
 let previewSrc = null, previewToken = 0;
+/** Alles stoppen, was in der Kabine gerade vorspielt (eigener Take, Effekt-Vorschau). */
+function stopBoothPlayback() {
+  clearTimeout(shiftPlayT); clearTimeout(fxRestartT);
+  previewToken++;
+  if (previewSrc) {
+    previewSrc.onended = null;   // hält sonst verspätet das Video der nächsten Aufnahme an
+    try { previewSrc.stop(); } catch {}
+    previewSrc = null;
+    try { $("booth-video").pause(); } catch {}
+  }
+  stopFxPreview();
+}
 $("btn-line-play").onclick = async () => {
   const l = myLines[curLine];
   if (!l || !takes[l.idx] || takes[l.idx] === "SKIP") return;
   if (previewSrc) { try { previewSrc.stop(); } catch {} previewSrc = null; }
+  stopFxPreview();
   const token = ++previewToken;   // schnelles Mehrfachklicken spielte den Take mehrmals übereinander
   try {
     const ctx = getCtx();
@@ -10004,15 +10025,41 @@ function syncLineGainUI(l) {
 
 // ── Take verschieben: guten Take behalten, nur den Einsatz korrigieren ──
 const SHIFT_MAX = 1.5;
+const hasTake = l => !!(l && takes[l.idx] && takes[l.idx] !== "SKIP");
+
+// ── Werkzeuge unter den großen Knöpfen: immer höchstens eins offen, der aktuelle Wert steht schon auf dem Knopf ──
+let boothTool = null;
+function openBoothTool(id) {
+  boothTool = id === "shift" && !hasTake(myLines[curLine]) ? null : id;
+  document.querySelectorAll("#booth-tools [data-tool]").forEach(b => b.setAttribute("aria-expanded", String(b.dataset.tool === boothTool)));
+  document.querySelectorAll("#scr-booth [data-panel]").forEach(p => { p.hidden = p.dataset.panel !== boothTool; });
+}
+document.querySelectorAll("#booth-tools [data-tool]").forEach(b => b.onclick = () => {
+  openBoothTool(boothTool === b.dataset.tool ? null : b.dataset.tool);
+  const p = boothTool && $("tool-" + boothTool);
+  if (p) try { p.scrollIntoView({ block: "nearest", behavior: "smooth" }); } catch {}
+});
+function syncBoothTools(l) {
+  if (!l) return;
+  const set = (id, text, changed) => { const el = $(id); el.textContent = text; el.classList.toggle("set", !!changed); };
+  const take = hasTake(l), s = lineShift(l), gain = myLineGains[l.idx], pan = myLinePans[l.idx];
+  $("scr-booth").classList.toggle("has-take", take);
+  const amt = myEffectAmounts[l.idx], eff = myEffectiveRole(l).effect || "none";
+  set("tool-fx-val", fxName(eff) + (amt !== undefined && eff !== "none" ? " " + Math.round(amt * 100) + "%" : ""), myEffectOverrides[l.idx]);
+  document.querySelector('#booth-tools [data-tool="shift"]').disabled = !take;
+  set("tool-shift-val", !take ? tt("needs a take", "erst mit Take") : Math.abs(s) < 0.005 ? "±0 s" : (s > 0 ? "+" : "−") + Math.abs(s).toFixed(2).replace(".", tt(".", ",")) + " s", take && Math.abs(s) >= 0.005);
+  set("tool-voice-val", Math.round((gain ?? 1) * 100) + "%" + (pan ? " · " + panLabel(pan) : ""), gain !== undefined || pan);
+  if (boothTool === "shift" && !take) openBoothTool(null);
+}
+$("booth-leave").onclick = () => $("leave-btn").click();
 function syncLineShiftUI(l) {
-  const row = $("line-shift");
-  if (!row || !l) return;
-  row.style.display = takes[l.idx] && takes[l.idx] !== "SKIP" ? "" : "none";
+  if (!$("line-shift") || !l) return;
   const s = lineShift(l);
   $("line-shift-range").value = s;
-  $("line-shift-val").textContent = Math.abs(s) < 0.005 ? tt("on time", "unverändert")
+  $("line-shift-val").textContent = Math.abs(s) < 0.005 ? tt("Starts as recorded", "Startet wie aufgenommen")
     : Math.abs(s).toFixed(2).replace(".", tt(".", ",")) + (s > 0 ? tt(" s later", " s später") : tt(" s earlier", " s früher"));
   $("line-shift-reset").disabled = Math.abs(s) < 0.005;
+  syncBoothTools(l);
 }
 let shiftPlayT = null;
 function setLineShift(value, play) {
@@ -10050,6 +10097,7 @@ function syncLinePanUI(l) {
       if (preset.pan === 0) delete myLinePans[l.idx];
       else myLinePans[l.idx] = preset.pan;
       syncLinePanUI(l);
+      syncBoothTools(l);
       fxPreviewCacheKey = null;
       if (fxPreviewSrc) { clearTimeout(fxRestartT); fxRestartT = setTimeout(startFxPreview, 220); }
       SFX.click();
@@ -10070,16 +10118,78 @@ function syncFxAmountUI(l) {
   sl.style.opacity = off ? ".35" : "1";
 }
 
-$("my-effect-select").onchange = () => {
-  const l = myLines[curLine];
-  if (!l) return;
-  const v = $("my-effect-select").value;
-  if (v) myEffectOverrides[l.idx] = v; else delete myEffectOverrides[l.idx];
+// ── Effekt-Auswahl: antippen = nehmen und sofort hören ──
+const FX_RECENT_MAX = 6;
+function loadFxList(key) {
+  try { const v = JSON.parse(localStorage.getItem(key)); return Array.isArray(v) ? v.filter(k => k !== "none" && Object.hasOwn(EFFECTS, k)) : []; } catch { return []; }
+}
+function saveFxList(key, list) { try { localStorage.setItem(key, JSON.stringify(list)); } catch {} }
+let fxFavs = loadFxList("ss_fx_fav"), fxRecent = loadFxList("ss_fx_recent"), fxGroup = 0;
+/** Effektname ohne Symbol und ohne die Erklärung in Klammern. */
+function fxName(key) { return effectLabel(key).replace(/^[^\p{L}\d]+/u, "").replace(/\s*\(.*\)$/, ""); }
+function fxChipHtml(key, star) {
+  const [, name, sub] = effectLabel(key).match(/^(.*?)(?:\s*\((.*)\))?$/);
+  return `<button type="button" class="ghost fx-chip" data-fx="${key}">${star ? "⭐ " : ""}${esc(name)}${sub ? `<small>${esc(sub)}</small>` : ""}</button>`;
+}
+function renderFxPicker(l) {
+  if (!l || !$("fx-grid")) return;
+  const chosen = myEffectOverrides[l.idx];
+  if (chosen) { const g = EFFECT_GROUPS.findIndex(([, keys]) => keys.includes(chosen)); if (g >= 0) fxGroup = g; }
+  renderFxQuick(l);
+  $("fx-tabs").innerHTML = EFFECT_GROUPS.map(([[en, de]], i) => `<button type="button" data-group="${i}" aria-pressed="${i === fxGroup}">${esc(tt(en, de).replace(/ [&/].*/, ""))}</button>`).join("");
+  $("fx-grid").innerHTML = EFFECT_GROUPS[fxGroup][1].map(k => fxChipHtml(k)).join("");
+  syncFxPicker(l);
+}
+function renderFxQuick(l) {
+  const base = roleOf(roleOfLine(l) ?? myRole()) || { effect: "none" };
+  const std = stripRoleFx ? "none" : effectiveRole(base, l).effect;
+  // Der Standard steht immer vorn: ein Tipp, und der eigene Effekt ist wieder weg
+  $("fx-quick").innerHTML = `<button type="button" class="ghost fx-chip" data-fx="">🎭 ${esc(tt("Default", "Standard"))}<small>${esc(fxName(std))}</small></button>`
+    + fxFavs.map(k => fxChipHtml(k, true)).join("")
+    + fxRecent.filter(k => !fxFavs.includes(k)).map(k => fxChipHtml(k)).join("");
+}
+function syncFxPicker(l) {
+  const cur = myEffectOverrides[l.idx] || "";
+  document.querySelectorAll("#tool-fx [data-fx]").forEach(b => {
+    b.classList.toggle("on", b.dataset.fx === cur);
+    b.setAttribute("aria-pressed", String(b.dataset.fx === cur));
+  });
+  const eff = myEffectiveRole(l).effect || "none", fav = fxFavs.includes(eff), btn = $("btn-fx-fav");
+  btn.disabled = eff === "none";
+  btn.setAttribute("aria-pressed", String(fav));
+  btn.textContent = fav ? tt("⭐ Favourite", "⭐ Favorit") : tt("☆ Add to favourites", "☆ Als Favorit merken");
   syncFxAmountUI(l);
-  fxPreviewCacheKey = null;
-  if (fxPreviewSrc) startFxPreview();
-  SFX.click();
-};
+  syncBoothTools(l);
+}
+/** „Zuletzt benutzt“ zählt erst, wenn die Line wirklich mit dem Effekt weitergeht — nicht jedes Ausprobieren. */
+function noteFxUsed(l) {
+  const k = l && myEffectOverrides[l.idx];
+  if (!k || k === "none" || match.chaos || !hasTake(l)) return;
+  fxRecent = [k, ...fxRecent.filter(x => x !== k)].slice(0, FX_RECENT_MAX);
+  saveFxList("ss_fx_recent", fxRecent);
+}
+$("tool-fx").addEventListener("click", e => {
+  const l = myLines[curLine], b = e.target.closest("button");
+  if (!l || !b || recording || recBusy) return;
+  if (b.dataset.group !== undefined) {
+    fxGroup = +b.dataset.group;
+    document.querySelectorAll("#fx-tabs button").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+    $("fx-grid").innerHTML = EFFECT_GROUPS[fxGroup][1].map(k => fxChipHtml(k)).join("");
+    syncFxPicker(l);
+  } else if (b.dataset.fx !== undefined) {
+    const v = b.dataset.fx;
+    if (v === (myEffectOverrides[l.idx] || "") && fxPreviewSrc) { stopFxPreview(); return; }   // nochmal antippen = Stopp
+    if (v) myEffectOverrides[l.idx] = v; else delete myEffectOverrides[l.idx];
+    syncFxPicker(l);
+    playFxPreview(true);
+  } else if (b.id === "btn-fx-fav") {
+    const k = myEffectiveRole(l).effect;
+    fxFavs = fxFavs.includes(k) ? fxFavs.filter(x => x !== k) : [...fxFavs, k];
+    saveFxList("ss_fx_fav", fxFavs);
+    renderFxQuick(l);
+    syncFxPicker(l);
+  }
+});
 $("my-effect-amount") && ($("my-effect-amount").oninput = e => {
   const l = myLines[curLine];
   if (!l) return;
@@ -10087,6 +10197,7 @@ $("my-effect-amount") && ($("my-effect-amount").oninput = e => {
   if (v >= 0.999) delete myEffectAmounts[l.idx]; else myEffectAmounts[l.idx] = v;
   const val = $("my-effect-amount-val");
   if (val) val.textContent = Math.round(v * 100) + "%";
+  syncBoothTools(l);
   // laeuft gerade eine Vorschau? Dann mit der neuen Staerke direkt neu abspielen
   if (fxPreviewSrc) { clearTimeout(fxRestartT); fxRestartT = setTimeout(startFxPreview, 220); }
 });
@@ -10098,55 +10209,60 @@ $("my-line-gain") && ($("my-line-gain").oninput = e => {
   const v = parseFloat(e.target.value);
   if (Math.abs(v - 1) < 0.001) delete myLineGains[l.idx]; else myLineGains[l.idx] = v;
   syncLineGainUI(l);
+  syncBoothTools(l);
   if (fxPreviewSrc) { clearTimeout(fxRestartT); fxRestartT = setTimeout(startFxPreview, 220); }
 });
 
 // 🔊 Vorhoeren: spielt den eigenen Take (oder ersatzweise das Original) durch den aktuell
 // eingestellten Effekt -- damit man Effekt UND Staerke hoert, bevor man sich festlegt.
-let fxPreviewSrc = null, fxPreviewRaw = null, fxPreviewIsTake = false, fxPreviewCacheKey = null, fxPreviewCacheBuf = null;
-async function fxPreview() {
+let fxPreviewSrc = null, fxPreviewRaw = null, fxPreviewTake = null, fxPreviewIsTake = false, fxPreviewCacheKey = null, fxPreviewCacheBuf = null;
+function setFxPlaying(on, loading) {
   const btn = $("btn-fx-preview");
+  if (btn) btn.textContent = loading ? "⏳ …" : on ? tt("⏹ Stop", "⏹ Stopp") : t("booth.fx.prev");
+  document.querySelectorAll("#tool-fx [data-fx]").forEach(b => b.classList.toggle("playing", !!on && b.classList.contains("on")));
+}
+/** auto = durch Antippen eines Effekts ausgelöst: ohne Take und ohne Original nur ein Hinweis, kein Fehler. */
+async function playFxPreview(auto) {
   const l = myLines[curLine];
-  if (!l || !btn) return;
-  if (fxPreviewSrc) { stopFxPreview(); return; }
+  if (!l || recording || recBusy) return;
+  stopBoothPlayback();
+  if (origSrc) { try { origSrc.stop(); } catch {} }
+  const token = ++fxPreviewToken;
   try {
     const ctx = getCtx();
-    if (ctx.state === "suspended") await ctx.resume();   // Browser pausieren den Ton bis zur ersten Geste
-    btn.textContent = "⏳ …";
-    let raw = null;
-    let isTake = false;
-    if (takes[l.idx] && takes[l.idx] !== "SKIP") {
+    const take = hasTake(l) ? takes[l.idx] : null;
+    if (!fxPreviewRaw || fxPreviewTake !== take) {
+      setFxPlaying(false, true);
+      let raw = null;
       // Takes liegen als ArrayBuffer — processTakeBuffer braucht ein AudioBuffer
-      raw = await ctx.decodeAudioData(await toArrayBuffer(takes[l.idx]));
-      isTake = true;
-    } else {
-      try { raw = await getLineOrigBuffer(l); } catch {}
+      if (take) raw = await ctx.decodeAudioData((await toArrayBuffer(take)).slice(0));
+      else if (!scene.blind && lineHasOrig(l)) { try { raw = await getLineOrigBuffer(l); } catch {} }   // Blind-Modus: Original nicht verraten
+      if (token !== fxPreviewToken || myLines[curLine] !== l || recording || recBusy) return;
+      if (!raw) {
+        setFxPlaying(false);
+        status("booth-status", auto ? tt("Effect set — record a take to hear it.", "Effekt gewählt — nimm auf, dann hörst du ihn.")
+          : tt("Record first to preview.", "Zum Vorhören erst aufnehmen."), !auto);
+        return;
+      }
+      fxPreviewRaw = raw; fxPreviewTake = take; fxPreviewIsTake = !!take; fxPreviewCacheKey = null;
     }
-    if (!raw) {
-      status("booth-status", tt("Record first to preview — or pick a scene with original audio.", "Zum Vorhören erst aufnehmen — oder eine Szene mit Original wählen."), true);
-      btn.textContent = t("booth.fx.prev"); return;
-    }
-    fxPreviewRaw = raw;
-    fxPreviewIsTake = isTake;
-    fxPreviewCacheKey = null;
-    startFxPreview();
+    await startFxPreview();
   } catch (e) {
     console.error("Vorhören fehlgeschlagen:", e);
+    setFxPlaying(false);
     status("booth-status", tt("Preview didn’t work — try again.", "Vorhören hat nicht geklappt — nochmal versuchen."), true);
-    btn.textContent = t("booth.fx.prev");
   }
 }
 
 function stopFxPreview() {
   fxPreviewToken++;
   if (fxPreviewSrc) { try { fxPreviewSrc.stop(); } catch {} fxPreviewSrc = null; }
-  const btn = $("btn-fx-preview"); if (btn) btn.textContent = t("booth.fx.prev");
+  setFxPlaying(false);
 }
 
 let fxPreviewToken = 0;
 async function startFxPreview() {
   const l = myLines[curLine];
-  const btn = $("btn-fx-preview");
   if (!l || !fxPreviewRaw) return;
   if (fxPreviewSrc) { try { fxPreviewSrc.stop(); } catch {} fxPreviewSrc = null; }
   const token = ++fxPreviewToken;
@@ -10170,16 +10286,17 @@ async function startFxPreview() {
   connectChain(src, ctx, role, ctx.destination);
   src.start();
   fxPreviewSrc = src;
-  if (btn) btn.textContent = tt("⏹ Stop", "⏹ Stopp");
-  src.onended = () => { if (fxPreviewSrc === src) { fxPreviewSrc = null; if (btn) btn.textContent = t("booth.fx.prev"); } };
+  setFxPlaying(true);
+  src.onended = () => { if (fxPreviewSrc === src) { fxPreviewSrc = null; setFxPlaying(false); } };
 }
-$("btn-fx-preview") && ($("btn-fx-preview").onclick = fxPreview);
+$("btn-fx-preview").onclick = () => { if (fxPreviewSrc) stopFxPreview(); else playFxPreview(false); };
 $("btn-line-prev").onclick = () => {
   if (recording || recBusy) return;
   if (redoMode !== null || curLine <= 0) return;
   curLine--; renderLine(); SFX.click();
 };
 $("btn-line-next").onclick = () => {
+  noteFxUsed(myLines[curLine]);
   if (redoMode !== null) { finishRedo(); return; }
   SFX.ok();
   curLine++;
@@ -12312,7 +12429,7 @@ $("btn-outtakes-close") && ($("btn-outtakes-close").onclick = () => {
     stripRoleFx = !!sx.checked;
     try { localStorage.setItem("ss_strip_role_fx", stripRoleFx ? "1" : "0"); } catch {}
     const l = myLines[curLine];
-    if (l) { syncFxAmountUI(l); fxPreviewCacheKey = null; if (fxPreviewSrc) startFxPreview(); }
+    if (l) { renderFxPicker(l); fxPreviewCacheKey = null; if (fxPreviewSrc) startFxPreview(); }
     SFX.click();
   };
 })();
@@ -12413,7 +12530,7 @@ function mgShowResult(game, list) {
 const collected = new Map();   // role → items
 
 // ── Redo starten: springt für GENAU eine Line zurück in die Booth-Aufnahme ──
-function redoLine(lineIdx, fromScreen) {
+function redoLine(lineIdx, fromScreen, tool) {
   if (premiereLocked) return;
   const idxInMyLines = myLines.findIndex(l => l.idx === lineIdx);
   if (idxInMyLines < 0) return;
@@ -12435,10 +12552,12 @@ function redoLine(lineIdx, fromScreen) {
   $("onair").classList.add("live");
   startVizOn("viz");
   renderLine();
+  openBoothTool(tool || null);
 }
 
 // ── Redo abschließen: aktualisierten Take an den Host schicken, zurück zur Warte-/Premiere-Ansicht ──
 function finishRedo() {
+  stopBoothPlayback();
   const l = myLines[curLine];
   const buf = takes[l.idx];
   const startAt = l.t + lineShift(l);
@@ -12490,10 +12609,10 @@ function renderRedoPanel(containerId) {
   el.innerHTML = `<div class="tag" style="margin:10px 0 6px">${esc(tt("🔁 Not happy with one of your lines?", "🔁 Eine deiner Lines noch nicht zufrieden?"))}</div>` +
     mine.map(l => `<div class="row" style="justify-content:space-between;background:#14141b;border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin-bottom:6px;gap:10px">
       <span style="font-size:.85rem;flex:1">${esc(linePrimaryText(l).slice(0, 55))}${linePrimaryText(l).length > 55 ? "…" : ""}</span>
-      ${takes[l.idx] && takes[l.idx] !== "SKIP" ? `<button class="ghost redo-btn" data-idx="${l.idx}" style="padding:5px 12px;font-size:.8rem;white-space:nowrap">${esc(tt("↔ Shift", "↔ Verschieben"))}</button>` : ""}
+      ${takes[l.idx] && takes[l.idx] !== "SKIP" ? `<button class="ghost redo-btn" data-idx="${l.idx}" data-tool="shift" style="padding:5px 12px;font-size:.8rem;white-space:nowrap">${esc(tt("↔ Shift", "↔ Verschieben"))}</button>` : ""}
       <button class="ghost redo-btn" data-idx="${l.idx}" style="padding:5px 12px;font-size:.8rem;white-space:nowrap">${esc(tt("🔁 Re-record", "🔁 Neu aufnehmen"))}</button>
     </div>`).join("");
-  el.querySelectorAll(".redo-btn").forEach(b => b.onclick = () => redoLine(parseInt(b.dataset.idx), fromScreen));
+  el.querySelectorAll(".redo-btn").forEach(b => b.onclick = () => redoLine(parseInt(b.dataset.idx), fromScreen, b.dataset.tool));
 }
 
 // ── Host: patcht einen einzelnen Take in den bestehenden Mix und verteilt neu ──
