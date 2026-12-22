@@ -375,7 +375,16 @@ function isChoicerPack(dir) {
 }
 function parseIni(text) {
   const out = {};
+  // Texte über mehrere Zeilen (key="… ⏎ …") zu einer zusammenziehen — sonst fehlte alles nach dem Umbruch
+  const rows = [];
+  let open = false;
   for (const raw of String(text).replace(/^﻿/, '').split(/\r?\n/)) {
+    if (open && !/^\s*[A-Za-z_]\w*\s*=\s*["[\d]/.test(raw)) rows[rows.length - 1] += ' ' + raw.trim();
+    else rows.push(raw);
+    const v = /^\s*[A-Za-z_]\w*\s*=\s*"(.*)$/.exec(rows[rows.length - 1]);
+    open = !!v && !/(^|[^\\])"\s*$/.test(v[1]);
+  }
+  for (const raw of rows) {
     const m = /^\s*([A-Za-z_][\w]*)\s*=\s*(.*?)\s*$/.exec(raw);
     if (!m) continue;
     let v = m[2];
@@ -451,7 +460,7 @@ function convertChoicerPack(dir, takenIds) {
     const base = n.replace(/\.(txt|ini)$/i, '');
     const audio = AUDIO_EXT.map(e => base + e).find(f => all.includes(f));
     const image = (d.image && all.includes(d.image)) ? d.image : IMAGE_EXT.map(e => base + e).find(f => all.includes(f));
-    metas.push({ base, t: ts[0], chars, caption: d.caption || '', audio, image });
+    metas.push({ base, t: ts[0], chars, caption: d.caption || '', captionDe: d.caption_de || '', audio, image });
   }
   if (!metas.length) throw new ImportError('Im Pack wurden keine Zeilen gefunden (.txt/.ini mit dub_timestamps und dub_characters).');
   metas.sort((a, b) => a.t - b.t || a.base.localeCompare(b.base));
@@ -513,6 +522,11 @@ function splitSegments(metas, dur) {
   return segs.filter(([a, b]) => metas.some(m => m.t >= a && m.t < b));
 }
 
+/** H.264 mit 8-Bit-Farben spielt jeder Browser direkt ab → kein Neukodieren nötig. */
+function isBrowserH264(file) {
+  const r = cp.spawnSync('ffmpeg', ['-hide_banner', '-i', file], { encoding: 'utf8' });
+  return /Video: h264[^\n]*\byuv420p\b/.test(r.stderr || '');
+}
 function buildCvScene({ dir, metas, allMetas, a, b, id, rawTitle, avatarDir, videoSrc, backingName, videoHasAudio, out, long }) {
   const notes = [];
   const len = b - a;
@@ -527,7 +541,7 @@ function buildCvScene({ dir, metas, allMetas, a, b, id, rawTitle, avatarDir, vid
   const muteWindows = (!backingName && videoHasAudio)
     ? metas.map(m => [Math.max(0, m.t - a - 0.06), m.t - a + (m.dur || 2) + 0.06]) : [];
   const seek = a > 0 ? ['-ss', a.toFixed(3)] : [];
-  const encode = (width, crf, maxKbps) => {
+  const encode = (width, crf, maxKbps, copy) => {
     let audioIn, audioMap, af = 'apad';
     if (backingName) { audioIn = [...seek, '-i', path.join(dir, backingName)]; audioMap = '1:a:0'; }
     else if (videoHasAudio) {
@@ -537,8 +551,8 @@ function buildCvScene({ dir, metas, allMetas, a, b, id, rawTitle, avatarDir, vid
     } else { audioIn = ['-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo']; audioMap = '1:a:0'; }
     const rate = maxKbps ? ['-maxrate', `${maxKbps}k`, '-bufsize', `${maxKbps * 2}k`] : [];
     ffmpegRun([...seek, '-i', videoSrc, ...audioIn, '-map', '0:v:0', '-map', audioMap, '-t', len.toFixed(3),
-      '-vf', `scale='min(${width},iw)':-2`, '-c:v', 'libx264', '-preset', long ? 'veryfast' : 'fast', '-crf', String(crf), ...rate, '-pix_fmt', 'yuv420p',
-      '-af', af, '-c:a', 'aac', '-b:a', '128k', '-ac', '2', '-movflags', '+faststart', mp4], 'Das Video');
+      ...(copy ? ['-c:v', 'copy'] : ['-vf', `scale='trunc(min(${width},iw)/2)*2':-2`, '-c:v', 'libx264', '-preset', long ? 'veryfast' : 'slow', '-crf', String(crf), ...rate, '-pix_fmt', 'yuv420p']),
+      '-af', af, '-c:a', 'aac', '-b:a', long ? '128k' : '192k', '-ac', '2', '-movflags', '+faststart', mp4], 'Das Video');
   };
   // Obergrenze, damit die Datei sicher unter GitHubs 100 MB bleibt (mit Reserve)
   const capKbps = Math.max(350, Math.min(4000, Math.floor((88 * 1048576 * 8 / len - 128000) / 1000)));
@@ -546,9 +560,21 @@ function buildCvScene({ dir, metas, allMetas, a, b, id, rawTitle, avatarDir, vid
     progress(`Wandle ${rawTitle} um (${Math.round(len / 60)} min Video)`);
     encode(1280, 23, capKbps);
   } else {
-    encode(1280, 27);
-    if (fs.statSync(mp4).size > CDN_LIMIT_BYTES) encode(1280, 30);
-    if (fs.statSync(mp4).size > CDN_LIMIT_BYTES) encode(854, 30);
+    // Qualität vor Dateigröße: Originalauflösung behalten. H.264 wird unverändert übernommen, alles
+    // andere mit CRF 18 umgewandelt (praktisch kein sichtbarer Unterschied) — schrittweise mehr
+    // Kompression nur, wenn die Datei sonst für GitHub zu groß wäre.
+    const fits = () => fs.statSync(mp4).size <= MAX_FILE_BYTES;
+    const mb = () => (fs.statSync(mp4).size / 1048576).toFixed(1);
+    progress(`Wandle ${rawTitle} um (${Math.round(len)} s Video)`);
+    let ok = false;
+    if (isBrowserH264(videoSrc)) {
+      try { encode(0, 0, 0, true); ok = fits(); } catch { ok = false; }
+      if (ok) notes.push(`Video unverändert übernommen (${mb()} MB).`);
+    }
+    for (const crf of ok ? [] : [18, 20, 22, 24]) {
+      encode(3840, crf);
+      if ((ok = fits())) { notes.push(`Video in Originalauflösung, Qualitätsstufe CRF ${crf} (${mb()} MB).`); break; }
+    }
   }
   if (fs.statSync(mp4).size > MAX_FILE_BYTES) encode(1280, 28, capKbps);
   if (fs.statSync(mp4).size > MAX_FILE_BYTES) encode(854, 30, Math.floor(capKbps * 0.8));
@@ -596,7 +622,8 @@ function buildCvScene({ dir, metas, allMetas, a, b, id, rawTitle, avatarDir, vid
   if (noAudio) notes.push(`${noAudio} Zeile(n) ohne Original-Ton (.wav) — dort gibt es kein „Original anhören“.`);
   if (fxLines) notes.push(`${fxLines} Zeile(n) mit starkem VFX bekommen den passenden Stimmeffekt (Hall/Echo/Chorus).`);
   notes.push('Choicer-Voicer-Pack automatisch umgewandelt.');
-  lines.forEach(l => { l.de = ''; });
+  // Optional im Pack: caption_de = fertige deutsche Fassung (sonst wird maschinell übersetzt)
+  lines.forEach((l, i) => { l.de = metas[i].captionDe ? cleanCaption(metas[i].captionDe) : ''; });
   autoTranslate(lines, notes);
 
   const scene = {
