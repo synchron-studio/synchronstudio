@@ -5,7 +5,7 @@
    Modus B: Realtime (eigene Videos ohne Timings)
    ═══════════════════════════════════════════════════════════════ */
 
-const APP_VERSION = "9.32.0";
+const APP_VERSION = "9.32.1";
 
 // Letzte Fehler & Warnungen für „🐞 Problem melden“ mitschreiben — bleibt nur im Speicher
 // dieses Browsers, verschickt wird nichts automatisch.
@@ -77,6 +77,9 @@ const OVERSIZE_MP4 = new Set([
   "scenes/avengers_thanos_meets_dr_strange.mp4", // 82.5 MB (automatisch importiert)
   "scenes/avengers_doomsday_final_trailer.mp4", // 83.9 MB (automatisch importiert)
   "scenes/cyberpunk_edgerunners_2_last_scene.mp4", // 82.2 MB (automatisch importiert)
+  "scenes/code_geass_episode_1_teil1.mp4", // 88.2 MB (automatisch importiert)
+  "scenes/code_geass_episode_1_teil2.mp4", // 88.1 MB (automatisch importiert)
+  "scenes/code_geass_episode_1_teil3.mp4", // 88.4 MB (automatisch importiert)
 ]);
 function useCdnAssets() {
   try { return /\.github\.io$/i.test(location.hostname); } catch { return false; }
@@ -857,6 +860,15 @@ document.body.insertAdjacentHTML("beforeend",
    </div>`);
 
 const PATCH_NOTES = [
+  { v: "9.32.1", items: [
+    "🎬 Neue Szene: Code Geass episode 1 — Teil 1/3",
+    "🎬 Neue Szene: Code Geass episode 1 — Teil 2/3",
+    "🎬 Neue Szene: Code Geass episode 1 — Teil 3/3"
+  ], itemsEn: [
+    "🎬 New scene: Code Geass episode 1 — Teil 1/3",
+    "🎬 New scene: Code Geass episode 1 — Teil 2/3",
+    "🎬 New scene: Code Geass episode 1 — Teil 3/3"
+  ]},
   { v: "9.32.0", items: [
     "🎭 Profilbilder sind jetzt nach Anime/Serie sortiert — einfach oben eine Serie antippen",
     "🔍 Neue Suche bei den Profilbildern: Figur oder Anime eintippen"
@@ -2537,6 +2549,52 @@ const AVATAR_CHARS = [
   { img: "scenes/cyberpunk_edgerunners_2_last_scene/king_s_old_friend_2.png", label: "King's Old Friend 2 · Cyberpunk: Edgerunners 2 — Last Scene" },
   { img: "scenes/cyberpunk_edgerunners_2_last_scene/doctor.png", label: "Doctor · Cyberpunk: Edgerunners 2 — Last Scene" },
   { img: "scenes/cyberpunk_edgerunners_2_last_scene/talia.png", label: "Talia · Cyberpunk: Edgerunners 2 — Last Scene" },
+  { img: "scenes/code_geass_episode_1/kid_lelouch.png", label: "kid lelouch · Code Geass episode 1 — Teil 1/3" },
+  { img: "scenes/code_geass_episode_1/kid_suzaku.png", label: "kid suzaku · Code Geass episode 1 — Teil 1/3" },
+  { img: "scenes/code_geass_episode_1/narrator.png", label: "narrator · Code Geass episode 1 — Teil 1/3" },
+  { img: "scenes/code_geass_episode_1/singer_2.png", label: "singer 2 · Code Geass episode 1 — Teil 1/3" },
+  { img: "scenes/code_geass_episode_1/singer_1.png", label: "singer 1 · Code Geass episode 1 — Teil 1/3" },
+  { img: "scenes/code_geass_episode_1/britanian_police_1.png", label: "britanian police 1 · Code Geass episode 1 — Teil 1/3" },
+  { img: "scenes/code_geass_episode_1/britanian_police_2.png", label: "britanian police 2 · Code Geass episode 1 — Teil 1/3" },
+  { img: "scenes/code_geass_episode_1/tv.png", label: "tv · Code Geass episode 1 — Teil 1/3" },
+  { img: "scenes/code_geass_episode_1/old_man.png", label: "old man · Code Geass episode 1 — Teil 1/3" },
+  { img: "scenes/code_geass_episode_1/man_1.png", label: "Man 1 · Code Geass episode 1 — Teil 1/3" },
+  { img: "scenes/code_geass_episode_1/nobleman.png", label: "nobleman · Code Geass episode 1 — Teil 1/3" },
+  { img: "scenes/code_geass_episode_1/lelouch.png", label: "lelouch · Code Geass episode 1 — Teil 1/3" },
+  { img: "scenes/code_geass_episode_1/rivalz.png", label: "rivalz · Code Geass episode 1 — Teil 1/3" },
+  { img: "scenes/code_geass_episode_1/milly.png", label: "milly · Code Geass episode 1 — Teil 1/3" },
+  { img: "scenes/code_geass_episode_1/shirley.png", label: "Shirley · Code Geass episode 1 — Teil 1/3" },
+  { img: "scenes/code_geass_episode_1/nagata.png", label: "Nagata · Code Geass episode 1 — Teil 1/3" },
+  { img: "scenes/code_geass_episode_1/man_2.png", label: "man 2 · Code Geass episode 1 — Teil 1/3" },
+  { img: "scenes/code_geass_episode_1/woman_1.png", label: "woman 1 · Code Geass episode 1 — Teil 1/3" },
+  { img: "scenes/code_geass_episode_1/clovis.png", label: "Clovis · Code Geass episode 1 — Teil 1/3" },
+  { img: "scenes/code_geass_episode_1/kallen.png", label: "kallen · Code Geass episode 1 — Teil 1/3" },
+  { img: "scenes/code_geass_episode_1/crowd.png", label: "Crowd · Code Geass episode 1 — Teil 1/3" },
+  { img: "scenes/code_geass_episode_1/diethart.png", label: "diethart · Code Geass episode 1 — Teil 1/3" },
+  { img: "scenes/code_geass_episode_1/bartley.png", label: "bartley · Code Geass episode 1 — Teil 1/3" },
+  { img: "scenes/code_geass_episode_1/soldier.png", label: "soldier · Code Geass episode 1 — Teil 1/3" },
+  { img: "scenes/code_geass_episode_1/britannian_police_3.png", label: "britannian police 3 · Code Geass episode 1 — Teil 2/3" },
+  { img: "scenes/code_geass_episode_1/man_3.png", label: "man 3 · Code Geass episode 1 — Teil 2/3" },
+  { img: "scenes/code_geass_episode_1/woman_2.png", label: "woman 2 · Code Geass episode 1 — Teil 2/3" },
+  { img: "scenes/code_geass_episode_1/man_4.png", label: "man 4 · Code Geass episode 1 — Teil 2/3" },
+  { img: "scenes/code_geass_episode_1/girl_1.png", label: "girl 1 · Code Geass episode 1 — Teil 2/3" },
+  { img: "scenes/code_geass_episode_1/man_5.png", label: "man 5 · Code Geass episode 1 — Teil 2/3" },
+  { img: "scenes/code_geass_episode_1/girl_2.png", label: "girl 2 · Code Geass episode 1 — Teil 2/3" },
+  { img: "scenes/code_geass_episode_1/woman_3.png", label: "woman 3 · Code Geass episode 1 — Teil 2/3" },
+  { img: "scenes/code_geass_episode_1/cc.png", label: "CC · Code Geass episode 1 — Teil 2/3" },
+  { img: "scenes/code_geass_episode_1/jeremiah.png", label: "Jeremiah · Code Geass episode 1 — Teil 2/3" },
+  { img: "scenes/code_geass_episode_1/villeta.png", label: "Villeta · Code Geass episode 1 — Teil 2/3" },
+  { img: "scenes/code_geass_episode_1/lloyd.png", label: "Lloyd · Code Geass episode 1 — Teil 2/3" },
+  { img: "scenes/code_geass_episode_1/cecile.png", label: "Cecile · Code Geass episode 1 — Teil 2/3" },
+  { img: "scenes/code_geass_episode_1/royal_guard.png", label: "Royal Guard · Code Geass episode 1 — Teil 2/3" },
+  { img: "scenes/code_geass_episode_1/brittanian_army.png", label: "brittanian army · Code Geass episode 1 — Teil 2/3" },
+  { img: "scenes/code_geass_episode_1/suzaku.png", label: "suzaku · Code Geass episode 1 — Teil 2/3" },
+  { img: "scenes/code_geass_episode_1/ohgi.png", label: "Ohgi · Code Geass episode 1 — Teil 3/3" },
+  { img: "scenes/code_geass_episode_1/britannian_army_2.png", label: "britannian army 2 · Code Geass episode 1 — Teil 3/3" },
+  { img: "scenes/code_geass_episode_1/britannian_army_3.png", label: "britannian army 3 · Code Geass episode 1 — Teil 3/3" },
+  { img: "scenes/code_geass_episode_1/charles.png", label: "Charles · Code Geass episode 1 — Teil 3/3" },
+  { img: "scenes/code_geass_episode_1/singer_3_back_up_vocals.png", label: "singer 3 back up vocals · Code Geass episode 1 — Teil 3/3" },
+  { img: "scenes/code_geass_episode_1/singer_3.png", label: "singer 3 · Code Geass episode 1 — Teil 3/3" },
 ];
 // ── Schwebende Hintergrund-Punkte: Mix aus Farbverlauf-Kreisen und ganz dezenten Charakterbildern aus unseren Szenen ──
 (function buildFloaties() {
