@@ -94,6 +94,16 @@
   .floaties span.img-orb{background-size:cover;background-position:center;filter:blur(1.5px) grayscale(.45) brightness(1.15);opacity:.16}
   @keyframes float{from{transform:translateY(110vh) scale(.6)}to{transform:translateY(-15vh) scale(1.1)}}
   @media (prefers-reduced-motion:reduce){.floaties{display:none}}
+  /* Handy: weniger und ungefilterte Punkte. Profilbild-Seite (.still): Hintergrund steht still */
+  body.phone .floaties span{filter:none}
+  body.phone .floaties span:nth-child(n+7){display:none}
+  body.still .floaties{display:none}
+  body.phone .grain,body.still .grain,body.phone::after,body.still::after{animation:none}
+  .line-shift{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin:12px 0 4px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#121218}
+  .line-shift button{padding:8px 12px;font-size:.82rem;white-space:nowrap}
+  .line-shift input{flex:1 1 150px;min-width:120px;accent-color:var(--amber)}
+  #line-shift-val{min-width:92px;text-transform:none}
+  @media(max-width:600px){.line-shift{display:grid;grid-template-columns:auto 1fr auto}.line-shift .tag:first-child{grid-column:1/3;order:1}#line-shift-reset{order:3;justify-self:end}#line-shift-val{order:2;grid-column:1/3}#line-shift-back{order:4}.line-shift input{order:5;min-width:0;width:100%}#line-shift-fwd{order:6}}
   .wrap{max-width:980px;margin:0 auto;padding:0 20px;position:relative;z-index:1}
 
   /* 🖼️ Feste Seitenpanels links & rechts — nur auf breiten Bildschirmen, damit nichts überlappt */
@@ -130,7 +140,7 @@
   .vu-leds{display:flex;gap:2.5px;align-items:flex-end;height:15px}
   .vu-leds i{
     display:block;width:4px;height:100%;border-radius:1px;
-    background:#1e1e26;transition:background .06s, box-shadow .06s;
+    background:#1e1e26;
   }
   .vu-leds i.on-lo{background:var(--vu);box-shadow:0 0 6px rgba(95,227,161,.75)}
   .vu-leds i.on-mid{background:var(--amber);box-shadow:0 0 6px rgba(240,168,48,.8)}
@@ -1481,6 +1491,14 @@
     -webkit-box-reflect:below 1px linear-gradient(transparent 55%,rgba(255,255,255,.14))}
   .podium-slot.show .podium-pillar{animation:pillarRise .85s cubic-bezier(.2,1.35,.35,1) forwards}
   @keyframes pillarRise{0%{transform:scaleY(0)}100%{transform:scaleY(1)}}
+  /* Nach der Show und auf Handys: teure Daueranimationen aus (weichgezeichnete Strahlen, Glanz, Ringe) */
+  .podium-stage.rest .podium-beams .beam,.podium-stage.rest .podium-haze,.podium-stage.rest.alive::before,.podium-stage.rest .p-avatar-wrap::before,
+  body.phone .podium-haze,body.phone .podium-stage.alive::before,body.phone .podium-slot .p-avatar-wrap::before{animation-play-state:paused!important}
+  .podium-stage.rest .pillar-shine::after,.podium-stage.rest .podium-champ::after,.podium-stage.rest .podium-champ.show,.podium-stage.rest #podium-1 .p-name,
+  body.phone .podium-champ.show,body.phone #podium-1 .p-name{animation:none!important}
+  .podium-stage.rest #podium-1.show .podium-pillar{animation:pillarRise .85s cubic-bezier(.2,1.35,.35,1) forwards!important}
+  body.phone .podium-beams .beam{filter:none}
+  body.phone .podium-beams .beam:nth-child(n+3){display:none}
   .podium-slot .podium-pillar .pillar-shine{position:absolute;inset:0;overflow:hidden;border-radius:3px 3px 0 0;pointer-events:none}
   .podium-slot .podium-pillar .pillar-shine::after{content:"";position:absolute;top:-20%;bottom:-20%;width:38%;left:-60%;
     background:linear-gradient(100deg,transparent,rgba(255,255,255,.28),transparent);transform:skewX(-18deg);animation:pillarShine 3.6s ease-in-out 1.2s infinite}
@@ -1906,6 +1924,14 @@
         <button class="big" id="btn-line-play" disabled data-i18n="booth.play">▶ Listen</button>
         <button class="big" id="btn-line-next" disabled data-i18n="booth.next">✅ Good, next</button>
         <button class="big ghost" id="btn-line-skip" style="display:none" data-i18n="booth.skip">⏭ Skip (keep original)</button>
+      </div>
+      <div class="line-shift" id="line-shift" style="display:none">
+        <span class="tag" data-i18n="booth.shift">↔ Shift take</span>
+        <button type="button" class="ghost" id="line-shift-back" data-i18n="booth.shift.back">◀ earlier</button>
+        <input type="range" id="line-shift-range" min="-1.5" max="1.5" step="0.01" value="0" data-i18n-title="booth.shift.title" title="Keeps your take and only moves when it starts" aria-label="Shift take">
+        <button type="button" class="ghost" id="line-shift-fwd" data-i18n="booth.shift.fwd">later ▶</button>
+        <span class="tag" id="line-shift-val"></span>
+        <button type="button" class="ghost" id="line-shift-reset" aria-label="Reset">↺</button>
       </div>
       <p class="status" id="booth-status" data-i18n="booth.status">Unlimited tries — record until it clicks.</p>
       <div class="rectime"><i id="rectime-fill"></i></div>
@@ -2369,10 +2395,10 @@
       <button class="primary" id="btn-ach-close" data-i18n="ach.close">Close</button>
     </div>
   </div>
-  <script src="i18n.js?v=9.32.6"></script>
-  <script src="fix-webm-duration.js?v=9.32.6"></script>
-  <script src="reliability.js?v=9.32.6"></script>
-  <script src="client.js?v=9.32.6"></script>
+  <script src="i18n.js?v=9.33.0"></script>
+  <script src="fix-webm-duration.js?v=9.33.0"></script>
+  <script src="reliability.js?v=9.33.0"></script>
+  <script src="client.js?v=9.33.0"></script>
   <!-- Besucherzähler (GoatCounter) — Stats: https://synchronstudio.goatcounter.com -->
   <script data-goatcounter="https://synchronstudio.goatcounter.com/count"
           async src="https://gc.zgo.at/count.js"></script>

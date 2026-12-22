@@ -5,7 +5,7 @@
    Modus B: Realtime (eigene Videos ohne Timings)
    ═══════════════════════════════════════════════════════════════ */
 
-const APP_VERSION = "9.32.6";
+const APP_VERSION = "9.33.0";
 
 // Letzte Fehler & Warnungen für „🐞 Problem melden“ mitschreiben — bleibt nur im Speicher
 // dieses Browsers, verschickt wird nichts automatisch.
@@ -316,6 +316,8 @@ let premPaused = false;
 // Premiere: Host-Lautstärke pro Mitspieler-Rolle (0.05–3, Default 1) — für alle synchron
 // Keys IMMER als String ("0","1",…), sonst Object/Map-Mismatch → Anzeige klebt bei 100 %.
 let premPlayerGains = Object.create(null);   // roleIdStr -> number
+let premLineMatch = {};                      // Auto-Ausgleich: lineIdx -> [Lautstärke dB, 5 Klangbänder dB]
+let podiumRestT = null;                      // Podest beruhigt sich nach der Show
 let premAutoBalance = false;                 // Host: Stimmen automatisch angleichen
 let premPlayerGainNodes = new Map();         // roleIdStr -> GainNode (live)
 let premPlayerVolBound = false;
@@ -861,6 +863,17 @@ document.body.insertAdjacentHTML("beforeend",
    </div>`);
 
 const PATCH_NOTES = [
+  { v: "9.33.0", items: [
+    "↔ Take verschieben: guten Take behalten und nur früher oder später einsetzen lassen, in der Kabine und beim Nachbessern vor der Premiere",
+    "🎚 Auto-Ausgleich passt jetzt jede Line an die Originalstimme an (Klang und Lautstärke)",
+    "🏛 Echter Raumklang für Halle, Höhle, Arena, Entfernung, Nebenzimmer & Co. — neu dabei: Zimmer, Straße und Wald",
+    "⚡ Weniger Daueranimationen auf Handys, bei den Profilbildern und auf dem Podest"
+  ], itemsEn: [
+    "↔ Shift a take: keep a good take and just move it earlier or later, in the booth and when fixing lines before the premiere",
+    "🎚 Auto-balance now fits every line to the original voice (tone and volume)",
+    "🏛 Real room sound for hall, cave, arena, distance, next room and more — new: room, street and forest",
+    "⚡ Fewer constant animations on phones, on the profile picture page and on the podium"
+  ]},
   { v: "9.32.6", items: [
     "⚡ „Anhören“ startet sofort: Takes werden jetzt im Hintergrund aufbereitet, das Spiel friert dabei nicht mehr ein",
     "⚡ Premiere lädt schneller und startet bei allen gleichzeitiger, vor allem auf Handys"
@@ -3018,6 +3031,7 @@ async function getMicStream(preferredId) {
 // Mit offenem Mikro schaltet iOS in den „Telefonmodus“: alles klingt sehr leise und kommt verzögert.
 // Deshalb geben wir das Mikro nach jeder Aufnahme frei und holen es vor der nächsten zurück.
 const IS_PHONE = /iPad|iPhone|iPod|Android/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+if (IS_PHONE) document.body.classList.add("phone");   // weniger Daueranimationen (siehe index.html)
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 let micParked = false;     // absichtlich freigegeben (Erlaubnis ist da)
 let rtMicHold = false;     // Aufnahme am Stück läuft / wird vorbereitet
@@ -3150,12 +3164,13 @@ function updateVuMeter(rms) {
   }
 }
 
-let gateRAF = null;
+let gateRAF = null, gateSlowT = null;
 function setBgIfChanged(el, bg) {
   if (el && el.__bg !== bg) { el.style.background = bg; el.__bg = bg; }
 }
 function stopGateLoop() {
   if (gateRAF) { cancelAnimationFrame(gateRAF); gateRAF = null; }
+  clearTimeout(gateSlowT);
 }
 function startGateLoop() {
   stopGateLoop();
@@ -3187,7 +3202,9 @@ function startGateLoop() {
       setBgIfChanged($("gate-lamp"), gateOpen ? "var(--ok)" : "#3a3a46");
       setBgIfChanged($("booth-gate-lamp"), gateOpen ? "var(--ok)" : "#3a3a46");
     }
-    gateRAF = requestAnimationFrame(loop);
+    // Volles Tempo nur, wo aufgenommen wird — sonst ist es bloß die kleine Pegelanzeige oben
+    if (document.querySelector("#scr-booth.active, #scr-record.active, #scr-mic.active")) gateRAF = requestAnimationFrame(loop);
+    else gateSlowT = setTimeout(loop, 90);
   }
   gateRAF = requestAnimationFrame(loop);
 }
@@ -3486,7 +3503,8 @@ function drawTakeViz() {
     const liveScale = 1 / Math.max(0.16, vizLoudest);
     const grad = g.createLinearGradient(0, mid, 0, H - padY);
     grad.addColorStop(0, "rgba(60,130,240,.55)"); grad.addColorStop(1, "rgba(150,215,255,.98)");
-    fillWave(g, grad, mid, 1, untenH * 0.95, W, VIZ_COLS, liveVoiceIdx, i => Math.min(1, (liveVoicePeaks[i] || 0) * liveScale));
+    const schub = recording ? 0 : Math.round(lineShift(myLines[curLine]) / fenster * VIZ_COLS);   // verschobener Take
+    fillWave(g, grad, mid, 1, untenH * 0.95, W, VIZ_COLS, Math.max(0, Math.min(VIZ_COLS - 1, liveVoiceIdx + schub)), i => Math.min(1, (liveVoicePeaks[i - schub] || 0) * liveScale));
   }
 
   // ── Mittellinie ──
@@ -3578,6 +3596,28 @@ function previewRefViz(l) {
     showLineDuration(l);
     drawTakeViz();
   });
+}
+
+// Zurück bei einer Line mit fertigem Take: Original oben, Take unten — sonst sähe man beim Verschieben nichts
+async function showTakeWave(l) {
+  try {
+    const take = takes[l.idx];
+    const ref = lineHasOrig(l) ? await getRefPeaks(l, VIZ_COLS) : null;
+    const buf = await boothTakeBuffer(l);
+    if (recording || recBusy || myLines[curLine] !== l || takes[l.idx] !== take) return;
+    currentRefPeaks = ref;
+    vizWindowSec = Math.max(recWindowFor(l), Math.min(16, buf.duration));
+    const d = buf.getChannelData(0), step = vizWindowSec * buf.sampleRate / VIZ_COLS;
+    const peaks = new Float32Array(VIZ_COLS);
+    let last = -1, loud = 0;
+    for (let i = 0; i < VIZ_COLS && i * step < d.length; i++) {
+      let m = 0;
+      for (let j = Math.floor(i * step), e = Math.min(d.length, Math.floor((i + 1) * step)); j < e; j++) { const a = Math.abs(d[j]); if (a > m) m = a; }
+      peaks[i] = m; last = i; if (m > loud) loud = m;
+    }
+    liveVoicePeaks = peaks; liveVoiceIdx = last; vizLoudest = loud; vizElapsed = Math.min(buf.duration, vizWindowSec); vizClip = 0;
+    drawTakeViz();
+  } catch (e) { console.warn("Take-Welle:", e); }
 }
 
 // Wie lange dauert diese Line wirklich? Bevorzugt Original-Audio, aber keine
@@ -4307,7 +4347,7 @@ function lobbyVizWanted() {
   return MUSIC_SCREENS.has(active);
 }
 function stopLobbyViz() {
-  if (lobbyVizRAF) { cancelAnimationFrame(lobbyVizRAF); lobbyVizRAF = null; }
+  if (lobbyVizRAF) { clearTimeout(lobbyVizRAF); lobbyVizRAF = null; }
   const canvas = document.getElementById("music-viz");
   if (canvas) {
     const g = canvas.getContext("2d");
@@ -4325,7 +4365,8 @@ function drawLobbyViz() {
   }
   (function loop() {
     if (!lobbyVizWanted()) { stopLobbyViz(); return; }
-    lobbyVizRAF = requestAnimationFrame(loop);
+    // Reicht völlig: mit 60 Bildern/s hat dieser kleine Balken die ganze Seite dauernd neu zeichnen lassen
+    lobbyVizRAF = setTimeout(loop, IS_PHONE ? 100 : 60);
     const W = Math.round(canvas.clientWidth * dpr), H = Math.round(canvas.clientHeight * dpr);
     if (!W || !H) return;
     if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
@@ -4387,6 +4428,7 @@ show = function(id) {
   [spL, spR].forEach(sp => { if (sp) sp.style.visibility = showPanels ? "visible" : "hidden"; });
   if (showPanels) setTimeout(renderDrawBoard, 30);   // Canvas war ggf. gerade erst sichtbar -> Größe neu berechnen & zeichnen
   document.body.classList.toggle("ingame", calm);
+  document.body.classList.toggle("still", id === "scr-avatar");   // hunderte Bilder: Hintergrund steht still
 };
 
 window.addEventListener("DOMContentLoaded", () => {
@@ -7272,14 +7314,15 @@ const EFFECTS = {
   crowd: "crowd", pa: "pa", tv: "tv", memory: "memory",
   // Charakter- & Spaß-Stimmen
   demon: "demon", ghost: "ghost", alien: "alien", chipmunk: "chipmunk", vibrato: "vibrato",
-  helmet: "helmet", brokenradio: "brokenradio", inner: "inner", cave: "cave", arena: "arena"
+  helmet: "helmet", brokenradio: "brokenradio", inner: "inner", cave: "cave", arena: "arena",
+  room: "room", street: "street", forest: "forest"
 };
 // Gruppen für die Auswahllisten — 37 Effekte untereinander findet sonst keiner
 const EFFECT_GROUPS = [
   [["Voice", "Stimme"], ["none", "studio", "whisper", "shout", "inner", "vibrato"]],
   [["Characters", "Figuren"], ["helium", "chipmunk", "monster", "titan", "demon", "ghost", "alien", "robot", "chorus"]],
   [["Devices", "Geräte"], ["telefon", "radio", "brokenradio", "megaphone", "pa", "tv", "helmet", "vintage_1990"]],
-  [["Room & distance", "Raum & Entfernung"], ["hall", "echo", "cave", "arena", "far", "veryfar", "offscreen", "behinddoor", "nextroom", "above", "crowd", "underwater", "memory"]],
+  [["Room & distance", "Raum & Entfernung"], ["room", "hall", "cave", "arena", "street", "forest", "echo", "far", "veryfar", "offscreen", "behinddoor", "nextroom", "above", "crowd", "underwater", "memory"]],
 ];
 function effectOptionsHtml() {
   const seen = new Set();
@@ -7296,7 +7339,7 @@ function effectLabel(key) {
     vintage_1990: tt("Vintage / 90s tape", "Vintage / 90er Tape"),
     radio: tt("Walkie-talkie", "Funkgerät"),
     telefon: tt("Phone", "Telefon"),
-    hall: tt("Reverb room", "Halliger Raum"),
+    hall: tt("🏛 Large hall", "🏛 Große Halle"),
     megaphone: tt("Megaphone", "Megafon"),
     underwater: tt("Underwater", "Unter Wasser"),
     helium: tt("Helium", "Helium"),
@@ -7327,7 +7370,10 @@ function effectLabel(key) {
     brokenradio: tt("📻 Broken radio (crackly, cutting out)", "📻 Kaputtes Funkgerät (knackt, bricht ab)"),
     inner: tt("🧠 Inner voice / thoughts", "🧠 Innere Stimme / Gedanken"),
     cave: tt("🕳 Cave / tunnel", "🕳 Höhle / Tunnel"),
-    arena: tt("🏟 Arena / stadium", "🏟 Arena / Stadion")
+    arena: tt("🏟 Arena / stadium", "🏟 Arena / Stadion"),
+    room: tt("🛋 Room (indoors)", "🛋 Zimmer"),
+    street: tt("🏙 Street / between buildings", "🏙 Straße / zwischen Häusern"),
+    forest: tt("🌲 Forest / outdoors", "🌲 Wald / draußen")
   };
   return map[k] || k;
 }
@@ -7336,6 +7382,8 @@ function effectLabel(key) {
 let myEffectOverrides = {};   // lineIdx -> Effekt-Key (nur gesetzt, wenn vom Standard abweichend)
 let myEffectAmounts = {};     // lineIdx -> Effekt-Staerke 0..1 (nur gesetzt, wenn abweichend von voll)
 let myLineGains = {};        // lineIdx -> Lautstaerke-Faktor (1 = unveraendert)
+let myLineShifts = {};       // lineIdx -> Take um so viele Sekunden verschoben (+ = später)
+function lineShift(l) { return (l && myLineShifts[l.idx]) || 0; }
 let myLinePans = {};         // lineIdx -> Stereo-Pan -1..1 (nur gesetzt, wenn Spieler selbst wählt; sonst Mitte)
 let stripRoleFx = false;     // true = Szenen-/Rollen-Effekt aus (z.B. kein Monster bei Kaigaku), außer man wählt selbst einen
 // Einfache Stereo-Presets — Standard ist immer Mitte (Rollen-Pan aus scenes.json greift nicht mehr)
@@ -7831,6 +7879,7 @@ function rejoinPlaybackFlags() {
     premiereLocked: !!premiereLocked,
     ratingOpen: isRatingCardOpen(),
     playerGains: Object.assign({}, premPlayerGains),
+    autoBal: premAutoBalance, lineMatch: premLineMatch,
   };
 }
 
@@ -9276,7 +9325,7 @@ function startBooth() {
   // sie in einem Durchgang nacheinander ab. Die Zuordnung steckt in l.chars.
   const meineRollen = myRoles();
   myLines = scene.lines.map((l, i) => ({ ...l, idx: i })).filter(l => l.chars.some(c => meineRollen.includes(c)));
-  curLine = 0; takes = {}; outtakes = []; meineAbgaben = []; myEffectOverrides = {}; myEffectAmounts = {}; myLineGains = {}; myLinePans = {};
+  curLine = 0; takes = {}; outtakes = []; meineAbgaben = []; myEffectOverrides = {}; myEffectAmounts = {}; myLineGains = {}; myLinePans = {}; myLineShifts = {};
   if (match.chaos) myLines.forEach(l => { myEffectOverrides[l.idx] = chaosEffectFor(l.idx); });
   const r = roleOf(rid);
   $("booth-rolename").textContent = meineRollen.length > 1
@@ -9372,9 +9421,11 @@ function renderLine() {
   syncFxAmountUI(l);
   syncLineGainUI(l);
   syncLinePanUI(l);
+  syncLineShiftUI(l); clearTimeout(shiftPlayT);
   stopFxPreview(); fxPreviewRaw = null; fxPreviewCacheKey = null;
   $("rectime-fill").style.width = "0";
   if (lineHasOrig(l)) previewRefViz(l); else { cancelAnimationFrame(vizRAF); const c = $("viz"); if (c) { const g = c.getContext("2d"); g.clearRect(0,0,c.width,c.height); } }
+  if (takes[l.idx] && takes[l.idx] !== "SKIP") showTakeWave(l);
   status("booth-status", takes[l.idx] ? tt("Take saved — listen, re-record or continue.", "Take gespeichert — anhören, neu aufnehmen oder weiter.") : t("booth.status"));
 }
 
@@ -9858,6 +9909,8 @@ async function onLineRecorded(buf, l, signal) {
   }
   if (outtakeBufOk(buf)) {
     takes[l.idx] = buf;
+    delete myLineShifts[l.idx];   // neuer Take, neues Timing
+    syncLineShiftUI(l);
     boothTakeBuffer(l).catch(() => {});   // schon mal aufbereiten, damit „Anhören“ sofort startet
     achOnTake();
     $("btn-line-play").disabled = false;
@@ -9897,14 +9950,17 @@ $("btn-line-play").onclick = async () => {
     if (token !== previewToken || recording || recBusy || myLines[curLine] !== l) return;   // inzwischen andere Line
     // Videobild läuft synchron mit (leise), kein Standbild mehr
     const v = $("booth-video");
-    const ahead = await rollBoothVideo(v, l, boothVol * 0.6, 1, () => token === previewToken && !recording && !recBusy);
+    // Früher geschobener Take: das Bild muss entsprechend früher loslaufen
+    const from = Math.max(0, l.t + Math.min(0, lineShift(l)));
+    const ahead = await rollBoothVideo(v, { t: from }, boothVol * 0.6, 1, () => token === previewToken && !recording && !recBusy);
     if (token !== previewToken || recording || recBusy || myLines[curLine] !== l) return;
     const src = ctx.createBufferSource();
     src.buffer = buf;
     src.playbackRate.value = effectPitch(effRole.effect);
     connectChain(src, ctx, effRole, ctx.destination);
     // Der Take begann erst, als das Video schon minimal lief (siehe Aufnahme-Start)
-    src.start(0, Math.max(0, ahead - 0.04) * src.playbackRate.value);
+    const wait = l.t + lineShift(l) + 0.04 - from - ahead;
+    src.start(ctx.currentTime + Math.max(0, wait), Math.max(0, -wait) * src.playbackRate.value);
     previewSrc = src;
     src.onended = () => { if (previewSrc === src) previewSrc = null; v.pause(); };
   } catch (e) {
@@ -9944,6 +10000,38 @@ function syncLineGainUI(l) {
       }).catch(() => { warn.style.display = "none"; });
     }
   }
+}
+
+// ── Take verschieben: guten Take behalten, nur den Einsatz korrigieren ──
+const SHIFT_MAX = 1.5;
+function syncLineShiftUI(l) {
+  const row = $("line-shift");
+  if (!row || !l) return;
+  row.style.display = takes[l.idx] && takes[l.idx] !== "SKIP" ? "" : "none";
+  const s = lineShift(l);
+  $("line-shift-range").value = s;
+  $("line-shift-val").textContent = Math.abs(s) < 0.005 ? tt("on time", "unverändert")
+    : Math.abs(s).toFixed(2).replace(".", tt(".", ",")) + (s > 0 ? tt(" s later", " s später") : tt(" s earlier", " s früher"));
+  $("line-shift-reset").disabled = Math.abs(s) < 0.005;
+}
+let shiftPlayT = null;
+function setLineShift(value, play) {
+  const l = myLines[curLine];
+  if (!l || recording || recBusy || !takes[l.idx] || takes[l.idx] === "SKIP") return;
+  const v = Math.round(Math.max(-SHIFT_MAX, Math.min(SHIFT_MAX, value)) * 100) / 100;
+  if (Math.abs(v) < 0.005) delete myLineShifts[l.idx]; else myLineShifts[l.idx] = v;
+  syncLineShiftUI(l);
+  drawTakeViz();
+  clearTimeout(shiftPlayT);
+  // Kurz warten, damit mehrfaches Tippen nur einmal abspielt
+  if (play) shiftPlayT = setTimeout(() => { if (myLines[curLine] === l && !recording && !recBusy && document.querySelector("#scr-booth.active")) $("btn-line-play").click(); }, 450);
+}
+if ($("line-shift")) {
+  $("line-shift-range").oninput = e => setLineShift(parseFloat(e.target.value), false);
+  $("line-shift-range").onchange = e => setLineShift(parseFloat(e.target.value), true);
+  $("line-shift-back").onclick = () => setLineShift(lineShift(myLines[curLine]) - 0.05, true);
+  $("line-shift-fwd").onclick = () => setLineShift(lineShift(myLines[curLine]) + 0.05, true);
+  $("line-shift-reset").onclick = () => setLineShift(0, true);
 }
 
 function syncLinePanUI(l) {
@@ -10257,7 +10345,7 @@ function finishBooth() {
   show("scr-wait");
   renderBoothPlayers();
   const items = myLines.filter(l => takes[l.idx] && takes[l.idx] !== "SKIP")
-    .map(l => ({ startAt: l.t, idx: l.idx, buf: takes[l.idx], effect: submitEffectFor(l), fxAmount: myEffectAmounts[l.idx], boost: myLineGains[l.idx], pan: submitPanFor(l), gate: micSettings.gate }));
+    .map(l => ({ startAt: l.t + lineShift(l), idx: l.idx, buf: takes[l.idx], effect: submitEffectFor(l), fxAmount: myEffectAmounts[l.idx], boost: myLineGains[l.idx], pan: submitPanFor(l), gate: micSettings.gate }));
   const ots = serializeOuttakes(true);
   if (items.length) achOnRoundDone();
   const boostByIdx = boostMapFromItems(items);
@@ -11205,7 +11293,7 @@ function showFinal(list, rounds, championName) {
     : rounds + (rounds > 1 ? tt(" rounds played — here’s the overall score:", " Runden gespielt — hier ist eure Gesamtwertung:") : tt(" round played — here’s the overall score:", " Runde gespielt — hier ist eure Gesamtwertung:"));
 
   const stage = $("podium-stage");
-  if (stage) stage.classList.remove("alive", "lit", "shake");
+  if (stage) { clearTimeout(podiumRestT); stage.classList.remove("alive", "lit", "shake", "rest"); };
   ensureFinalFx(stage);
   document.querySelectorAll("#podium-stage .podium-crown").forEach(c => c.remove());
   const rank1 = document.querySelector("#podium-1 .podium-rank"); if (rank1) rank1.textContent = "1";
@@ -11314,7 +11402,7 @@ function showFinal(list, rounds, championName) {
         setTimeout(() => SFX.fadeStop(applause, 1800), holdMs);
         burstConfetti(true);   // zusätzlich bildschirmweit, das Bühnen-Konfetti kommt aus den Kanonen
         if (gap >= 2.5 || !top3[1]) [4200, 5200].forEach(d => setTimeout(() => PodiumFx.firework(PodiumFx.GOLD), d));
-        if (stage) stage.classList.add("alive");
+        if (stage) { stage.classList.add("alive"); clearTimeout(podiumRestT); podiumRestT = setTimeout(() => { stage.classList.add("rest"); if (IS_PHONE) PodiumFx.stop(); }, 15000); }
         if (champEl && top3[0]) {
           const gapTxt = top3[1] ? (label === "dominant" ? tt(" · no contest!", " · klare Sache!") : label === "knapp" ? tt(" · close win!", " · knapper Sieg!") : "") : "";
           champEl.textContent = "👑 " + top3[0].name.toUpperCase() + " — CHAMPION" + gapTxt;
@@ -12353,7 +12441,7 @@ function redoLine(lineIdx, fromScreen) {
 function finishRedo() {
   const l = myLines[curLine];
   const buf = takes[l.idx];
-  const startAt = l.t;
+  const startAt = l.t + lineShift(l);
   const lineIdx = l.idx;
   const effect = submitEffectFor(l);
   const gate = micSettings.gate;
@@ -12402,6 +12490,7 @@ function renderRedoPanel(containerId) {
   el.innerHTML = `<div class="tag" style="margin:10px 0 6px">${esc(tt("🔁 Not happy with one of your lines?", "🔁 Eine deiner Lines noch nicht zufrieden?"))}</div>` +
     mine.map(l => `<div class="row" style="justify-content:space-between;background:#14141b;border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin-bottom:6px;gap:10px">
       <span style="font-size:.85rem;flex:1">${esc(linePrimaryText(l).slice(0, 55))}${linePrimaryText(l).length > 55 ? "…" : ""}</span>
+      ${takes[l.idx] && takes[l.idx] !== "SKIP" ? `<button class="ghost redo-btn" data-idx="${l.idx}" style="padding:5px 12px;font-size:.8rem;white-space:nowrap">${esc(tt("↔ Shift", "↔ Verschieben"))}</button>` : ""}
       <button class="ghost redo-btn" data-idx="${l.idx}" style="padding:5px 12px;font-size:.8rem;white-space:nowrap">${esc(tt("🔁 Re-record", "🔁 Neu aufnehmen"))}</button>
     </div>`).join("");
   el.querySelectorAll(".redo-btn").forEach(b => b.onclick = () => redoLine(parseInt(b.dataset.idx), fromScreen));
@@ -13325,6 +13414,7 @@ async function loadMix(data, metaMsg) {
   if (metaMsg) attachMetaToTracks(data, metaMsg);
   applyLocalLineMeta(data);
   if (metaMsg && metaMsg.playerGains) ingestPremPlayerGains(metaMsg.playerGains);
+  if (metaMsg && metaMsg.autoBal !== undefined) { premAutoBalance = !!metaMsg.autoBal; premLineMatch = metaMsg.lineMatch || {}; }
   // Bessert gerade selbst eine Line nach? Dann im Hintergrund laden statt aus der Kabine zu werfen
   if (redoMode !== null) redoReturnScreen = "scr-playback";
   else show("scr-playback");
@@ -13430,7 +13520,10 @@ async function loadMix(data, metaMsg) {
   initPremOrigFromMix();
   renderPremPlayerVolPanel();
   updatePremAutoBalBtn();
-  if (isHost) { broadcastState(); renderPremState(); broadcastPremOrig(); broadcastPremPlayerGains(); }
+  if (isHost) {
+    broadcastState(); renderPremState(); broadcastPremOrig(); broadcastPremPlayerGains();
+    if (premAutoBalance) setPremAutoBalance(true);   // nachgebesserte Line: neu messen
+  }
   else {
     sendHost({ t: "premReady" });
     status("play-status", tt("✅ Loaded — waiting for the host to start premiere …", "✅ Fertig geladen — warte, bis der Host die Premiere startet …"));
@@ -13711,7 +13804,7 @@ function setPremPlayerGain(role, gain) {
 }
 function resetPremPlayerGains() {
   premPlayerGains = Object.create(null);
-  premAutoBalance = false;
+  premAutoBalance = false; premLineMatch = {}; autoBalRun++;
   clearPremPlayerGainNodes();
   tunePremCompForPlayerGains();
   const panel = $("prem-player-vol");
@@ -13767,6 +13860,91 @@ function computeRoleVoiceLevels() {
   }
   return levels;
 }
+// ── Line an die Originalstimme anpassen ──
+// Der Host vergleicht jeden Take mit der Originalzeile: Klangfarbe (dumpf/hell) über fünf Bänder und
+// die Lautstärke RELATIV zur eigenen Rolle — wird das Original in einer Zeile leiser, wird es der
+// Take auch. Nur die paar Zahlen gehen an die Gäste, die Originale lädt allein der Host.
+const MATCH_BANDS = [[90, 250], [250, 700], [700, 1800], [1800, 4000], [4000, 8000]];
+function voiceProfile(buffer) {
+  const N = 2048, sr = buffer.sampleRate, d = buffer.getChannelData(0);
+  const total = Math.floor(d.length / N);
+  if (total < 3) return null;
+  const e = new Float32Array(total);
+  let top = 0;
+  for (let f = 0; f < total; f++) { let q = 0; for (let i = f * N; i < (f + 1) * N; i++) q += d[i] * d[i]; e[f] = q / N; if (e[f] > top) top = e[f]; }
+  if (top < 1e-6) return null;
+  const voiced = [];
+  for (let f = 0; f < total; f++) if (e[f] > top * 0.02) voiced.push(f);
+  if (voiced.length < 3) return null;
+  const rms = voiced.reduce((a, f) => a + e[f], 0) / voiced.length;
+  const step = Math.max(1, Math.ceil(voiced.length / 48)), bands = new Array(MATCH_BANDS.length).fill(0);
+  for (let k = 0; k < voiced.length; k += step) {
+    const re = new Float64Array(N), im = new Float64Array(N), off = voiced[k] * N;
+    for (let i = 0; i < N; i++) re[i] = d[off + i] * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / N));
+    fftRadix2(re, im, false);
+    MATCH_BANDS.forEach(([lo, hi], b) => { for (let i = Math.round(lo * N / sr); i < hi * N / sr && i < N / 2; i++) bands[b] += re[i] * re[i] + im[i] * im[i]; });
+  }
+  const sum = bands.reduce((a, b) => a + b, 0);
+  if (!(sum > 0)) return null;
+  return { db: 10 * Math.log10(rms), share: bands.map(b => Math.max(b / sum, 1e-5)) };
+}
+function toneMatch(take, orig) {
+  // Nur zu 65 % annähern und eng begrenzen: es soll nach Szene klingen, nicht nach fremder Stimme.
+  // Höhen weniger anheben als absenken — sonst kommt das Mikrofonrauschen hoch.
+  const db = take.share.map((t, b) => {
+    const diff = 10 * Math.log10(orig.share[b] / t) * 0.65;
+    return Math.max(-7, Math.min(b === 4 ? 3.5 : 5, diff));
+  });
+  // Der Klang ändert sich, die Lautstärke nicht
+  const change = 10 * Math.log10(take.share.reduce((a, t, b) => a + t * Math.pow(10, db[b] / 10), 0));
+  return { db, change };
+}
+async function computeLineMatch(alive) {
+  const out = {};
+  if (!scene || !scene.lines || match.mode === "duell" || match.mode === "team") return out;   // dort gibt es zwei Takes je Line
+  const items = mixItems.filter(it => !it.isOrig && it.buffer && it.lineIdx != null && scene.lines[it.lineIdx] && lineHasOrig(scene.lines[it.lineIdx]));
+  const rows = [];
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(4, items.length) }, async () => {
+    while (next < items.length && alive()) {
+      const item = items[next++];
+      try {
+        const buffer = await getLineOrigBuffer(scene.lines[item.lineIdx]);
+        const orig = buffer && voiceProfile(buffer);
+        await new Promise(res => setTimeout(res, 0));
+        const take = orig && voiceProfile(item.buffer);
+        if (take) rows.push({ item, orig, take });
+      } catch (e) { console.warn("Original zum Angleichen fehlt:", item.lineIdx, e); }
+    }
+  }));
+  const mean = (list, k) => list.reduce((a, x) => a + x[k].db, 0) / list.length;
+  for (const row of rows) {
+    const same = rows.filter(x => roleKey(x.item.role) === roleKey(row.item.role));
+    const rel = (row.orig.db - mean(same, "orig")) - (row.take.db - mean(same, "take"));
+    let gain = same.length > 1 ? Math.max(-6, Math.min(6, rel * 0.7)) : 0;
+    // Selbst gewählter Effekt (Telefon, Monster …): Klang gehört dem Effekt, nur die Lautstärke anpassen
+    const fx = mixItemBaseRole(row.item).effect;
+    let bands = [0, 0, 0, 0, 0];
+    if (!fx || fx === "none" || fx === "studio") { const t = toneMatch(row.take, row.orig); bands = t.db; gain -= t.change; }
+    out[row.item.lineIdx] = [gain, ...bands].map(x => Math.round(x * 10) / 10);
+  }
+  return out;
+}
+function lineMatchFor(item) {
+  const m = premAutoBalance && item && !item.isOrig && item.lineIdx != null ? premLineMatch[item.lineIdx] : null;
+  return Array.isArray(m) && m.length === 6 && m.every(Number.isFinite) ? m.map((x, i) => Math.max(-14, Math.min(i ? 6 : 12, x))) : null;
+}
+function connectLineMatch(ctx, node, m) {
+  const g = ctx.createGain(); g.gain.value = Math.pow(10, m[0] / 20);
+  node.connect(g); node = g;
+  [["lowshelf", 230], ["peaking", 420], ["peaking", 1120], ["peaking", 2700], ["highshelf", 4300]].forEach(([type, freq], i) => {
+    if (Math.abs(m[i + 1]) < 0.3) return;
+    const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.gain.value = m[i + 1];
+    if (type === "peaking") f.Q.value = 0.9;
+    node.connect(f); node = f;
+  });
+  return node;
+}
 function applyAutoBalanceMix() {
   const levels = computeRoleVoiceLevels();
   const vals = Object.values(levels).filter(v => v > 1e-6).sort((a, b) => a - b);
@@ -13797,9 +13975,14 @@ function updatePremAutoBalBtn() {
   btn.setAttribute("aria-pressed", premAutoBalance ? "true" : "false");
   btn.textContent = premAutoBalance ? t("prem.autobal.on") : t("prem.autobal");
 }
-function setPremAutoBalance(on) {
+let autoBalRun = 0;
+async function setPremAutoBalance(on) {
   if (!isHost) return;
+  const run = ++autoBalRun, token = mixLoadToken;
+  const alive = () => run === autoBalRun && token === mixLoadToken && isHost;
   premAutoBalance = !!on;
+  premLineMatch = {};
+  let matched = 0;
   if (premAutoBalance) {
     const r = applyAutoBalanceMix();
     if (!r.ok) {
@@ -13808,7 +13991,15 @@ function setPremAutoBalance(on) {
       updatePremAutoBalBtn();
       return;
     }
-    status("play-status", tt("🎚 Auto-balance on — voices matched, music ducked to ", "🎚 Auto-Ausgleich an — Stimmen angeglichen, Musik auf ") + Math.round(premVol.video * 100) + "%");
+    updatePremAutoBalBtn();
+    status("play-status", tt("🎚 Comparing your takes with the original voices …", "🎚 Vergleiche eure Takes mit den Originalstimmen …"));
+    try {
+      const m = await computeLineMatch(alive);
+      if (!alive()) return;
+      premLineMatch = m; matched = Object.keys(m).length;
+    } catch (e) { console.warn("Line-Anpassung:", e); if (!alive()) return; }
+    status("play-status", tt("🎚 Auto-balance on — voices matched, music ducked to ", "🎚 Auto-Ausgleich an — Stimmen angeglichen, Musik auf ") + Math.round(premVol.video * 100) + "%"
+      + (matched ? tt(`, ${matched} line(s) fitted to the original.`, `, ${matched} Line(s) an das Original angepasst.`) : "."));
   } else {
     premPlayerGains = Object.create(null);
     applyPremPlayerGainsLive();
@@ -13824,6 +14015,7 @@ function broadcastPremAutoBalance() {
   broadcast({
     t: "premAutoBal",
     on: premAutoBalance,
+    lineMatch: premLineMatch,
     gains: Object.assign({}, premPlayerGains),
     vol: { master: premVol.master, voice: premVol.voice, video: premVol.video }
   });
@@ -13831,6 +14023,7 @@ function broadcastPremAutoBalance() {
 function applyPremAutoBalMsg(msg) {
   if (isHost) return;
   premAutoBalance = !!(msg && msg.on);
+  premLineMatch = (msg && msg.lineMatch) || {};
   ingestPremPlayerGains(msg && msg.gains);
   if (msg && msg.vol) {
     if (msg.vol.master != null) premVol.master = msg.vol.master;
@@ -14191,6 +14384,16 @@ function makeLimiter(ctx) {
   lim.attack.value = 0.002; lim.release.value = 0.12;
   return lim;
 }
+/** Wie lange eine Spur klingen darf, bis dieselbe Rolle wieder dran ist — verschobene Takes mitgerechnet. */
+function mixItemWindow(item) {
+  const l = scene.lines[item.lineIdx];
+  let next = nextSameRoleStart(item.lineIdx);
+  if (next != null) {
+    const n = mixItems.find(it => it !== item && !it.isOrig && it.role === item.role && it.lineIdx != null && it.lineIdx !== item.lineIdx && scene.lines[it.lineIdx] && Math.abs(scene.lines[it.lineIdx].t - next) < 0.001);
+    if (n) next = n.startAt;
+  }
+  return Math.max(0.2, (next != null ? next - item.startAt : l.end + 0.8 - l.t) + 0.25);
+}
 /** Kurze Ein-/Ausblende pro Stimme: hartes Abschneiden am Zeilen-Ende knackte hörbar. */
 function lineEnvelope(ctx, src, when, durReal) {
   const env = ctx.createGain();
@@ -14293,20 +14496,19 @@ async function exportAudioFast() {
       src.playbackRate.value = rate;
       let maxDur = item.buffer.duration;
       if (scene.lines && item.lineIdx != null) {
-        const l = scene.lines[item.lineIdx];
-        const cutoffT = nextSameRoleStart(item.lineIdx);
-        // Fensterlaenge in ECHTZEIT
-        const windowSec = ((cutoffT != null ? cutoffT : l.end + 0.8) - l.t) + 0.25;
+        const windowSec = mixItemWindow(item);   // Fensterlaenge in ECHTZEIT
         // start(when, offset, duration) erwartet die Dauer im QUELLMATERIAL.
         // Bei verlangsamter Wiedergabe (Monster/Titan) dauert dieselbe Quell-Laenge
         // entsprechend laenger -- deshalb mit der Rate umrechnen, sonst laeuft die
         // Stimme in die naechste Line hinein.
         maxDur = Math.min(maxDur, windowSec * rate);
       }
-      const when = Math.max(0, item.startAt + syncOffsetMs / 1000);
-      connectChain(src, offlineCtx, role, master, lineEnvelope(offlineCtx, src, when, maxDur / rate));
-      src.start(when, 0, maxDur);
-      duckWins.push([when, when + maxDur / rate]);
+      role = { ...role, match: lineMatchFor(item) };
+      const t0 = item.startAt + syncOffsetMs / 1000, when = Math.max(0, t0), late = when - t0;   // vor den Anfang geschoben → vorne abschneiden
+      const len = Math.max(0.05, maxDur / rate - late);
+      connectChain(src, offlineCtx, role, master, lineEnvelope(offlineCtx, src, when, len));
+      src.start(when, late * rate, len * rate);
+      duckWins.push([when, when + len]);
     }
     scheduleDucking(duckG.gain, duckWins, 0);
 
@@ -14540,7 +14742,7 @@ let premActiveRecorder = null; // laufender MediaRecorder (zum sauberen Stoppen)
 let premRecacheTimer = null;
 let premWakeLock = null;
 function premVolSig() {
-  return JSON.stringify(premVol) + "|" + syncOffsetMs + "|" + JSON.stringify(premPlayerGains);
+  return JSON.stringify(premVol) + "|" + syncOffsetMs + "|" + JSON.stringify(premPlayerGains) + "|" + JSON.stringify(premLineMatch);
 }
 function premCacheReady(c) {
   return !!(c && c.blob && c.blob.size > 1000);
@@ -14853,9 +15055,7 @@ async function playMixInternal(opts) {
     // Spur auf ihr Line-Fenster begrenzen → kein Reinlabern in die nächste Line
     let maxDur = item.buffer.duration;
     if (scene.lines && item.lineIdx != null) {
-      const l = scene.lines[item.lineIdx];
-      const cutoffT = nextSameRoleStart(item.lineIdx);
-      const windowSec = ((cutoffT != null ? cutoffT : l.end + 0.8) - l.t) + 0.25;
+      const windowSec = mixItemWindow(item);
       // Dauer bezieht sich aufs Quellmaterial -> mit der Abspielrate umrechnen,
       // sonst laufen langsame Effekte (Monster/Titan) ueber ihr Fenster hinaus.
       maxDur = Math.min(maxDur, windowSec * rate);
@@ -14874,7 +15074,7 @@ async function playMixInternal(opts) {
     const when = Math.max(now, p.base);
     const late = when - p.base;                  // schon verstrichene ECHTZEIT
     const rest = Math.max(0.05, p.len - late);
-    connectChain(src, ctx, p.role, dest, lineEnvelope(ctx, src, when, rest));
+    connectChain(src, ctx, { ...p.role, match: lineMatchFor(p.item) }, dest, lineEnvelope(ctx, src, when, rest));
     src.start(when, late * p.rate, rest * p.rate);
     p.src = src; p.fixT = now;
     playNodes.push(src);
@@ -15101,6 +15301,67 @@ function connectChain(src, ctx, role, dest, via, trimOverride) {
   }
   return chain;
 }
+// ── Echter Raumklang ──────────────────────────────────────────
+// Früher war „Hall“ eine einzige Wiederholung im Kreis — das klingt nach Echo-Gerät, nicht nach Raum.
+// Jetzt wird die Stimme mit einer kompletten Raumantwort verrechnet: erst einzelne Reflexionen von
+// den Wänden, dann eine dichte, links/rechts verschiedene Hallfahne, deren Höhen schneller verklingen.
+// rt = Nachhallzeit (s), pre = Abstand bis zur Fahne, hell/dunkel = Höhen am Anfang/Ende (Hz),
+// refl = [Zeit s, Stärke], tail = Anteil der dichten Fahne, wet = Raumanteil im Effekt
+const ROOMS = {
+  room:   { rt: 0.38, pre: 0.004, hell: 7500, dunkel: 2500, refl: [[0.005, 0.7], [0.009, 0.55], [0.014, 0.45], [0.021, 0.35], [0.03, 0.25]], tail: 0.7, wet: 0.5 },
+  hall:   { rt: 1.9,  pre: 0.024, hell: 6500, dunkel: 1600, refl: [[0.019, 0.5], [0.031, 0.42], [0.047, 0.35], [0.068, 0.28]], tail: 1, wet: 0.62 },
+  cave:   { rt: 2.8,  pre: 0.03,  hell: 3800, dunkel: 900,  refl: [[0.028, 0.6], [0.075, 0.5], [0.16, 0.4], [0.31, 0.32]], tail: 1, wet: 0.85 },
+  arena:  { rt: 2.4,  pre: 0.055, hell: 5200, dunkel: 1500, refl: [[0.062, 0.5], [0.13, 0.55], [0.21, 0.42], [0.33, 0.28]], tail: 0.85, wet: 0.68 },
+  street: { rt: 0.75, pre: 0.045, hell: 4800, dunkel: 1400, refl: [[0.028, 0.75], [0.047, 0.6], [0.083, 0.5], [0.135, 0.32], [0.19, 0.2]], tail: 0.45, wet: 0.5 },
+  forest: { rt: 0.95, pre: 0.035, hell: 3200, dunkel: 900,  refl: [[0.041, 0.18], [0.066, 0.2], [0.097, 0.17], [0.14, 0.13]], tail: 0.9, wet: 0.36 },
+  small:  { rt: 0.5,  pre: 0.008, hell: 4500, dunkel: 1500, refl: [[0.008, 0.6], [0.017, 0.5], [0.029, 0.35]], tail: 0.9, wet: 0 },
+  wide:   { rt: 1.3,  pre: 0.03,  hell: 4000, dunkel: 1200, refl: [[0.033, 0.5], [0.058, 0.4], [0.096, 0.3]], tail: 0.9, wet: 0 },
+  dream:  { rt: 2.6,  pre: 0.03,  hell: 5500, dunkel: 2000, refl: [], tail: 1, wet: 0 }
+};
+const _roomCache = new Map();
+function roomImpulse(ctx, name) {
+  const sr = ctx.sampleRate, key = name + sr;
+  if (_roomCache.has(key)) return _roomCache.get(key);
+  const P = ROOMS[name], len = Math.ceil((P.pre + P.rt * 1.05) * sr);
+  const buf = ctx.createBuffer(2, len, sr);
+  let seed = 7; for (const c of name) seed = (seed * 31 + c.charCodeAt(0)) >>> 0;   // fester Zufall: klingt bei allen gleich
+  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2147483648 - 1; };
+  for (let ch = 0; ch < 2; ch++) {
+    const d = buf.getChannelData(ch), start = Math.floor(P.pre * sr);
+    let y = 0, e = 0;
+    for (let i = start; i < len; i++) {
+      const t = (i - start) / sr, k = t / P.rt;
+      const a = 1 - Math.exp(-2 * Math.PI * (P.dunkel + (P.hell - P.dunkel) * Math.exp(-4 * k)) / sr);
+      y += a * (rnd() - y);
+      d[i] = y * Math.exp(-6.9 * k) * Math.min(1, t / 0.006 + 0.15) * Math.min(1, (len - i) / (0.02 * sr));
+      e += d[i] * d[i];
+    }
+    const norm = P.tail / Math.sqrt(e || 1);
+    for (let i = start; i < len; i++) d[i] *= norm;
+    // Reflexionen: je Ohr minimal andere Zeit — so entsteht Breite
+    P.refl.forEach(([t, g], n) => {
+      const at = Math.round(t * (ch === (n & 1) ? 1 : 1.07) * sr), w = Math.max(2, Math.round(sr / P.hell / 2));
+      for (let j = 0; j < w && at + j < len; j++) d[at + j] += (n % 3 === 2 ? -g : g) * 0.75 / Math.sqrt(w);
+    });
+    // Raum im Sprachbereich (250–2000 Hz) genauso laut wie die Stimme — „wet“ ist damit direkt der Anteil.
+    // Über alle Frequenzen gemessen wäre er bei Stimmen viel zu laut, weil die Fahne dunkel ist.
+    const lo = 1 - Math.exp(-2 * Math.PI * 250 / sr), hi = 1 - Math.exp(-2 * Math.PI * 2000 / sr);
+    const energy = (get, n) => { let a = 0, b = 0, q = 0; for (let i = 0; i < n; i++) { a += hi * (get(i) - a); b += lo * (a - b); q += (a - b) * (a - b); } return q; };
+    const full = Math.sqrt(energy(i => i ? 0 : 1, 4096) / (energy(i => d[i], len) || 1));
+    for (let i = 0; i < len; i++) d[i] *= full;
+  }
+  _roomCache.set(key, buf);
+  return buf;
+}
+function connectRoom(ctx, node, name, dry, wet) {
+  const mix = ctx.createGain(), dg = ctx.createGain(), wg = ctx.createGain();
+  dg.gain.value = dry; wg.gain.value = wet;
+  node.connect(dg); dg.connect(mix);
+  const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 180;   // Bass im Hall macht nur Matsch
+  const cv = ctx.createConvolver(); cv.normalize = false; cv.buffer = roomImpulse(ctx, name);
+  node.connect(hp); hp.connect(cv); cv.connect(wg); wg.connect(mix);
+  return mix;
+}
 function buildChain(ctx, role, dest, trim) {
   const input = ctx.createGain();
   const lfos = [];
@@ -15117,8 +15378,9 @@ function buildChain(ctx, role, dest, trim) {
   const fxIn = ctx.createGain(), fxOut = ctx.createGain();
   const dryG = ctx.createGain(); dryG.gain.value = 1 - amt;
   const wetG = ctx.createGain(); wetG.gain.value = amt;
-  input.connect(fxIn);
-  input.connect(dryG); dryG.connect(pan);
+  const head = role.match ? connectLineMatch(ctx, input, role.match) : input;
+  head.connect(fxIn);
+  head.connect(dryG); dryG.connect(pan);
   fxOut.connect(wetG); wetG.connect(pan);
   if (trim != null && trim !== 1) {
     const trimG = ctx.createGain(); trimG.gain.value = trim;   // Effekt nie lauter als die Stimme ohne Effekt
@@ -15222,15 +15484,15 @@ function buildChain(ctx, role, dest, trim) {
     case "crowd":
     case "memory": {
       const P = {
-        //            Hoehen-Grenze  Tiefen-Cut  Lautstaerke  Raumanteil  Nachhallzeit
-        far:        { lp: 6500,  hp: 120, vol: 0.62, wet: 0.24, dl: 0.045 },
-        veryfar:    { lp: 3400,  hp: 200, vol: 0.40, wet: 0.44, dl: 0.085 },
-        offscreen:  { lp: 5200,  hp: 150, vol: 0.52, wet: 0.32, dl: 0.06 },
-        nextroom:   { lp: 1500,  hp: 180, vol: 0.45, wet: 0.38, dl: 0.07 },
-        behinddoor: { lp: 900,   hp: 160, vol: 0.42, wet: 0.30, dl: 0.05 },
-        above:      { lp: 4200,  hp: 260, vol: 0.55, wet: 0.36, dl: 0.075 },
-        crowd:      { lp: 5000,  hp: 200, vol: 0.58, wet: 0.30, dl: 0.05 },
-        memory:     { lp: 3800,  hp: 220, vol: 0.60, wet: 0.55, dl: 0.11 },
+        //            Hoehen-Grenze  Tiefen-Cut  Lautstaerke  Raumanteil  Raum
+        far:        { lp: 6500,  hp: 120, vol: 0.4, wet: 0.4, room: "wide" },
+        veryfar:    { lp: 3400,  hp: 200, vol: 0.167, wet: 0.9, room: "wide" },
+        offscreen:  { lp: 5200,  hp: 150, vol: 0.33, wet: 0.5, room: "small" },
+        nextroom:   { lp: 1500,  hp: 180, vol: 0.236, wet: 0.7, room: "small" },
+        behinddoor: { lp: 900,   hp: 160, vol: 0.25, wet: 0.55, room: "small" },
+        above:      { lp: 4200,  hp: 260, vol: 0.33, wet: 0.5, room: "street" },
+        crowd:      { lp: 5000,  hp: 200, vol: 0.36, wet: 0.42, room: "wide" },
+        memory:     { lp: 3800,  hp: 220, vol: 0.335, wet: 0.85, room: "dream" },
       }[role.effect];
 
       filt("highpass", P.hp, 0.7);
@@ -15242,18 +15504,8 @@ function buildChain(ctx, role, dest, trim) {
       const q = ctx.createGain(); q.gain.value = P.vol;
       node.connect(q); node = q;
 
-      // Raumanteil: kurze Verzoegerung mit Rueckkopplung = der Hall, den man aus der Ferne hoert
-      const dry = ctx.createGain(); dry.gain.value = 1 - P.wet * 0.6;
-      const wet = ctx.createGain(); wet.gain.value = P.wet;
-      const dly = ctx.createDelay(); dly.delayTime.value = P.dl;
-      const fb  = ctx.createGain(); fb.gain.value = role.effect === "memory" ? 0.5 : 0.34;
-      const dlp = ctx.createBiquadFilter(); dlp.type = "lowpass"; dlp.frequency.value = Math.min(P.lp, 2600);
-      node.connect(dry);
-      node.connect(dly); dly.connect(dlp); dlp.connect(fb); fb.connect(dly);
-      dlp.connect(wet);
-      const mix = ctx.createGain();
-      dry.connect(mix); wet.connect(mix);
-      node = mix;
+      // Raumanteil: je weiter weg, desto mehr hoert man den Raum statt der Stimme
+      node = connectRoom(ctx, node, P.room, 1 - P.wet * 0.5, P.wet);
       break;
     }
 
@@ -15473,23 +15725,11 @@ function buildChain(ctx, role, dest, trim) {
       node = imix;
       break;
     }
-    case "cave":
-    case "arena": {
-      // Höhle: dunkle, lange Wiederholungen. Arena: mehrere helle Reflexionen + großer Raum.
-      const big = role.effect === "arena";
-      filt("highpass", big ? 140 : 90); if (!big) filt("lowpass", 3800);
-      const out = ctx.createGain(); out.gain.value = big ? 0.8 : 0.85;
-      const cdry = ctx.createGain(); cdry.gain.value = big ? 0.7 : 0.75;
-      node.connect(cdry); cdry.connect(out);
-      const taps = big ? [[0.06, 0.32], [0.13, 0.26], [0.21, 0.2]] : [[0.32, 0.42]];
-      for (const [t, g] of taps) {
-        const d = ctx.createDelay(1); d.delayTime.value = t;
-        const fb = ctx.createGain(); fb.gain.value = big ? 0.38 : 0.52;
-        const lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = big ? 3200 : 1500;
-        const w = ctx.createGain(); w.gain.value = g;
-        node.connect(d); d.connect(lp); lp.connect(fb); fb.connect(d); lp.connect(w); w.connect(out);
-      }
-      node = out;
+    case "room": case "street": case "forest": case "hall": case "cave": case "arena": {
+      const E = { room: [90, 0], street: [130, 0], forest: [150, 9000], hall: [100, 0], cave: [90, 5200], arena: [140, 0] }[role.effect];
+      filt("highpass", E[0]); if (E[1]) filt("lowpass", E[1]);
+      node = connectRoom(ctx, node, role.effect, 0.85, ROOMS[role.effect].wet);
+      if (role.effect === "cave" || role.effect === "arena") { const q = ctx.createGain(); q.gain.value = 0.42; node.connect(q); node = q; }   // große Räume: Stimme steht weiter weg
       break;
     }
     case "titan":
@@ -15497,17 +15737,6 @@ function buildChain(ctx, role, dest, trim) {
       filt("lowpass", 1300); filt("peaking", 90, 1.6, 9);
       node = chainShaper(ctx, node, 30);
       break;
-    case "hall": {
-      const dry = ctx.createGain(); dry.gain.value = 0.85;
-      const wet = ctx.createGain(); wet.gain.value = 0.4;
-      const delay = ctx.createDelay(); delay.delayTime.value = 0.11;
-      const fb = ctx.createGain(); fb.gain.value = 0.38;
-      const lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 2400;
-      node.connect(dry); dry.connect(fxOut);
-      node.connect(delay); delay.connect(lp); lp.connect(fb); fb.connect(delay);
-      lp.connect(wet); wet.connect(fxOut);
-      return input;
-    }
   }
   node.connect(fxOut);
   return input;
