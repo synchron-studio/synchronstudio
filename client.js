@@ -5,7 +5,7 @@
    Modus B: Realtime (eigene Videos ohne Timings)
    ═══════════════════════════════════════════════════════════════ */
 
-const APP_VERSION = "9.34.1";
+const APP_VERSION = "9.34.3";
 
 // Letzte Fehler & Warnungen für „🐞 Problem melden“ mitschreiben — bleibt nur im Speicher
 // dieses Browsers, verschickt wird nichts automatisch.
@@ -79,6 +79,11 @@ const OVERSIZE_MP4 = new Set([
   "scenes/code_geass_episode_1_teil1.mp4", // 88.2 MB (automatisch importiert)
   "scenes/code_geass_episode_1_teil2.mp4", // 88.1 MB (automatisch importiert)
   "scenes/code_geass_episode_1_teil3.mp4", // 88.4 MB (automatisch importiert)
+  "scenes/koori_no_jouheki_the_ramparts_of_ice_epi_teil1.mp4", // 80.1 MB (automatisch importiert)
+  "scenes/koori_no_jouheki_the_ramparts_of_ice_epi_teil2.mp4", // 64.8 MB (automatisch importiert)
+  "scenes/koori_no_jouheki_the_ramparts_of_ice_epi_teil3.mp4", // 77.5 MB (automatisch importiert)
+  "scenes/attack_on_titan_hear_me_subjects_of_ymir.mp4", // 63.0 MB (automatisch importiert)
+  "scenes/attack_on_titan_declaration_of_war.mp4", // 66.8 MB (automatisch importiert)
 ]);
 function useCdnAssets() {
   try { return /\.github\.io$/i.test(location.hostname); } catch { return false; }
@@ -863,6 +868,24 @@ document.body.insertAdjacentHTML("beforeend",
    </div>`);
 
 const PATCH_NOTES = [
+  { v: "9.34.3", items: [
+    "🎬 Neue Szene: Attack on Titan — Hear Me, Subjects of Ymir",
+    "🎬 Neue Szene: Attack on Titan — Declaration of War",
+    "🎵 Cyberpunk: Edgerunners 2 — Last Scene: Der Song „In Love With Myself“ klingt wieder sauber und ist gut zu hören"
+  ], itemsEn: [
+    "🎬 New scene: Attack on Titan — Hear Me, Subjects of Ymir",
+    "🎬 New scene: Attack on Titan — Declaration of War",
+    "🎵 Cyberpunk: Edgerunners 2 — Last Scene: the song “In Love With Myself” sounds clean again and is easy to hear"
+  ]},
+  { v: "9.34.2", items: [
+    "🎬 Neue Szene: Koori no Jouheki (The Ramparts of Ice) Episode 1 — Teil 1/3",
+    "🎬 Neue Szene: Koori no Jouheki (The Ramparts of Ice) Episode 1 — Teil 2/3",
+    "🎬 Neue Szene: Koori no Jouheki (The Ramparts of Ice) Episode 1 — Teil 3/3"
+  ], itemsEn: [
+    "🎬 New scene: Koori no Jouheki (The Ramparts of Ice) Episode 1 — Teil 1/3",
+    "🎬 New scene: Koori no Jouheki (The Ramparts of Ice) Episode 1 — Teil 2/3",
+    "🎬 New scene: Koori no Jouheki (The Ramparts of Ice) Episode 1 — Teil 3/3"
+  ]},
   { v: "9.34.1", items: [
     "🎬 Neue Szene: Code Geass — Snow"
   ], itemsEn: [
@@ -2655,6 +2678,37 @@ const AVATAR_CHARS = [
   { img: "scenes/code_geass_snow/cc.png", label: "CC · Code Geass — Snow" },
   { img: "scenes/code_geass_snow/lelouch.png", label: "Lelouch · Code Geass — Snow" },
   { img: "scenes/code_geass_snow/kallen.png", label: "Kallen · Code Geass — Snow" },
+  { img: "scenes/koori_no_jouheki_the_ramparts_of_ice_epi/random_guy_1.png", label: "Random Guy 1 · Koori no Jouheki (The Ramparts of Ice) Episode 1 — Teil 1/3" },
+  { img: "scenes/koori_no_jouheki_the_ramparts_of_ice_epi/random_guy_2.png", label: "Random Guy 2 · Koori no Jouheki (The Ramparts of Ice) Episode 1 — Teil 1/3" },
+  { img: "scenes/koori_no_jouheki_the_ramparts_of_ice_epi/random_guy_3.png", label: "Random Guy 3 · Koori no Jouheki (The Ramparts of Ice) Episode 1 — Teil 1/3" },
+  { img: "scenes/koori_no_jouheki_the_ramparts_of_ice_epi/koyuki_hikawa.png", label: "Koyuki Hikawa · Koori no Jouheki (The Ramparts of Ice) Episode 1 — Teil 1/3" },
+  { img: "scenes/koori_no_jouheki_the_ramparts_of_ice_epi/random_girl_2.png", label: "Random Girl 2 · Koori no Jouheki (The Ramparts of Ice) Episode 1 — Teil 1/3" },
+  { img: "scenes/koori_no_jouheki_the_ramparts_of_ice_epi/random_girl_3.png", label: "Random Girl 3 · Koori no Jouheki (The Ramparts of Ice) Episode 1 — Teil 1/3" },
+  { img: "scenes/koori_no_jouheki_the_ramparts_of_ice_epi/random_guy_4.png", label: "Random Guy 4 · Koori no Jouheki (The Ramparts of Ice) Episode 1 — Teil 1/3" },
+  { img: "scenes/koori_no_jouheki_the_ramparts_of_ice_epi/past_kid_1.png", label: "Past Kid 1 · Koori no Jouheki (The Ramparts of Ice) Episode 1 — Teil 1/3" },
+  { img: "scenes/koori_no_jouheki_the_ramparts_of_ice_epi/past_kid_2.png", label: "Past Kid 2 · Koori no Jouheki (The Ramparts of Ice) Episode 1 — Teil 1/3" },
+  { img: "scenes/koori_no_jouheki_the_ramparts_of_ice_epi/past_teenager_1.png", label: "Past Teenager 1 · Koori no Jouheki (The Ramparts of Ice) Episode 1 — Teil 1/3" },
+  { img: "scenes/koori_no_jouheki_the_ramparts_of_ice_epi/past_teenager_2.png", label: "Past Teenager 2 · Koori no Jouheki (The Ramparts of Ice) Episode 1 — Teil 1/3" },
+  { img: "scenes/koori_no_jouheki_the_ramparts_of_ice_epi/miki.png", label: "Miki · Koori no Jouheki (The Ramparts of Ice) Episode 1 — Teil 1/3" },
+  { img: "scenes/koori_no_jouheki_the_ramparts_of_ice_epi/random_girl_4.png", label: "Random Girl 4 · Koori no Jouheki (The Ramparts of Ice) Episode 1 — Teil 1/3" },
+  { img: "scenes/koori_no_jouheki_the_ramparts_of_ice_epi/random_guy_5.png", label: "Random Guy 5 · Koori no Jouheki (The Ramparts of Ice) Episode 1 — Teil 1/3" },
+  { img: "scenes/koori_no_jouheki_the_ramparts_of_ice_epi/random_guy_6.png", label: "Random Guy 6 · Koori no Jouheki (The Ramparts of Ice) Episode 1 — Teil 1/3" },
+  { img: "scenes/koori_no_jouheki_the_ramparts_of_ice_epi/minato.png", label: "Minato · Koori no Jouheki (The Ramparts of Ice) Episode 1 — Teil 1/3" },
+  { img: "scenes/koori_no_jouheki_the_ramparts_of_ice_epi/yota.png", label: "Yota · Koori no Jouheki (The Ramparts of Ice) Episode 1 — Teil 1/3" },
+  { img: "scenes/koori_no_jouheki_the_ramparts_of_ice_epi/random_girl_5.png", label: "Random Girl 5 · Koori no Jouheki (The Ramparts of Ice) Episode 1 — Teil 1/3" },
+  { img: "scenes/koori_no_jouheki_the_ramparts_of_ice_epi/random_girl_6.png", label: "Random Girl 6 · Koori no Jouheki (The Ramparts of Ice) Episode 1 — Teil 1/3" },
+  { img: "scenes/koori_no_jouheki_the_ramparts_of_ice_epi/koyuki_s_father.png", label: "Koyuki's father · Koori no Jouheki (The Ramparts of Ice) Episode 1 — Teil 2/3" },
+  { img: "scenes/koori_no_jouheki_the_ramparts_of_ice_epi/minato_s_friend_1.png", label: "Minato's Friend 1 · Koori no Jouheki (The Ramparts of Ice) Episode 1 — Teil 2/3" },
+  { img: "scenes/koori_no_jouheki_the_ramparts_of_ice_epi/minato_s_friend_2.png", label: "Minato's Friend 2 · Koori no Jouheki (The Ramparts of Ice) Episode 1 — Teil 2/3" },
+  { img: "scenes/koori_no_jouheki_the_ramparts_of_ice_epi/random_girl_7.png", label: "Random Girl 7 · Koori no Jouheki (The Ramparts of Ice) Episode 1 — Teil 3/3" },
+  { img: "scenes/koori_no_jouheki_the_ramparts_of_ice_epi/random_girl_8.png", label: "Random Girl 8 · Koori no Jouheki (The Ramparts of Ice) Episode 1 — Teil 3/3" },
+  { img: "scenes/attack_on_titan_hear_me_subjects_of_ymir/mikasa.png", label: "Mikasa · Attack on Titan — Hear Me, Subjects of Ymir" },
+  { img: "scenes/attack_on_titan_hear_me_subjects_of_ymir/armin.png", label: "Armin · Attack on Titan — Hear Me, Subjects of Ymir" },
+  { img: "scenes/attack_on_titan_hear_me_subjects_of_ymir/eren.png", label: "Eren · Attack on Titan — Hear Me, Subjects of Ymir" },
+  { img: "scenes/attack_on_titan_declaration_of_war/willy_tybur.png", label: "Willy Tybur · Attack on Titan — Declaration of War" },
+  { img: "scenes/attack_on_titan_declaration_of_war/eren.png", label: "Eren · Attack on Titan — Declaration of War" },
+  { img: "scenes/attack_on_titan_declaration_of_war/falco.png", label: "Falco · Attack on Titan — Declaration of War" },
+  { img: "scenes/attack_on_titan_declaration_of_war/reiner.png", label: "Reiner · Attack on Titan — Declaration of War" },
 ];
 // ── Schwebende Hintergrund-Punkte: Mix aus Farbverlauf-Kreisen und ganz dezenten Charakterbildern aus unseren Szenen ──
 (function buildFloaties() {
