@@ -5,7 +5,7 @@
    Modus B: Realtime (eigene Videos ohne Timings)
    ═══════════════════════════════════════════════════════════════ */
 
-const APP_VERSION = "9.31.1";
+const APP_VERSION = "9.32.0";
 
 // Letzte Fehler & Warnungen für „🐞 Problem melden“ mitschreiben — bleibt nur im Speicher
 // dieses Browsers, verschickt wird nichts automatisch.
@@ -857,6 +857,13 @@ document.body.insertAdjacentHTML("beforeend",
    </div>`);
 
 const PATCH_NOTES = [
+  { v: "9.32.0", items: [
+    "🎭 Profilbilder sind jetzt nach Anime/Serie sortiert — einfach oben eine Serie antippen",
+    "🔍 Neue Suche bei den Profilbildern: Figur oder Anime eintippen"
+  ], itemsEn: [
+    "🎭 Profile pictures are now sorted by anime/series — just tap a series at the top",
+    "🔍 New search for profile pictures: type a character or an anime"
+  ] },
   { v: "9.31.1", items: [
     "🎬 Neue Szene: Evangelion — Everything Is Simply a Shape",
     "🎬 Neue Szene: SpongeBob — At Night",
@@ -2689,29 +2696,165 @@ function avatarHTML(p) {
   return wrap(`<div class="pavatar" style="background:${avatarColor(p.name)}">${esc(initial)}</div>`);
 }
 
+// ── Profilbilder nach Anime/Serie sortieren ──
+// Erst feste Szenen-Ordner, dann Stichwörter (auch für künftig importierte Szenen), sonst der
+// Teil vor dem „—“ im Szenentitel („BLEACH — …“).
+const AVATAR_SERIES = {
+  "Jujutsu Kaisen": "jjkdomain strongest tojigojo tojidomain higurumatrial todoflash makinaoyamai yosatarou crying higurumaretrial yutaryu sukunashibuya yujitodohanami sukunamahoraga sukunajogo1 sukunajogo3 gojodeath",
+  "Demon Slayer": "zenitsukaigaku akazagyokodoumaszenevideo ablaze hashirasmeetmuzan akazafullfight",
+  "Attack on Titan": "aottraitor aottraitor_v918 erwin_s_speech",
+  "Bleach": "orihime_bossy_princess welcome_my_soul_society ichigovsbayakuya",
+  "Chainsaw Man": "reze",
+  "SpongeBob": "mayonnaise bubblemsg notmywallet ijlsa sbmenacing opensesame krustydog seabear girlyteengirl sbgeisterpiraten sbzerhacker",
+  "Dragon Ball": "gokussj broly",
+  "Naruto": "obito_speech_kakashi sasukenarutofinal",
+  "KonoSuba": "",
+  "Ghost Stories": "ghost_another_reason ghostrabbit ghostchase ghostpajamas ghostitch ghostadopted ghostweight ghostseven",
+  "Death Note": "potatochip iamkira",
+  "Cyberpunk: Edgerunners": "edgerunnerscar",
+  "Tokyo Ghoul": "kenjasoncount",
+  "Backrooms": "brresearch",
+  "Marvel": "nwhorganic milesprowler",
+  "Blue Lock": "big_bang_drive",
+  "Evangelion": "shinjiconfession",
+  "JoJo's Bizarre Adventure": "",
+  "Gachiakuta": "",
+  "My Hero Academia": "allmightnomu",
+  "Seven Deadly Sins": "whodecided",
+  "My Dress-Up Darling": "kawaimarin",
+  "Madoka Magica": "girlscantlove",
+  "High School DxD": "dxdasia",
+  "The Quintessential Quintuplets": "the_quintessential_quintuplets",
+  "GTA": "bigsmoke yeeyee",
+  "Megamind": "megapunk",
+  "Dexter": "dexter",
+  "Invincible": "invincible",
+  "Breaking Bad": "breakingbad",
+  "Harry Potter": "harrycedric",
+  "Star Wars": "turnedagainstme",
+  "The Incredibles": "supersuit",
+  "A Silent Voice": "silentvoice",
+  "Rascal Does Not Dream": "fukashigi",
+  "More Than a Married Couple": "marriedcouple",
+  "Classroom of the Elite": "classroomelite",
+  "Cars": "noderrr",
+  "Interstellar": "interstellarstay",
+  "South Park": "towelieremembers",
+  "Shrek": "muffinman",
+  "Your Name": "yourname",
+  "Ted": "tedsam",
+  "Freunde": "profiles",
+  "Memes & Internet": "angrygerman_urlaub aibubble chickenjockey ishowspeedgod velocidad sagwallah this_is_private_property",
+};
+const AVATAR_SERIES_WORDS = [
+  ["Jujutsu Kaisen", /jujutsu|\bjjk|gojo|sukuna|\bnobara|\bnaoya|itadori/i],
+  ["Demon Slayer", /demon.?slayer|kimetsu|akaza|upper.?moon|zenitsu|tanjiro|\bmuzan/i],
+  ["Attack on Titan", /attack.on.titan|shingeki/i],
+  ["Bleach", /\bbleach|ichigo|aizen/i],
+  ["Chainsaw Man", /chainsaw|\breze\b/i],
+  ["SpongeBob", /sponge.?bob|krusty/i],
+  ["Dragon Ball", /dragon.?ball|\bgoku/i],
+  ["Naruto", /naruto|\bboruto/i],
+  ["KonoSuba", /konosuba/i],
+  ["Ghost Stories", /ghost.stories/i],
+  ["Death Note", /death.?note/i],
+  ["Cyberpunk: Edgerunners", /cyberpunk|edgerunners/i],
+  ["Tokyo Ghoul", /tokyo.?(ghoul|kaneki)/i],
+  ["Backrooms", /backrooms/i],
+  ["Marvel", /avengers|marvel|spider.?man/i],
+  ["Blue Lock", /blue.?lock|isagi/i],
+  ["Evangelion", /evangelion/i],
+  ["JoJo's Bizarre Adventure", /\bjojo/i],
+  ["Gachiakuta", /gachiakuta/i],
+  ["My Hero Academia", /hero academia/i],
+  ["Megamind", /megamind/i],
+];
+const AVATAR_FOLDER_SERIES = new Map();
+for (const [name, ids] of Object.entries(AVATAR_SERIES)) for (const id of ids.split(" ").filter(Boolean)) AVATAR_FOLDER_SERIES.set(id, name);
+function avatarSeries(c) {
+  const folder = c.img.split("/")[1] || "";
+  const fixed = AVATAR_FOLDER_SERIES.get(folder);
+  if (fixed) return fixed;
+  const i = c.label.indexOf(" · ");
+  const title = i >= 0 ? c.label.slice(i + 3) : "";
+  const text = folder.replace(/_/g, " ") + " " + title;
+  const hit = AVATAR_SERIES_WORDS.find(([, re]) => re.test(text));
+  if (hit) return hit[0];
+  const pre = title.split(" — ");
+  return pre.length > 1 && pre[0].trim() ? pre[0].trim() : "Sonstige";
+}
+const avatarSeriesLabel = (name) => name === "Sonstige" ? tt("Other", "Sonstige") : name === "Freunde" ? tt("Friends", "Freunde") : name;
+let avatarGroups = null;       // [{ name, chars }] alphabetisch, „Sonstige“ zuletzt
+let avatarFilter = null;       // gewählte Serie, "emoji" oder "" (alle); null = noch nichts gewählt
+let avatarSearch = "";
+function getAvatarGroups() {
+  if (avatarGroups) return avatarGroups;
+  const map = new Map();
+  for (const c of AVATAR_CHARS) { const n = avatarSeries(c); if (!map.has(n)) map.set(n, []); map.get(n).push(c); }
+  const last = { "Memes & Internet": 1, "Freunde": 2, "Sonstige": 3 };
+  avatarGroups = [...map].map(([name, chars]) => ({ name, chars: chars.sort((a, b) => a.label.localeCompare(b.label)) }))
+    .sort((a, b) => (last[a.name] || 0) - (last[b.name] || 0) || a.name.localeCompare(b.name));
+  return avatarGroups;
+}
 function renderAvatarPicker() {
   const grid = $("avatar-grid");
   if (!grid) return;
-  const emojiHtml = AVATAR_EMOJIS.map(e => `<button class="avatarbtn" data-type="emoji" data-value="${e}">${e}</button>`).join("");
-  // Bilder erst laden, wenn sie in Sichtweite kommen: das sind 339 Dateien (~11 MB).
-  // Vorher wurden alle auf einmal geholt — auf dem Handy eine Minute Datenverbrauch.
-  const charHtml = AVATAR_CHARS.map(c => `<button class="avatarbtn avatarbtn-img" data-type="char" data-value="${esc(c.img)}" data-bg="${esc(c.img)}" title="${esc(c.label)}"></button>`).join("");
-  grid.innerHTML = `<div class="avatar-section-label">${tt("Emoji", "Emoji")}</div><div class="avatar-row">${emojiHtml}</div>
-    <div class="avatar-section-label">${tt("From our scenes", "Aus unseren Szenen")}</div><div class="avatar-row">${charHtml}</div>`;
-  lazyBackgrounds(grid);
-  grid.querySelectorAll(".avatarbtn").forEach(b => b.onclick = () => {
+  const groups = getAvatarGroups();
+  if (avatarFilter === null) {
+    // Beim ersten Öffnen gleich zur Serie des aktuellen Bilds springen
+    const mine = myAvatar && myAvatar.type === "char" && groups.find(g => g.chars.some(c => c.img === myAvatar.value));
+    avatarFilter = mine ? mine.name : "";
+  }
+  const chip = (val, label, n) => `<button type="button" class="avatarchip${avatarFilter === val ? " on" : ""}" data-series="${esc(val)}" aria-pressed="${avatarFilter === val}">${esc(label)}${n ? ` <small>${n}</small>` : ""}</button>`;
+  grid.innerHTML = `<input type="text" id="avatar-search" autocomplete="off" placeholder="${esc(tt("🔍 Search — character or series", "🔍 Suchen — Figur oder Anime"))}" aria-label="${esc(tt("Search character or series", "Figur oder Anime suchen"))}">
+    <div class="avatar-chips">${chip("", tt("All", "Alle"), AVATAR_CHARS.length)}${chip("emoji", "😎 Emoji", 0)}${groups.map(g => chip(g.name, avatarSeriesLabel(g.name), g.chars.length)).join("")}</div>
+    <div id="avatar-list"></div>`;
+  const input = $("avatar-search");
+  input.value = avatarSearch;
+  input.oninput = () => { avatarSearch = input.value; renderAvatarList(); };
+  const chips = grid.querySelectorAll(".avatarchip");
+  chips.forEach(b => b.onclick = () => {
+    avatarFilter = b.dataset.series;
+    avatarSearch = input.value = "";
+    chips.forEach(x => { const on = x === b; x.classList.toggle("on", on); x.setAttribute("aria-pressed", on); });
+    renderAvatarList();
+    SFX.click();
+  });
+  // Gewählte Serie in der Knopf-Leiste sichtbar machen
+  const on = grid.querySelector(".avatarchip.on");
+  if (on && on.parentElement) on.parentElement.scrollTop = Math.max(0, on.offsetTop - on.parentElement.offsetTop - 40);
+  renderAvatarList();
+  renderAccessoryPicker();
+}
+
+/** Bilder der gewählten Serie (oder Suchtreffer aus allen Serien) anzeigen. */
+function renderAvatarList() {
+  const list = $("avatar-list");
+  if (!list) return;
+  const words = avatarSearch.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const isMine = (type, value) => !!myAvatar && myAvatar.type === type && myAvatar.value === value;
+  const btn = (type, value, attrs, inner) => `<button type="button" class="avatarbtn${type === "char" ? " avatarbtn-img" : ""}${isMine(type, value) ? " chosen" : ""}" data-type="${type}" data-value="${esc(value)}"${attrs}>${inner}</button>`;
+  const section = (title, inner) => `<div class="avatar-section-label">${esc(title)}</div><div class="avatar-row">${inner}</div>`;
+  let html = "";
+  if (!words.length && (avatarFilter === "" || avatarFilter === "emoji")) html += section("Emoji", AVATAR_EMOJIS.map(e => btn("emoji", e, "", e)).join(""));
+  for (const g of getAvatarGroups()) {
+    if (!words.length && avatarFilter !== "" && avatarFilter !== g.name) continue;
+    const name = avatarSeriesLabel(g.name);
+    // Gesucht wird immer in allen Serien
+    const chars = words.length ? g.chars.filter(c => { const t = (c.label + " " + name).toLowerCase(); return words.every(w => t.includes(w)); }) : g.chars;
+    // Bilder erst laden, wenn sie in Sichtweite kommen (mehrere hundert Dateien)
+    if (chars.length) html += section(name, chars.map(c => btn("char", c.img, ` data-bg="${esc(c.img)}" title="${esc(c.label)}" aria-label="${esc(c.label)}"`, "")).join(""));
+  }
+  list.innerHTML = html || `<p class="small">${esc(tt("Nothing found.", "Nichts gefunden."))}</p>`;
+  lazyBackgrounds(list);
+  list.querySelectorAll(".avatarbtn").forEach(b => b.onclick = () => {
     myAvatar = { type: b.dataset.type, value: b.dataset.value };
     try { localStorage.setItem("ss_avatar", JSON.stringify(myAvatar)); } catch {}
-    grid.querySelectorAll(".avatarbtn").forEach(x => x.classList.remove("chosen"));
+    list.querySelectorAll(".avatarbtn").forEach(x => x.classList.remove("chosen"));
     b.classList.add("chosen");
     renderAccessoryPreview();
     SFX.click();
   });
-  if (myAvatar) {
-    const sel = grid.querySelector(`.avatarbtn[data-type="${myAvatar.type}"][data-value="${CSS.escape ? CSS.escape(myAvatar.value) : myAvatar.value}"]`);
-    if (sel) sel.classList.add("chosen");
-  }
-  renderAccessoryPicker();
 }
 
 let avatarBgObserver = null;
