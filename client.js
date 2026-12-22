@@ -5,7 +5,7 @@
    Modus B: Realtime (eigene Videos ohne Timings)
    ═══════════════════════════════════════════════════════════════ */
 
-const APP_VERSION = "9.32.3";
+const APP_VERSION = "9.32.4";
 
 // Letzte Fehler & Warnungen für „🐞 Problem melden“ mitschreiben — bleibt nur im Speicher
 // dieses Browsers, verschickt wird nichts automatisch.
@@ -861,6 +861,13 @@ document.body.insertAdjacentHTML("beforeend",
    </div>`);
 
 const PATCH_NOTES = [
+  { v: "9.32.4", items: [
+    "🔊 iPhone/iPad: Ton ist wieder normal laut — das Mikro ist jetzt nur noch während der Aufnahme offen",
+    "⏱ „Anhören“ und „Original anhören“: Bild und Ton starten jetzt gleichzeitig"
+  ], itemsEn: [
+    "🔊 iPhone/iPad: sound is back to normal volume — the mic is now only open while recording",
+    "⏱ “Listen” and “Listen to original”: picture and sound now start together"
+  ]},
   { v: "9.32.3", items: [
     "📱 iPhone: Aufnahmen gehen nicht mehr mit „leer/zu kurz“ verloren — das Spiel schreibt den Ton jetzt zusätzlich selbst mit"
   ], itemsEn: [
@@ -2993,9 +3000,41 @@ async function getMicStream(preferredId) {
   }
   throw lastErr;
 }
+// ── iPhone/iPad: Mikro nur offen halten, solange wirklich aufgenommen wird ──
+// Mit offenem Mikro schaltet iOS in den „Telefonmodus“: alles klingt sehr leise und kommt verzögert.
+// Deshalb geben wir das Mikro nach jeder Aufnahme frei und holen es vor der nächsten zurück.
+const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+let micParked = false;     // absichtlich freigegeben (Erlaubnis ist da)
+let rtMicHold = false;     // Aufnahme am Stück läuft / wird vorbereitet
+function setAudioMode(type) {
+  if (!IS_IOS) return;
+  try { if (navigator.audioSession && navigator.audioSession.type !== type) navigator.audioSession.type = type; } catch (e) { console.warn("audioSession:", e); }
+}
+function micNeeded() {
+  return recording || !!recBusy || micTestBusy || rtMicHold || !!document.querySelector("#scr-mic.active");
+}
+function parkMic() {
+  if (!IS_IOS || !micStream) return;
+  micStream.getTracks().forEach(t => t.stop());
+  micStream = null;
+  micParked = true;
+  if (micSrcNode) { try { micSrcNode.disconnect(); } catch {} micSrcNode = null; }
+  stopGateLoop();
+  setAudioMode("playback");
+  if (audioCtx) getCtx();   // iOS pausiert den Ton beim Umschalten manchmal
+}
+if (IS_IOS) {
+  let idle = 0;
+  setInterval(() => {
+    idle = micStream && !micNeeded() ? idle + 1 : 0;
+    if (idle >= 2) { idle = 0; parkMic(); }
+  }, 700);
+}
 async function buildMic() {
-  reportMicState("pending");
+  const quiet = micParked && localMicState === "ready";   // nur zurückgeholt — nicht jedes Mal allen melden
+  if (!quiet) reportMicState("pending");
   try {
+    setAudioMode("play-and-record");
     if (micStream) micStream.getTracks().forEach(t => t.stop());
     micStream = null;
     micStream = await getMicStream(micSettings.deviceId);
@@ -3027,10 +3066,13 @@ async function buildMic() {
     micSrcNode.connect(micHP);
     applyMicTuning();
     startGateLoop();
-    reportMicState("ready");
+    micParked = false;
+    if (!quiet) reportMicState("ready");
     return true;
   } catch (e) {
     const n = e && e.name;
+    micParked = false;
+    setAudioMode("playback");
     reportMicState(n === "NotAllowedError" || n === "SecurityError" ? "blocked" : "error");
     let msg;
     if (n === "NotAllowedError" || n === "SecurityError")
@@ -3261,7 +3303,10 @@ function takeRecorder() {
 }
 async function ensureMic() {
   if (micStream?.getAudioTracks().some(track => track.readyState === "live")) return true;
-  return buildMic();
+  const back = micParked;
+  const ok = await buildMic();
+  if (ok && back) await new Promise(res => setTimeout(res, 200));   // iOS braucht einen Moment, bis wirklich Ton ankommt
+  return ok;
 }
 
 async function populateDevices() {
@@ -3673,6 +3718,7 @@ async function runMicTest(statusId, playback) {
     if (!take) throw new Error("empty");
     const ctx = getCtx();
     const buf = await ctx.decodeAudioData(take);
+    parkMic();   // iPhone: sonst käme die Test-Wiedergabe viel zu leise
     // Sicherheitsnetz, falls das Ende-Signal ausbleibt (z. B. Ton pausiert) — Knopf nie dauerhaft sperren
     await Promise.race([playback(ctx, buf), new Promise(r => setTimeout(r, (buf.duration || 3) * 2000 + 2000))]);
   } catch (e) {
@@ -3681,6 +3727,7 @@ async function runMicTest(statusId, playback) {
     SFX.err();
   } finally {
     micTestBusy = false;
+    if (micParked && document.querySelector("#scr-mic.active")) ensureMic();   // Pegelanzeige soll weiterlaufen
   }
 }
 $("btn-mic-record").onclick = async () => {
@@ -6480,7 +6527,7 @@ $('scene-preview-video').addEventListener('error',()=>{$('scene-preview-info').t
 document.addEventListener('ss-langchange',()=>{renderLibraryFilters();previewLabels();});
 
 let localMicState='unknown';
-function currentMicState(){return micStream?.getAudioTracks().some(t=>t.readyState==='live')?'ready':localMicState==='ready'?'unknown':localMicState;}
+function currentMicState(){if(micParked&&localMicState==='ready')return 'ready';return micStream?.getAudioTracks().some(t=>t.readyState==='live')?'ready':localMicState==='ready'?'unknown':localMicState;}
 function reportMicState(state){
   localMicState=state;
   const me=players.find(p=>p.id===myId);if(me)me.micState=state;
@@ -9348,14 +9395,13 @@ $("btn-line-orig").onclick = async () => {
     if (!buffer) throw new Error("kein Original");
     // Video läuft synchron mit, Original-Stimme liegt drüber (Video leise)
     const v = $("booth-video");
-    v.pause(); v.currentTime = l.t; v.volume = boothVol * 0.45; v.playbackRate = practiceSpeed;
-    await v.play().catch(() => {});
+    const ahead = await rollBoothVideo(v, l, boothVol * 0.45, practiceSpeed, () => myReqId === origReqId);
     if (myReqId !== origReqId) return;   // sicherheitshalber nach dem await auf v.play() nochmal prüfen
     const src = ctx.createBufferSource();
     src.buffer = buffer;
     src.playbackRate.value = practiceSpeed;
     src.connect(ctx.destination);
-    src.start();
+    src.start(0, ahead);
     origSrc = src;
     $("btn-line-orig").textContent = tt("⏹ Stop", "⏹ Stopp");
     src.onended = () => { if (origSrc === src) { origSrc = null; $("btn-line-orig").textContent = t("booth.orig"); v.pause(); } };
@@ -9674,6 +9720,7 @@ async function onLineRecorded(buf, l, signal) {
   const wasAbort = recAbortOuttake;
   recAbortOuttake = false;
   recBusy = false;
+  parkMic();
   setAbortBtn(false);
   ["btn-line-scene","btn-line-skip","btn-line-orig"].forEach(id => { const el = $(id); if (el) el.disabled = false; });
   if (signal.aborted) return;
@@ -9730,6 +9777,20 @@ async function onLineRecorded(buf, l, signal) {
   }
 }
 
+/**
+ * Booth-Video an der Line starten und warten, bis das Bild wirklich läuft. Gibt zurück, wie viele
+ * Sekunden es schon weiter ist — der Ton steigt dann genau dort ein, statt hinterherzuhinken.
+ */
+async function rollBoothVideo(v, l, volume, rate, alive) {
+  v.pause(); v.volume = volume; v.playbackRate = rate;
+  try {
+    await StudioReliability.seekMedia(v, l.t, { timeoutMs: 1500, cancelled: () => !alive() });
+    await v.play();
+  } catch { return 0; }   // Bild ist nur Beiwerk — der Ton soll trotzdem hörbar sein
+  const t0 = performance.now();
+  while (alive() && v.currentTime < l.t + 0.01 && performance.now() - t0 < 1000) await new Promise(res => setTimeout(res, 16));
+  return Math.max(0, Math.min(1, v.currentTime - l.t));
+}
 let previewSrc = null, previewToken = 0;
 $("btn-line-play").onclick = async () => {
   const l = myLines[curLine];
@@ -9744,16 +9805,16 @@ $("btn-line-play").onclick = async () => {
     const buf = processTakeBuffer(ctx, rawBuf, micSettings.gate, effRole.effect, effRole.fxAmount);   // Gate + ggf. Studio-Aufbereitung
     // Videobild läuft synchron mit (leise), kein Standbild mehr
     const v = $("booth-video");
-    v.pause(); v.currentTime = l.t; v.volume = boothVol * 0.6; v.playbackRate = 1;
-    await v.play().catch(() => {});   // Bild ist nur Beiwerk — der Take soll trotzdem hörbar sein
+    await prepareFxTrim(buf, effRole);   // erst fertig rechnen, dann das Bild starten
     if (token !== previewToken || recording || recBusy || myLines[curLine] !== l) return;
-    await prepareFxTrim(buf, effRole);
+    const ahead = await rollBoothVideo(v, l, boothVol * 0.6, 1, () => token === previewToken && !recording && !recBusy);
     if (token !== previewToken || recording || recBusy || myLines[curLine] !== l) return;
     const src = ctx.createBufferSource();
     src.buffer = buf;
     src.playbackRate.value = effectPitch(effRole.effect);
     connectChain(src, ctx, effRole, ctx.destination);
-    src.start();
+    // Der Take begann erst, als das Video schon minimal lief (siehe Aufnahme-Start)
+    src.start(0, Math.max(0, ahead - 0.04) * src.playbackRate.value);
     previewSrc = src;
     src.onended = () => { if (previewSrc === src) previewSrc = null; v.pause(); };
   } catch (e) {
@@ -10153,6 +10214,7 @@ function stopSceneRecordings() {
   recPrepCancel = true;
   recBusy = false;
   recording = false;
+  rtMicHold = false;
   clearInterval(recTimer);
   stopRecCue();
   for (const recorder of [lineRec, rtRecorder]) {
@@ -10181,6 +10243,7 @@ async function startRealtime() {
     return;
   }
   try {
+  rtMicHold = true;
   if (!(await ensureMic())) throw new Error("Microphone unavailable");
   if (stale()) return;
   const role = roleOf(rid) || { name: "—" };
@@ -10197,6 +10260,7 @@ async function startRealtime() {
   meineAbgaben = [];
   rtRecorder = takeRecorder();
   rtRecorder.onstop = buf => {
+    rtMicHold = false;
     $("onair").classList.remove("live");
     status("rec-status", tt("Recording done — collecting all tracks …", "Aufnahme fertig — sammle alle Spuren ein …"));
     if (stale()) return;
@@ -10211,6 +10275,7 @@ async function startRealtime() {
   v.onended = () => { if (rtRecorder.state !== "inactive") rtRecorder.stop(); };
   } catch (error) {
     if (stale()) return;
+    rtMicHold = false;
     $("rec-video").pause();
     $("onair").classList.remove("live");
     if (rtRecorder) {
