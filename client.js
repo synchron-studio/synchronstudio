@@ -5,7 +5,7 @@
    Modus B: Realtime (eigene Videos ohne Timings)
    ═══════════════════════════════════════════════════════════════ */
 
-const APP_VERSION = "9.32.4";
+const APP_VERSION = "9.32.5";
 
 // Letzte Fehler & Warnungen für „🐞 Problem melden“ mitschreiben — bleibt nur im Speicher
 // dieses Browsers, verschickt wird nichts automatisch.
@@ -861,6 +861,13 @@ document.body.insertAdjacentHTML("beforeend",
    </div>`);
 
 const PATCH_NOTES = [
+  { v: "9.32.5", items: [
+    "🍿 Premiere läuft auf dem Handy flüssig: kein Zurückspringen und Stottern mehr — die Stimmen richten sich jetzt nach dem Video",
+    "📱 Auf Handy/Tablet wird das Video zum Speichern erst beim Tippen auf „Speichern“ geschnitten statt schon während der Premiere"
+  ], itemsEn: [
+    "🍿 Premiere runs smoothly on phones: no more jumping back and stuttering — the voices now follow the video",
+    "📱 On phones/tablets the video for saving is cut when you tap “Save” instead of during the premiere"
+  ]},
   { v: "9.32.4", items: [
     "🔊 iPhone/iPad: Ton ist wieder normal laut — das Mikro ist jetzt nur noch während der Aufnahme offen",
     "⏱ „Anhören“ und „Original anhören“: Bild und Ton starten jetzt gleichzeitig"
@@ -3003,6 +3010,7 @@ async function getMicStream(preferredId) {
 // ── iPhone/iPad: Mikro nur offen halten, solange wirklich aufgenommen wird ──
 // Mit offenem Mikro schaltet iOS in den „Telefonmodus“: alles klingt sehr leise und kommt verzögert.
 // Deshalb geben wir das Mikro nach jeder Aufnahme frei und holen es vor der nächsten zurück.
+const IS_PHONE = /iPad|iPhone|iPod|Android/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 let micParked = false;     // absichtlich freigegeben (Erlaubnis ist da)
 let rtMicHold = false;     // Aufnahme am Stück läuft / wird vorbereitet
@@ -5004,7 +5012,7 @@ function leaveRoom(statusMsg) {
   rueckkehrTimer.forEach(t => clearTimeout(t)); rueckkehrTimer.clear();
   try { if (lineRec && lineRec.state === "recording") lineRec.stop(); } catch {}
   clearInterval(recTimer); clearInterval(cbTimer);
-  playNodes.forEach(n => { try { n.stop(); } catch {} }); playNodes = [];
+  premSyncGen++; playNodes.forEach(n => { try { n.stop(); } catch {} }); playNodes = [];
   stopGateLoop();
   stopLobbyViz();
   clearTimeout(stateBroadcastTimer); stateBroadcastTimer = null;
@@ -13114,7 +13122,7 @@ function startAmbilight() {
     if (!document.body.classList.contains("cinema") || !ambilightOn) return;
     if (v.readyState < 2 || v.paused || v.ended) return;
     // ~20 fps reicht fürs Glow — spart CPU
-    if (now - lastDraw < 50) return;
+    if (now - lastDraw < (IS_PHONE ? 250 : 50)) return;   // Handy: 4 Bilder/s, das Video hat Vorrang
     lastDraw = now;
     const vw = v.videoWidth || 16, vh = v.videoHeight || 9;
     const w = 56;
@@ -14584,6 +14592,7 @@ async function playMix(opts) {
   catch (error) {
     console.warn("Premiere could not start:", error);
     $("play-video").pause();
+    premSyncGen++;
     playNodes.forEach(node => { try { node.stop(); } catch {} });
     playNodes = [];
     invalidatePremCache();
@@ -14598,9 +14607,13 @@ async function playMixInternal(opts) {
   // opts: true/false (alt) oder { save, quiet, cache }
   const saveFile = opts === true || !!(opts && opts.save);
   const quiet = !!(opts && opts.quiet);
-  const auchCachen = !saveFile;   // normale Premiere: still mitschneiden für späteren Sofort-Download
+  // Normale Premiere: still mitschneiden für späteren Sofort-Download. Nicht auf Handy/Tablet —
+  // gleichzeitig abspielen und ein Video aufnehmen überfordert sie, die Premiere ruckelt.
+  const auchCachen = !saveFile && !IS_PHONE;
+  if (!saveFile && IS_PHONE) holdPremWakeLock();
   const ctx = getCtx();
   const v = $("play-video");
+  premSyncGen++; premStalled = false;   // Stimmen-Planer eines früheren Laufs beenden
   playNodes.forEach(n => { try { n.stop(); } catch {} });
   playNodes = [];
   premPaused = false;
@@ -14681,7 +14694,11 @@ async function playMixInternal(opts) {
         if (!ok && !saveFile) {
           status("play-status", tt("⚠ Instant save didn’t work this time (window in the background?). When saving, let it play through — please keep the tab in the foreground.", "⚠ Sofort-Speichern hat diesmal nicht geklappt (Fenster im Hintergrund?). Beim Speichern einmal durchlaufen — bitte Tab im Vordergrund lassen."), true);
         }
-        if (saveFile && ok) {
+        if (saveFile && ok && IS_IOS) {
+          // Das Teilen-Menü öffnet iOS nur direkt nach einem Fingertipp — der ist nach dem Schneiden zu lange her
+          status("play-status", tt("✅ Video is ready — now tap “Save now” once more.", "✅ Video ist fertig — jetzt nochmal auf „Sofort speichern“ tippen."));
+          SFX.done();
+        } else if (saveFile && ok) {
           const name = (scene?.id || "synchro") + "_dub." + endung;
           saveBlob(blob, name).then(wie => {
             if (wie === "abort") { status("play-status", tt("Save cancelled.", "Speichern abgebrochen.")); return; }
@@ -14725,10 +14742,14 @@ async function playMixInternal(opts) {
     }, 200);
     v.addEventListener("ended", () => { clearInterval(progInterval); if (saveFile) $("dl-progress").style.display = "none"; }, { once: true });
   }
-  const t0 = ctx.currentTime;
+  // Gleichlauf Bild ↔ Stimmen: Das Video läuft ungestört durch und gibt die Zeit vor, die Stimmen
+  // richten sich danach. (Früher wurde das Video an die Ton-Uhr angepasst — auf dem Handy dauert
+  // so ein Sprung, danach passte es wieder nicht, und das Bild stotterte und sprang zurück.)
+  // Jede Stimme wird erst kurz vor ihrem Einsatz eingeplant, immer nach der aktuellen Videozeit.
+  const syncGen = premSyncGen;
+  const alive = () => syncGen === premSyncGen && !v.ended;
   const off = syncOffsetMs / 1000;
-  const duckWins = [];
-
+  const parts = [];
   for (const item of mixItems) {
     if (item.isOrig && !isOrigItemAudible(item)) continue;
     let role = mixItemBaseRole(item);
@@ -14737,16 +14758,8 @@ async function playMixInternal(opts) {
     // Spieler-Stimmen: Pan aus der Booth (Default Mitte). Original-Lücken behalten Szenen-Pan.
     if (!item.isOrig) role = { ...role, pan: item.pan != null ? item.pan : 0 };
     else if (item.pan != null) role = { ...role, pan: item.pan };
-    const src = ctx.createBufferSource();
-    src.buffer = item.buffer;
-    src.playbackRate.value = effectPitch(role.effect);
-    // Host-Mitspieler-Lautstärke: eigene GainNode pro Rolle (live änderbar für alle)
-    const rk = !item.isOrig ? roleKey(item.role) : null;
-    const dest = (rk != null)
-      ? ensurePremPlayerGainNode(ctx, rk, master)
-      : master;
+    const rate = effectPitch(role.effect) || 1;
     // Spur auf ihr Line-Fenster begrenzen → kein Reinlabern in die nächste Line
-    const _rate = src.playbackRate.value || 1;
     let maxDur = item.buffer.duration;
     if (scene.lines && item.lineIdx != null) {
       const l = scene.lines[item.lineIdx];
@@ -14754,42 +14767,86 @@ async function playMixInternal(opts) {
       const windowSec = ((cutoffT != null ? cutoffT : l.end + 0.8) - l.t) + 0.25;
       // Dauer bezieht sich aufs Quellmaterial -> mit der Abspielrate umrechnen,
       // sonst laufen langsame Effekte (Monster/Titan) ueber ihr Fenster hinaus.
-      maxDur = Math.min(maxDur, windowSec * _rate);
+      maxDur = Math.min(maxDur, windowSec * rate);
     }
-    const when = t0 + item.startAt + off;
-    duckWins.push([when, when + maxDur / _rate]);
-    if (when >= ctx.currentTime) {
-      connectChain(src, ctx, role, dest, lineEnvelope(ctx, src, when, maxDur / _rate));
-      src.start(when, 0, maxDur);
-    } else {
-      const lateSec = ctx.currentTime - when;            // schon verstrichene ECHTZEIT
-      const offsetSrc = lateSec * _rate;                  // entspricht so viel Quellmaterial
-      const rest = Math.max(0.05, maxDur - offsetSrc);
-      connectChain(src, ctx, role, dest, lineEnvelope(ctx, src, ctx.currentTime, rest / _rate));
-      src.start(ctx.currentTime, offsetSrc, rest);
-    }
-    playNodes.push(src);
+    parts.push({ item, role, rate, maxDur, start: item.startAt + off, len: maxDur / rate, src: null, base: 0, off: 0 });
   }
-  if (g.duckGain) scheduleDucking(g.duckGain.gain, duckWins, ctx.currentTime);
-  // Gleichlauf Bild ↔ Stimmen. Die Stimmen laufen auf der Uhr des AudioContext, das Video
-  // auf seiner eigenen. Lädt das Video mitten in der Premiere nach (große Szenen, langsames
-  // Netz), lief bisher der Ton einfach weiter — ab da war die ganze Szene versetzt.
-  // Jetzt: beim Nachladen den Ton mit anhalten, kleine Abweichungen per Sprung angleichen.
-  const syncGen = ++premSyncGen;
-  const alive = () => syncGen === premSyncGen && !v.ended;
-  const onWaiting = () => { if (alive() && !premPaused && ctx.state === "running") { premStalled = true; ctx.suspend().catch(() => {}); } };
-  const onPlaying = () => { if (premStalled && alive() && !premPaused) { premStalled = false; ctx.resume().catch(() => {}); } };
+  const playPart = (p, videoT) => {
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = p.item.buffer;
+    src.playbackRate.value = p.rate;
+    // Host-Mitspieler-Lautstärke: eigene GainNode pro Rolle (live änderbar für alle)
+    const rk = !p.item.isOrig ? roleKey(p.item.role) : null;
+    const dest = (rk != null) ? ensurePremPlayerGainNode(ctx, rk, master) : master;
+    p.base = now + (p.start - videoT);           // Ton-Uhrzeit, zu der diese Stimme bei 0 begänne
+    const when = Math.max(now, p.base);
+    const late = when - p.base;                  // schon verstrichene ECHTZEIT
+    const rest = Math.max(0.05, p.len - late);
+    connectChain(src, ctx, p.role, dest, lineEnvelope(ctx, src, when, rest));
+    src.start(when, late * p.rate, rest * p.rate);
+    p.src = src; p.fixT = now;
+    playNodes.push(src);
+    src.addEventListener("ended", () => { const i = playNodes.indexOf(src); if (i >= 0) playNodes.splice(i, 1); });
+  };
+  let duckShift = null;
+  const VORLAUF = 1.6;   // Sekunden im Voraus einplanen (auch bei gebremsten Timern im Hintergrund genug)
+  const planVoices = () => {
+    const now = ctx.currentTime, videoT = v.currentTime;
+    for (const p of parts) {
+      if (p.src) {
+        const soll = now + (p.start - videoT);
+        const diff = Math.abs(soll - p.base);
+        const begonnen = now >= p.base;
+        const vorbei = now >= p.base + p.len;
+        // Noch nicht hörbar: schon kleine Abweichungen ausgleichen. Läuft sie schon: nur bei großem
+        // Versatz (z. B. nach dem Nachladen) neu ansetzen und nicht ständig, sonst stottert die Stimme.
+        const neu = vorbei ? soll + p.len > now + 0.6 : begonnen ? diff > 0.25 && now - p.fixT > 2.5 : diff > 0.05;
+        if (!neu) continue;
+        try { p.src.stop(); } catch {}
+        p.src = null;
+      }
+      const inSec = p.start - videoT;
+      if (inSec <= VORLAUF && inSec + p.len > 0.05) playPart(p, videoT);
+    }
+    const shift = now - videoT;
+    if (g.duckGain && (duckShift === null || Math.abs(shift - duckShift) > 0.2)) {
+      duckShift = shift;
+      scheduleDucking(g.duckGain.gain, parts.map(p => [p.start + shift, p.start + shift + p.len]), now);
+    }
+  };
+  // Warten, bis das Bild wirklich läuft — play() meldet sich auf dem Handy schon vorher
+  for (const w0 = performance.now(); alive() && !premPaused && v.currentTime <= 0 && performance.now() - w0 < 1500;) await new Promise(res => setTimeout(res, 15));
+  if (syncGen !== premSyncGen) return;
+  if (!v.ended && ctx.state === "running") planVoices();
+  // Lädt das Video länger nach, die Stimmen mit anhalten. Kurze Haker überspielt der Planer.
+  let waitTimer = null;
+  const resumeStall = () => { clearTimeout(waitTimer); waitTimer = null; if (premStalled && alive() && !premPaused) { premStalled = false; ctx.resume().catch(() => {}); } };
+  const onWaiting = () => {
+    if (!alive() || premPaused || waitTimer) return;
+    waitTimer = setTimeout(() => {
+      waitTimer = null;
+      if (alive() && !premPaused && !v.paused && v.readyState < 3 && ctx.state === "running") { premStalled = true; ctx.suspend().catch(() => {}); }
+    }, 350);
+  };
   v.addEventListener("waiting", onWaiting);
-  v.addEventListener("playing", onPlaying);
-  const driftTimer = setInterval(() => {
-    if (!alive()) { clearInterval(driftTimer); v.removeEventListener("waiting", onWaiting); v.removeEventListener("playing", onPlaying); return; }
-    if (premPaused || premStalled || v.paused || ctx.state !== "running") return;
-    const soll = ctx.currentTime - t0;                    // wo das Bild laut Ton-Uhr sein müsste
-    if (soll > 0.5 && Math.abs(v.currentTime - soll) > 0.25) { try { v.currentTime = soll; } catch {} }
-  }, 1000);
+  v.addEventListener("playing", resumeStall);
+  v.addEventListener("canplay", resumeStall);
+  const planTimer = setInterval(() => {
+    if (!alive()) {
+      clearInterval(planTimer); clearTimeout(waitTimer);
+      v.removeEventListener("waiting", onWaiting); v.removeEventListener("playing", resumeStall); v.removeEventListener("canplay", resumeStall);
+      if (IS_PHONE && !fileRec && syncGen === premSyncGen) releasePremWakeLock();
+      return;
+    }
+    if (premStalled && v.readyState >= 3) resumeStall();
+    if (premPaused || premStalled || v.paused || v.seeking || v.readyState < 3 || ctx.state !== "running") return;
+    planVoices();
+  }, 250);
   // Videoende = ALLES stoppt → kein 1–2s-Nachlauf-Audio mehr
   v.addEventListener("ended", () => {
-    playNodes.forEach(n => { try { n.stop(); } catch {} });
+    if (syncGen !== premSyncGen) return;   // inzwischen läuft schon ein neuer Durchgang
+    [...playNodes].forEach(n => { try { n.stop(); } catch {} });
     if (g.duckGain) { try { g.duckGain.gain.cancelScheduledValues(0); g.duckGain.gain.value = 1; } catch {} }
     premPaused = false;
     updatePremPauseBtn();
