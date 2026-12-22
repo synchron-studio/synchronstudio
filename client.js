@@ -5,7 +5,7 @@
    Modus B: Realtime (eigene Videos ohne Timings)
    ═══════════════════════════════════════════════════════════════ */
 
-const APP_VERSION = "9.31.0";
+const APP_VERSION = "9.31.1";
 
 // Letzte Fehler & Warnungen für „🐞 Problem melden“ mitschreiben — bleibt nur im Speicher
 // dieses Browsers, verschickt wird nichts automatisch.
@@ -71,6 +71,12 @@ const OVERSIZE_MP4 = new Set([
   "scenes/upper_moon_meeting.mp4", // 43.8 MB (automatisch importiert)
   "scenes/zenitsu_vs_kaigaku_the_entire_fight_afte_teil1.mp4", // 48.1 MB (automatisch importiert)
   "scenes/zenitsu_vs_kaigaku_the_entire_fight_afte_teil2.mp4", // 72.9 MB (automatisch importiert)
+  "scenes/evangelion_gendo_s_paradise.mp4", // 28.7 MB (automatisch importiert)
+  "scenes/bleach_the_defeat_of_sosuke_aizen.mp4", // 36.0 MB (automatisch importiert)
+  "scenes/chainsaw_man_reze_car_scene.mp4", // 66.1 MB (automatisch importiert)
+  "scenes/avengers_thanos_meets_dr_strange.mp4", // 82.5 MB (automatisch importiert)
+  "scenes/avengers_doomsday_final_trailer.mp4", // 83.9 MB (automatisch importiert)
+  "scenes/cyberpunk_edgerunners_2_last_scene.mp4", // 82.2 MB (automatisch importiert)
 ]);
 function useCdnAssets() {
   try { return /\.github\.io$/i.test(location.hostname); } catch { return false; }
@@ -851,6 +857,27 @@ document.body.insertAdjacentHTML("beforeend",
    </div>`);
 
 const PATCH_NOTES = [
+  { v: "9.31.1", items: [
+    "🎬 Neue Szene: Evangelion — Everything Is Simply a Shape",
+    "🎬 Neue Szene: SpongeBob — At Night",
+    "🎬 Neue Szene: JoJo — You Should Order a Drink",
+    "🎬 Neue Szene: Evangelion — Gendo's Paradise",
+    "🎬 Neue Szene: BLEACH — The Defeat of Sosuke Aizen",
+    "🎬 Neue Szene: Chainsaw Man — Reze Car Scene",
+    "🎬 Neue Szene: Avengers — Thanos Meets Dr Strange",
+    "🎬 Neue Szene: Avengers: Doomsday — Final Trailer",
+    "🎬 Neue Szene: Cyberpunk: Edgerunners 2 — Last Scene"
+  ], itemsEn: [
+    "🎬 New scene: Evangelion — Everything Is Simply a Shape",
+    "🎬 New scene: SpongeBob — At Night",
+    "🎬 New scene: JoJo — You Should Order a Drink",
+    "🎬 New scene: Evangelion — Gendo's Paradise",
+    "🎬 New scene: BLEACH — The Defeat of Sosuke Aizen",
+    "🎬 New scene: Chainsaw Man — Reze Car Scene",
+    "🎬 New scene: Avengers — Thanos Meets Dr Strange",
+    "🎬 New scene: Avengers: Doomsday — Final Trailer",
+    "🎬 New scene: Cyberpunk: Edgerunners 2 — Last Scene"
+  ]},
   { v: "9.31.0", items: [
     "🍿 Premiere startet bei allen gleichzeitig: bei Mitspielern lief der Film schon während des 3-2-1-Countdowns los und begann danach noch einmal",
     "🔁 Bessern zwei Leute gleichzeitig Lines nach, wird keiner mehr aus der Kabine geworfen, sobald der andere fertig ist",
@@ -2459,6 +2486,50 @@ const AVATAR_CHARS = [
   { img: "scenes/goku_vs_beerus_on_king_kais_planet/beerus.png", label: "Beerus · Goku Vs Beerus on King Kais Planet" },
   { img: "scenes/goku_vs_beerus_on_king_kais_planet/goku.png", label: "Goku · Goku Vs Beerus on King Kais Planet" },
   { img: "scenes/goku_vs_beerus_on_king_kais_planet/whis.png", label: "Whis · Goku Vs Beerus on King Kais Planet" },
+  { img: "scenes/evangelion_everything_is_simply_a_shape/shinji.png", label: "Shinji · Evangelion — Everything Is Simply a Shape" },
+  { img: "scenes/evangelion_everything_is_simply_a_shape/rei.png", label: "Rei · Evangelion — Everything Is Simply a Shape" },
+  { img: "scenes/spongebob_at_night/spongebob.png", label: "SpongeBob · SpongeBob — At Night" },
+  { img: "scenes/spongebob_at_night/squidward.png", label: "Squidward · SpongeBob — At Night" },
+  { img: "scenes/jojo_you_should_order_a_drink/bartender.png", label: "Bartender · JoJo — You Should Order a Drink" },
+  { img: "scenes/jojo_you_should_order_a_drink/joseph_joestar.png", label: "Joseph Joestar · JoJo — You Should Order a Drink" },
+  { img: "scenes/jojo_you_should_order_a_drink/narrator.png", label: "Narrator · JoJo — You Should Order a Drink" },
+  { img: "scenes/jojo_you_should_order_a_drink/muhammad_avdol.png", label: "Muhammad Avdol · JoJo — You Should Order a Drink" },
+  { img: "scenes/jojo_you_should_order_a_drink/jotaro_kujo.png", label: "Jotaro Kujo · JoJo — You Should Order a Drink" },
+  { img: "scenes/jojo_you_should_order_a_drink/bystander_2.png", label: "Bystander #2 · JoJo — You Should Order a Drink" },
+  { img: "scenes/jojo_you_should_order_a_drink/bystander_1.png", label: "Bystander #1 · JoJo — You Should Order a Drink" },
+  { img: "scenes/jojo_you_should_order_a_drink/bystander_3.png", label: "Bystander #3 · JoJo — You Should Order a Drink" },
+  { img: "scenes/jojo_you_should_order_a_drink/mysterious_man.png", label: "Mysterious Man · JoJo — You Should Order a Drink" },
+  { img: "scenes/jojo_you_should_order_a_drink/jean_pierre_polnareff.png", label: "Jean Pierre Polnareff · JoJo — You Should Order a Drink" },
+  { img: "scenes/evangelion_gendo_s_paradise/misato.png", label: "Misato · Evangelion — Gendo's Paradise" },
+  { img: "scenes/evangelion_gendo_s_paradise/gendo.png", label: "Gendo · Evangelion — Gendo's Paradise" },
+  { img: "scenes/evangelion_gendo_s_paradise/ritsuko.png", label: "Ritsuko · Evangelion — Gendo's Paradise" },
+  { img: "scenes/evangelion_gendo_s_paradise/background_choir.png", label: "Background Choir · Evangelion — Gendo's Paradise" },
+  { img: "scenes/bleach_the_defeat_of_sosuke_aizen/sosuke_aizen.png", label: "Sosuke Aizen · BLEACH — The Defeat of Sosuke Aizen" },
+  { img: "scenes/bleach_the_defeat_of_sosuke_aizen/ichigo_kurosaki.png", label: "Ichigo Kurosaki · BLEACH — The Defeat of Sosuke Aizen" },
+  { img: "scenes/bleach_the_defeat_of_sosuke_aizen/kisuke_urahara.png", label: "Kisuke Urahara · BLEACH — The Defeat of Sosuke Aizen" },
+  { img: "scenes/chainsaw_man_reze_car_scene/angel.png", label: "Angel · Chainsaw Man — Reze Car Scene" },
+  { img: "scenes/chainsaw_man_reze_car_scene/denji.png", label: "Denji · Chainsaw Man — Reze Car Scene" },
+  { img: "scenes/chainsaw_man_reze_car_scene/aki.png", label: "Aki · Chainsaw Man — Reze Car Scene" },
+  { img: "scenes/chainsaw_man_reze_car_scene/reze_bomb.png", label: "Reze (Bomb) · Chainsaw Man — Reze Car Scene" },
+  { img: "scenes/avengers_thanos_meets_dr_strange/dr_strange.png", label: "Dr Strange · Avengers — Thanos Meets Dr Strange" },
+  { img: "scenes/avengers_thanos_meets_dr_strange/thanos.png", label: "Thanos · Avengers — Thanos Meets Dr Strange" },
+  { img: "scenes/avengers_doomsday_final_trailer/steve_rogers.png", label: "Steve Rogers · Avengers: Doomsday — Final Trailer" },
+  { img: "scenes/avengers_doomsday_final_trailer/peggy_carter.png", label: "Peggy Carter · Avengers: Doomsday — Final Trailer" },
+  { img: "scenes/avengers_doomsday_final_trailer/reed_richards.png", label: "Reed Richards · Avengers: Doomsday — Final Trailer" },
+  { img: "scenes/avengers_doomsday_final_trailer/steve_s_kid.png", label: "Steve's Kid · Avengers: Doomsday — Final Trailer" },
+  { img: "scenes/avengers_doomsday_final_trailer/victor_von_doom.png", label: "Victor Von Doom · Avengers: Doomsday — Final Trailer" },
+  { img: "scenes/avengers_doomsday_final_trailer/thor_odinson.png", label: "Thor Odinson · Avengers: Doomsday — Final Trailer" },
+  { img: "scenes/avengers_doomsday_final_trailer/scott_summers.png", label: "Scott Summers · Avengers: Doomsday — Final Trailer" },
+  { img: "scenes/cyberpunk_edgerunners_2_last_scene/roman.png", label: "Roman · Cyberpunk: Edgerunners 2 — Last Scene" },
+  { img: "scenes/cyberpunk_edgerunners_2_last_scene/d_david.png", label: "D (David) · Cyberpunk: Edgerunners 2 — Last Scene" },
+  { img: "scenes/cyberpunk_edgerunners_2_last_scene/omi.png", label: "Omi · Cyberpunk: Edgerunners 2 — Last Scene" },
+  { img: "scenes/cyberpunk_edgerunners_2_last_scene/capri.png", label: "Capri · Cyberpunk: Edgerunners 2 — Last Scene" },
+  { img: "scenes/cyberpunk_edgerunners_2_last_scene/news_anchor.png", label: "News Anchor · Cyberpunk: Edgerunners 2 — Last Scene" },
+  { img: "scenes/cyberpunk_edgerunners_2_last_scene/king.png", label: "King · Cyberpunk: Edgerunners 2 — Last Scene" },
+  { img: "scenes/cyberpunk_edgerunners_2_last_scene/king_s_old_friend_1.png", label: "King's Old Friend 1 · Cyberpunk: Edgerunners 2 — Last Scene" },
+  { img: "scenes/cyberpunk_edgerunners_2_last_scene/king_s_old_friend_2.png", label: "King's Old Friend 2 · Cyberpunk: Edgerunners 2 — Last Scene" },
+  { img: "scenes/cyberpunk_edgerunners_2_last_scene/doctor.png", label: "Doctor · Cyberpunk: Edgerunners 2 — Last Scene" },
+  { img: "scenes/cyberpunk_edgerunners_2_last_scene/talia.png", label: "Talia · Cyberpunk: Edgerunners 2 — Last Scene" },
 ];
 // ── Schwebende Hintergrund-Punkte: Mix aus Farbverlauf-Kreisen und ganz dezenten Charakterbildern aus unseren Szenen ──
 (function buildFloaties() {
