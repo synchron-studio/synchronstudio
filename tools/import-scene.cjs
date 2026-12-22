@@ -460,7 +460,8 @@ function convertChoicerPack(dir, takenIds) {
     const base = n.replace(/\.(txt|ini)$/i, '');
     const audio = AUDIO_EXT.map(e => base + e).find(f => all.includes(f));
     const image = (d.image && all.includes(d.image)) ? d.image : IMAGE_EXT.map(e => base + e).find(f => all.includes(f));
-    metas.push({ base, t: ts[0], chars, caption: d.caption || '', captionDe: d.caption_de || '', audio, image });
+    // Mehrere Zeitangaben = derselbe Satz kommt mehrmals vor → jede Stelle wird eine eigene Zeile
+    for (const t of new Set(ts)) metas.push({ base, t, chars, caption: d.caption || '', captionDe: d.caption_de || '', audio, image });
   }
   if (!metas.length) throw new ImportError('Im Pack wurden keine Zeilen gefunden (.txt/.ini mit dub_timestamps und dub_characters).');
   metas.sort((a, b) => a.t - b.t || a.base.localeCompare(b.base));
