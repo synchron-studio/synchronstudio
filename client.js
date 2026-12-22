@@ -5,7 +5,7 @@
    Modus B: Realtime (eigene Videos ohne Timings)
    ═══════════════════════════════════════════════════════════════ */
 
-const APP_VERSION = "9.32.5";
+const APP_VERSION = "9.32.6";
 
 // Letzte Fehler & Warnungen für „🐞 Problem melden“ mitschreiben — bleibt nur im Speicher
 // dieses Browsers, verschickt wird nichts automatisch.
@@ -861,6 +861,13 @@ document.body.insertAdjacentHTML("beforeend",
    </div>`);
 
 const PATCH_NOTES = [
+  { v: "9.32.6", items: [
+    "⚡ „Anhören“ startet sofort: Takes werden jetzt im Hintergrund aufbereitet, das Spiel friert dabei nicht mehr ein",
+    "⚡ Premiere lädt schneller und startet bei allen gleichzeitiger, vor allem auf Handys"
+  ], itemsEn: [
+    "⚡ “Listen” starts right away: takes are now cleaned up in the background, the game no longer freezes",
+    "⚡ Premiere loads faster and starts more in sync for everyone, especially on phones"
+  ]},
   { v: "9.32.5", items: [
     "🍿 Premiere läuft auf dem Handy flüssig: kein Zurückspringen und Stottern mehr — die Stimmen richten sich jetzt nach dem Video",
     "📱 Auf Handy/Tablet wird das Video zum Speichern erst beim Tippen auf „Speichern“ geschnitten statt schon während der Premiere"
@@ -3526,12 +3533,13 @@ function startDualViz(canvasId, l, recMaxSec) {
   liveVoicePeaks = new Float32Array(VIZ_COLS);
   liveVoiceIdx = -1;
   currentRefPeaks = null;
-  getRefPeaks(l, VIZ_COLS).then(r => { currentRefPeaks = r; });
+  getRefPeaks(l, VIZ_COLS).then(r => { currentRefPeaks = r; if (!recording && myLines[curLine] === l) drawTakeViz(); });
   const wave = new Float32Array(vizAn.fftSize);
   cancelAnimationFrame(vizRAF);
   const t0 = performance.now();
   (function draw() {
-    vizRAF = requestAnimationFrame(draw);
+    // Nach der Aufnahme noch einmal zeichnen, dann Schluss — vorher lief das 60× pro Sekunde weiter
+    vizRAF = recording ? requestAnimationFrame(draw) : null;
     if (recording) {
       // Lautstärke aus dem Zeitsignal (RMS) statt aus einzelnen Frequenzbändern:
       // misst die tatsächlich gesprochene Lautheit und bleibt unabhängig von der FFT-Größe.
@@ -7638,6 +7646,82 @@ function processTakeBuffer(ctx, buffer, gateAmount, effect, fxAmount) {
   return b;
 }
 
+// ── Dasselbe im Hintergrund-Prozess ──
+// Die Rauschentfernung rechnet auf einem Handy gut 1–2 s an einem 5-s-Take. Im Hauptprozess stand
+// solange das ganze Spiel. Der Worker bekommt exakt dieselben Funktionen (als Quelltext), fällt er
+// aus, wird wie früher direkt gerechnet.
+const TAKE_WORKERS = 2;
+let takeWorkers = null, takeJobNr = 0, takeWorkerNext = 0;
+const takeJobs = new Map();
+function takeWorkerPool() {
+  if (takeWorkers) return takeWorkers;
+  takeWorkers = [];
+  try {
+    const fns = [fftRadix2, gsPrevSafe, denoiseChannel, sprachPegel, studioEnhanceBuffer, lightDenoiseBuffer, applyGateToBuffer, processTakeBuffer];
+    const code = fns.map(f => f.toString()).join("\n") + `
+      const mk = (chs, rate) => ({ numberOfChannels: chs.length, length: chs[0].length, sampleRate: rate,
+        getChannelData: c => chs[c], copyToChannel: (d, c) => chs[c].set(d.subarray(0, chs[c].length)) });
+      const ctx = { createBuffer: (n, len, rate) => mk(Array.from({ length: n }, () => new Float32Array(len)), rate) };
+      onmessage = e => { const j = e.data;
+        try {
+          const b = ${processTakeBuffer.name}(ctx, mk(j.chs, j.rate), j.gate, j.effect, j.amt);
+          const chs = Array.from({ length: b.numberOfChannels }, (_, c) => b.getChannelData(c));
+          postMessage({ id: j.id, chs }, chs.map(c => c.buffer));
+        } catch (err) { postMessage({ id: j.id, error: String(err) }); }
+      };`;
+    const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+    for (let i = 0; i < TAKE_WORKERS; i++) {
+      const w = new Worker(url);
+      w.onmessage = e => { const j = takeJobs.get(e.data.id); if (!j) return; takeJobs.delete(e.data.id); e.data.error ? j.reject(new Error(e.data.error)) : j.resolve(e.data.chs); };
+      w.onerror = e => { console.warn("Take-Worker:", e.message); takeWorkers.forEach(x => x.terminate()); takeWorkers = []; for (const j of takeJobs.values()) j.reject(new Error("Worker")); takeJobs.clear(); };
+      takeWorkers.push(w);
+    }
+  } catch (e) { console.warn("Kein Take-Worker:", e); takeWorkers = []; }
+  return takeWorkers;
+}
+async function processTake(ctx, buffer, gate, effect, fxAmount) {
+  const studio = effect === "studio";
+  if (!studio && !(gate > 0)) return buffer;
+  // Mikro-Aufnahmen haben meist zwei identische Kanäle: nur einen rechnen, danach verdoppeln
+  // (mono auszugeben ginge nicht — der Panner macht Mono-Quellen 3 dB leiser)
+  const first = buffer.getChannelData(0);
+  let twin = buffer.numberOfChannels === 2;
+  if (twin) { const b = buffer.getChannelData(1); for (let i = 0; i < first.length; i++) if (Math.abs(first[i] - b[i]) > 1e-4) { twin = false; break; } }
+  const pool = takeWorkerPool();
+  if (pool.length) {
+    try {
+      const chs = Array.from({ length: twin ? 1 : buffer.numberOfChannels }, (_, c) => buffer.getChannelData(c).slice());
+      const id = ++takeJobNr;
+      const done = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => { if (takeJobs.delete(id)) reject(new Error("Zeit abgelaufen")); }, 45000);
+        const end = f => v => { clearTimeout(timer); f(v); };
+        takeJobs.set(id, { resolve: end(resolve), reject: end(reject) });
+        pool[takeWorkerNext++ % pool.length].postMessage({ id, chs, rate: buffer.sampleRate, gate, effect, amt: fxAmount }, chs.map(c => c.buffer));
+      });
+      const out = ctx.createBuffer(buffer.numberOfChannels, buffer.length, buffer.sampleRate);
+      for (let c = 0; c < out.numberOfChannels; c++) out.copyToChannel(done[twin ? 0 : c], c);
+      return out;
+    } catch (e) { console.warn("Take-Worker, rechne direkt:", e); }
+  }
+  return processTakeBuffer(ctx, buffer, gate, effect, fxAmount);
+}
+// Der zuletzt aufbereitete Take der Kabine — „Anhören“ startet damit sofort
+let boothTake = null;   // { take, key, ready: Promise<AudioBuffer> }
+function boothTakeBuffer(l) {
+  const take = takes[l.idx], role = myEffectiveRole(l), ctx = getCtx();
+  const key = [micSettings.gate, role.effect, role.fxAmount].join("|");
+  if (boothTake && boothTake.take === take && boothTake.key === key) return boothTake.ready;
+  const entry = { take, key };
+  entry.ready = (async () => {
+    const buf = await processTake(ctx, await ctx.decodeAudioData(await toArrayBuffer(take)), micSettings.gate, role.effect, role.fxAmount);
+    await prepareFxTrim(buf, role);
+    return buf;
+  })();
+  entry.ready.catch(() => { if (boothTake === entry) boothTake = null; });
+  boothTake = entry;
+  return entry.ready;
+}
+
 function applyGateToBuffer(ctx, buffer, gateAmount) {
   if (!gateAmount || gateAmount <= 0) return buffer;   // Gate aus -> unverändert
   const sr = buffer.sampleRate;
@@ -9774,6 +9858,7 @@ async function onLineRecorded(buf, l, signal) {
   }
   if (outtakeBufOk(buf)) {
     takes[l.idx] = buf;
+    boothTakeBuffer(l).catch(() => {});   // schon mal aufbereiten, damit „Anhören“ sofort startet
     achOnTake();
     $("btn-line-play").disabled = false;
     $("btn-line-next").disabled = false;
@@ -9807,14 +9892,11 @@ $("btn-line-play").onclick = async () => {
   const token = ++previewToken;   // schnelles Mehrfachklicken spielte den Take mehrmals übereinander
   try {
     const ctx = getCtx();
-    const rawBuf = await ctx.decodeAudioData(await toArrayBuffer(takes[l.idx]));
-    if (token !== previewToken || recording || recBusy || myLines[curLine] !== l) return;   // inzwischen andere Line
     const effRole = myEffectiveRole(l);
-    const buf = processTakeBuffer(ctx, rawBuf, micSettings.gate, effRole.effect, effRole.fxAmount);   // Gate + ggf. Studio-Aufbereitung
+    const buf = await boothTakeBuffer(l);   // Gate + ggf. Studio-Aufbereitung + Effekt-Lautstärke, erst danach startet das Bild
+    if (token !== previewToken || recording || recBusy || myLines[curLine] !== l) return;   // inzwischen andere Line
     // Videobild läuft synchron mit (leise), kein Standbild mehr
     const v = $("booth-video");
-    await prepareFxTrim(buf, effRole);   // erst fertig rechnen, dann das Bild starten
-    if (token !== previewToken || recording || recBusy || myLines[curLine] !== l) return;
     const ahead = await rollBoothVideo(v, l, boothVol * 0.6, 1, () => token === previewToken && !recording && !recBusy);
     if (token !== previewToken || recording || recBusy || myLines[curLine] !== l) return;
     const src = ctx.createBufferSource();
@@ -9988,7 +10070,8 @@ async function startFxPreview() {
   let buf;
   if (fxPreviewCacheKey === key && fxPreviewCacheBuf) buf = fxPreviewCacheBuf;
   else {
-    buf = fxPreviewIsTake ? processTakeBuffer(ctx, fxPreviewRaw, micSettings.gate, role.effect, role.fxAmount) : fxPreviewRaw;
+    buf = fxPreviewIsTake ? await processTake(ctx, fxPreviewRaw, micSettings.gate, role.effect, role.fxAmount) : fxPreviewRaw;
+    if (token !== fxPreviewToken || myLines[curLine] !== l) return;
     fxPreviewCacheKey = key; fxPreviewCacheBuf = buf;
   }
   await prepareFxTrim(buf, role);
@@ -12376,7 +12459,7 @@ async function decodeDuelData(data) {
       try {
         const ab = await toArrayBuffer(item.buf);
         if (stale()) return [];
-        items.push({ role: track.role, startAt: item.startAt, lineIdx: item.idx, buffer: processTakeBuffer(ctx, await ctx.decodeAudioData(ab), item.gate, item.effect || (roleOf(track.role) || {}).effect, item.fxAmount), effect: item.effect, fxAmount: item.fxAmount, boost: item.boost, pan: item.pan });
+        items.push({ role: track.role, startAt: item.startAt, lineIdx: item.idx, buffer: await processTake(ctx, await ctx.decodeAudioData(ab), item.gate, item.effect || (roleOf(track.role) || {}).effect, item.fxAmount), effect: item.effect, fxAmount: item.fxAmount, boost: item.boost, pan: item.pan });
       } catch (e) { console.warn("Duell-Spur kaputt:", e); }
       if (stale()) return [];
     }
@@ -13260,21 +13343,29 @@ async function loadMix(data, metaMsg) {
   let totalItems = 0;
   for (const track of data) totalItems += (track.items || []).length;
   let doneItems = 0;
-  for (const track of data) {
-    for (const item of track.items) {
+  const jobs = data.flatMap(track => (track.items || []).map(item => ({ track, item })));
+  const loaded = new Array(jobs.length);
+  let nextJob = 0;
+  await Promise.all(Array.from({ length: Math.min(3, jobs.length) }, async () => {
+    while (nextJob < jobs.length && !stale()) {
+      const n = nextJob++, { track, item } = jobs[n];
       try {
-        const ab = await toArrayBuffer(item.buf);
-        const decoded = await ctx.decodeAudioData(ab);
-        if (stale()) return false;
-        mixItems.push({ role: track.role, startAt: item.startAt, lineIdx: item.idx, buffer: processTakeBuffer(ctx, decoded, item.gate, item.effect || (roleOf(track.role) || {}).effect, item.fxAmount), effect: item.effect, fxAmount: item.fxAmount, boost: item.boost, pan: item.pan });
+        const decoded = await ctx.decodeAudioData(await toArrayBuffer(item.buf));
+        if (stale()) return;
+        loaded[n] = { role: track.role, startAt: item.startAt, lineIdx: item.idx, buffer: await processTake(ctx, decoded, item.gate, item.effect || (roleOf(track.role) || {}).effect, item.fxAmount), effect: item.effect, fxAmount: item.fxAmount, boost: item.boost, pan: item.pan };
         okCount++;
       } catch (e) { failCount++; console.warn("Spur kaputt:", track.role, e); }
-      if (stale()) return false;
+      if (stale()) return;
       doneItems++;
-      const decodePct = totalItems ? Math.round((doneItems / totalItems) * 45) : 45;
-      reportPremLoad(Math.max(3, decodePct), false);
+      reportPremLoad(Math.max(3, Math.round((doneItems / totalItems) * 45)), false);
     }
-  }
+  }));
+  if (stale()) return false;
+  mixItems.push(...loaded.filter(Boolean));
+  // Effekt-Lautstärken schon beim Laden messen — nach dem Countdown startete die Premiere sonst
+  // auf langsamen Geräten später als bei den anderen
+  try { await prepareFxTrims(mixItems.map(it => [it.buffer, mixItemBaseRole(it)])); } catch (e) { console.warn("Effekt-Lautstärken:", e); }
+  if (stale()) return false;
   console.log("Mix geladen:", okCount, "Spuren ok,", failCount, "fehlgeschlagen");
   if (failCount) status("play-status", "⚠ " + failCount + tt(" track(s) couldn’t load — F12 → Console.", " Spur(en) konnten nicht geladen werden — F12 → Console."), true);
   reportPremLoad(48, false);
@@ -13288,8 +13379,8 @@ async function loadMix(data, metaMsg) {
       return lineHasOrig(line) && !(hasIdx ? coveredIdx.has(index) : line.chars.some(c => playedRoles.has(c)));
     });
     let next = 0, done = 0;
-    // Three downloads at most: avoid hundreds of sequential round trips without flooding mobile connections.
-    await Promise.all(Array.from({ length: Math.min(3, missing.length) }, async () => {
+    // Six small downloads at once: avoid hundreds of sequential round trips without flooding mobile connections.
+    await Promise.all(Array.from({ length: Math.min(6, missing.length) }, async () => {
       while (next < missing.length && !stale()) {
         const { line: l, index: i } = missing[next++];
         try {
