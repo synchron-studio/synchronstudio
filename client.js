@@ -5,7 +5,7 @@
    Modus B: Realtime (eigene Videos ohne Timings)
    ═══════════════════════════════════════════════════════════════ */
 
-const APP_VERSION = "9.34.3";
+const APP_VERSION = "9.35.0";
 
 // Letzte Fehler & Warnungen für „🐞 Problem melden“ mitschreiben — bleibt nur im Speicher
 // dieses Browsers, verschickt wird nichts automatisch.
@@ -84,6 +84,7 @@ const OVERSIZE_MP4 = new Set([
   "scenes/koori_no_jouheki_the_ramparts_of_ice_epi_teil3.mp4", // 77.5 MB (automatisch importiert)
   "scenes/attack_on_titan_hear_me_subjects_of_ymir.mp4", // 63.0 MB (automatisch importiert)
   "scenes/attack_on_titan_declaration_of_war.mp4", // 66.8 MB (automatisch importiert)
+  "scenes/a_silent_voice_amusement_park.mp4", // 76.8 MB (automatisch importiert)
 ]);
 function useCdnAssets() {
   try { return /\.github\.io$/i.test(location.hostname); } catch { return false; }
@@ -868,6 +869,22 @@ document.body.insertAdjacentHTML("beforeend",
    </div>`);
 
 const PATCH_NOTES = [
+  { v: "9.35.0", items: [
+    "🎛 10 neue Stimmeffekte: alter Röhrenfernseher, Schwarz-Weiß-Film, alte Schallplatte, Türsprechanlage, schlechter Videoanruf, Erzähler/Kinotrailer, etwas tiefer, etwas höher, Badezimmer, im Auto",
+    "📺 Alte Geräte rauschen, brummen und knistern jetzt richtig — aber nur, solange jemand redet",
+    "🎲 Röhrenfernseher, alter Film, Schallplatte und Videoanruf kommen auch im Chaos-Modus vor"
+  ], itemsEn: [
+    "🎛 10 new voice effects: old tube TV, black-and-white film, old record, door intercom, bad video call, narrator/movie trailer, a bit deeper, a bit higher, bathroom, inside a car",
+    "📺 Old devices now really hiss, hum and crackle — but only while someone is talking",
+    "🎲 Tube TV, old film, record and video call also show up in chaos mode"
+  ]},
+  { v: "9.34.4", items: [
+    "🎬 Neue Szene: Frieren — Hoard of Treasure",
+    "🎬 Neue Szene: A Silent Voice — Amusement Park"
+  ], itemsEn: [
+    "🎬 New scene: Frieren — Hoard of Treasure",
+    "🎬 New scene: A Silent Voice — Amusement Park"
+  ]},
   { v: "9.34.3", items: [
     "🎬 Neue Szene: Attack on Titan — Hear Me, Subjects of Ymir",
     "🎬 Neue Szene: Attack on Titan — Declaration of War",
@@ -2709,6 +2726,19 @@ const AVATAR_CHARS = [
   { img: "scenes/attack_on_titan_declaration_of_war/eren.png", label: "Eren · Attack on Titan — Declaration of War" },
   { img: "scenes/attack_on_titan_declaration_of_war/falco.png", label: "Falco · Attack on Titan — Declaration of War" },
   { img: "scenes/attack_on_titan_declaration_of_war/reiner.png", label: "Reiner · Attack on Titan — Declaration of War" },
+  { img: "scenes/frieren_hoard_of_treasure/frierenthegoat.png", label: "frierenthegoat · Frieren — Hoard of Treasure" },
+  { img: "scenes/frieren_hoard_of_treasure/ferndisimo.png", label: "ferndisimo · Frieren — Hoard of Treasure" },
+  { img: "scenes/frieren_hoard_of_treasure/starkdaredhead.png", label: "starkdaredhead · Frieren — Hoard of Treasure" },
+  { img: "scenes/a_silent_voice_amusement_park/miki.png", label: "Miki · A Silent Voice — Amusement Park" },
+  { img: "scenes/a_silent_voice_amusement_park/tomohiro.png", label: "Tomohiro · A Silent Voice — Amusement Park" },
+  { img: "scenes/a_silent_voice_amusement_park/shoya.png", label: "Shoya · A Silent Voice — Amusement Park" },
+  { img: "scenes/a_silent_voice_amusement_park/yuzuru.png", label: "Yuzuru · A Silent Voice — Amusement Park" },
+  { img: "scenes/a_silent_voice_amusement_park/miyoko.png", label: "Miyoko · A Silent Voice — Amusement Park" },
+  { img: "scenes/a_silent_voice_amusement_park/announcer.png", label: "Announcer · A Silent Voice — Amusement Park" },
+  { img: "scenes/a_silent_voice_amusement_park/shoko.png", label: "Shoko · A Silent Voice — Amusement Park" },
+  { img: "scenes/a_silent_voice_amusement_park/satoshi.png", label: "Satoshi · A Silent Voice — Amusement Park" },
+  { img: "scenes/a_silent_voice_amusement_park/naoka.png", label: "Naoka · A Silent Voice — Amusement Park" },
+  { img: "scenes/a_silent_voice_amusement_park/kazuki.png", label: "Kazuki · A Silent Voice — Amusement Park" },
 ];
 // ── Schwebende Hintergrund-Punkte: Mix aus Farbverlauf-Kreisen und ganz dezenten Charakterbildern aus unseren Szenen ──
 (function buildFloaties() {
@@ -7389,14 +7419,17 @@ const EFFECTS = {
   // Charakter- & Spaß-Stimmen
   demon: "demon", ghost: "ghost", alien: "alien", chipmunk: "chipmunk", vibrato: "vibrato",
   helmet: "helmet", brokenradio: "brokenradio", inner: "inner", cave: "cave", arena: "arena",
-  room: "room", street: "street", forest: "forest"
+  room: "room", street: "street", forest: "forest",
+  // Alte Geräte, Verbindungen und weitere Stimmen/Räume
+  oldtv: "oldtv", oldfilm: "oldfilm", gramophone: "gramophone", intercom: "intercom", videocall: "videocall",
+  narrator: "narrator", deeper: "deeper", higher: "higher", bathroom: "bathroom", car: "car"
 };
 // Gruppen für die Auswahllisten — 37 Effekte untereinander findet sonst keiner
 const EFFECT_GROUPS = [
-  [["Voice", "Stimme"], ["none", "studio", "whisper", "shout", "inner", "vibrato"]],
+  [["Voice", "Stimme"], ["none", "studio", "deeper", "higher", "narrator", "whisper", "shout", "inner", "vibrato"]],
   [["Characters", "Figuren"], ["helium", "chipmunk", "monster", "titan", "demon", "ghost", "alien", "robot", "chorus"]],
-  [["Devices", "Geräte"], ["telefon", "radio", "brokenradio", "megaphone", "pa", "tv", "helmet", "vintage_1990"]],
-  [["Room & distance", "Raum & Entfernung"], ["room", "hall", "cave", "arena", "street", "forest", "echo", "far", "veryfar", "offscreen", "behinddoor", "nextroom", "above", "crowd", "underwater", "memory"]],
+  [["Devices", "Geräte"], ["oldtv", "tv", "oldfilm", "gramophone", "vintage_1990", "telefon", "videocall", "intercom", "radio", "brokenradio", "megaphone", "pa", "helmet"]],
+  [["Room & distance", "Raum & Entfernung"], ["room", "bathroom", "car", "hall", "cave", "arena", "street", "forest", "echo", "far", "veryfar", "offscreen", "behinddoor", "nextroom", "above", "crowd", "underwater", "memory"]],
 ];
 function effectOptionsHtml() {
   const seen = new Set();
@@ -7447,7 +7480,17 @@ function effectLabel(key) {
     arena: tt("🏟 Arena / stadium", "🏟 Arena / Stadion"),
     room: tt("🛋 Room (indoors)", "🛋 Zimmer"),
     street: tt("🏙 Street / between buildings", "🏙 Straße / zwischen Häusern"),
-    forest: tt("🌲 Forest / outdoors", "🌲 Wald / draußen")
+    forest: tt("🌲 Forest / outdoors", "🌲 Wald / draußen"),
+    oldtv: tt("📺 Old tube TV (hum + hiss)", "📺 Alter Röhrenfernseher (brummt + rauscht)"),
+    oldfilm: tt("🎞 Old black-and-white film", "🎞 Alter Schwarz-Weiß-Film"),
+    gramophone: tt("📀 Old record (crackles + wobbles)", "📀 Alte Schallplatte (knistert + leiert)"),
+    intercom: tt("🔔 Door intercom", "🔔 Türsprechanlage"),
+    videocall: tt("💻 Bad video call (choppy)", "💻 Schlechter Videoanruf (hakelt)"),
+    narrator: tt("🎬 Narrator / movie trailer", "🎬 Erzähler / Kinotrailer"),
+    deeper: tt("🔽 A bit deeper", "🔽 Etwas tiefer"),
+    higher: tt("🔼 A bit higher", "🔼 Etwas höher"),
+    bathroom: tt("🚿 Bathroom / tiles", "🚿 Badezimmer / Fliesen"),
+    car: tt("🚗 Inside a car", "🚗 Im Auto")
   };
   return map[k] || k;
 }
@@ -8363,7 +8406,8 @@ function broadcastSettings() {
 // beide Teams für dieselbe Zeile denselben Effekt (fair), jede Runde ist aber neu.
 // ═════════════════════════════════════════════════════════════
 const CHAOS_EFFECTS = ["helium", "monster", "robot", "telefon", "radio", "underwater", "titan", "megaphone", "echo", "chorus", "vintage_1990", "tv", "pa",
-  "demon", "ghost", "alien", "chipmunk", "vibrato", "helmet", "brokenradio", "cave", "arena"];
+  "demon", "ghost", "alien", "chipmunk", "vibrato", "helmet", "brokenradio", "cave", "arena",
+  "oldtv", "oldfilm", "gramophone", "videocall"];
 function chaosEffectFor(idx) {
   const key = (match.chaosSeed || 0) + "|" + ((scene && scene.id) || (scene && scene.title) || "") + "|" + idx;
   return CHAOS_EFFECTS[hashStr(key) % CHAOS_EFFECTS.length];
@@ -15384,7 +15428,8 @@ $("sync-offset").oninput = (e) => {
 // Leiser machende Effekte (weit weg, hinter der Tür …) bleiben bewusst leiser.
 const FX_TRIM_FALLBACK_DB = {   // gemessen an einer lauten Sprachaufnahme – nur bis die Messung fertig ist
   studio: 10, whisper: 11, shout: 12, inner: 6, vintage_1990: 6, telefon: 5.5, monster: 5, pa: 3.5,
-  helmet: 3.5, titan: 3, radio: 3, tv: 3, demon: 2.5, helium: 1.5, megaphone: 1.5, chipmunk: 1
+  helmet: 3.5, titan: 3, radio: 3, tv: 3, demon: 2.5, helium: 1.5, megaphone: 1.5, chipmunk: 1,
+  narrator: 8, oldtv: 7.5, oldfilm: 6, gramophone: 5, car: 5, bathroom: 3.5, videocall: 3, deeper: 1
 };
 const _fxTrimCache = new WeakMap();
 function fxTrimKey(role) {
@@ -15497,6 +15542,8 @@ const ROOMS = {
   forest: { rt: 0.95, pre: 0.035, hell: 3200, dunkel: 900,  refl: [[0.041, 0.18], [0.066, 0.2], [0.097, 0.17], [0.14, 0.13]], tail: 0.9, wet: 0.36 },
   small:  { rt: 0.5,  pre: 0.008, hell: 4500, dunkel: 1500, refl: [[0.008, 0.6], [0.017, 0.5], [0.029, 0.35]], tail: 0.9, wet: 0 },
   wide:   { rt: 1.3,  pre: 0.03,  hell: 4000, dunkel: 1200, refl: [[0.033, 0.5], [0.058, 0.4], [0.096, 0.3]], tail: 0.9, wet: 0 },
+  bathroom: { rt: 0.95, pre: 0.006, hell: 9500, dunkel: 4200, refl: [[0.004, 0.75], [0.007, 0.65], [0.011, 0.6], [0.016, 0.5], [0.023, 0.42], [0.033, 0.32]], tail: 0.95, wet: 0.62 },
+  car:    { rt: 0.13, pre: 0.002, hell: 4200, dunkel: 1500, refl: [[0.0022, 0.7], [0.0037, 0.6], [0.0058, 0.45], [0.0085, 0.3]], tail: 0.5, wet: 0.5 },
   dream:  { rt: 2.6,  pre: 0.03,  hell: 5500, dunkel: 2000, refl: [], tail: 1, wet: 0 }
 };
 const _roomCache = new Map();
@@ -15543,6 +15590,68 @@ function connectRoom(ctx, node, name, dry, wet) {
   node.connect(hp); hp.connect(cv); cv.connect(wg); wg.connect(mix);
   return mix;
 }
+// ── Geräusche alter Geräte (Rauschen, Brummen, Knistern) ──────
+// Kurze Schleifen, einmal berechnet. Fester Zufall: klingt bei allen gleich.
+const FX_NOISE_SEC = 3.6;   // zwei Plattenumdrehungen, und beim Netzbrummen passen ganze Schwingungen hinein
+const _fxNoiseCache = new Map();
+function fxNoiseBuffer(ctx, kind) {
+  const sr = ctx.sampleRate, key = kind + sr;
+  if (_fxNoiseCache.has(key)) return _fxNoiseCache.get(key);
+  const len = Math.round(FX_NOISE_SEC * sr), buf = ctx.createBuffer(1, len, sr), d = buf.getChannelData(0);
+  let seed = 11; for (const c of kind) seed = (seed * 31 + c.charCodeAt(0)) >>> 0;
+  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2147483648 - 1; };
+  if (kind === "drop") {   // Aussetzer beim Videoanruf: kurze Lücken, meist zu zweit
+    d.fill(0);
+    for (const [t, w] of [[0.62, 0.05], [0.71, 0.035], [1.55, 0.07], [2.4, 0.045], [2.48, 0.03], [3.2, 0.06]])
+      for (let i = Math.round(t * sr), e = Math.round((t + w) * sr), a = 0.004 * sr; i < e; i++) d[i] = -Math.min(1, (i - t * sr) / a, (e - i) / a);
+  } else {
+    const hiss = kind === "crackle" ? 0.16 : kind === "film" ? 0.55 : kind === "hum" ? 0.3 : 0.55;
+    const hum = kind === "hum" ? 1 : kind === "tube" ? 0.6 : 0, k = 1 - Math.exp(-2 * Math.PI * 6000 / sr);
+    let y = 0;
+    for (let i = 0; i < len; i++) {
+      const p = 2 * Math.PI * i / sr;
+      y += k * (rnd() - y);
+      d[i] = hiss * y + hum * (0.35 * Math.sin(100 * p) + 0.3 * Math.sin(200 * p + 1) + 0.2 * Math.sin(300 * p + 2) + 0.12 * Math.sin(500 * p));
+    }
+    const clicks = kind === "crackle" ? 150 : kind === "film" ? 34 : 0;
+    for (let n = 0; n < clicks; n++) {
+      const at = Math.floor((rnd() * 0.5 + 0.5) * (len - 400)), big = n % 12 === 0;
+      const g = (big ? 1.6 : 0.5) * (0.4 + 0.6 * Math.abs(rnd())), w = sr * (big ? 0.0009 : 0.00025);
+      for (let j = 0; j < 400; j++) d[at + j] += g * rnd() * Math.exp(-j / w);
+    }
+    let e = 0; for (let i = 0; i < len; i++) e += d[i] * d[i];
+    const norm = 1 / Math.sqrt(e / len || 1); for (let i = 0; i < len; i++) d[i] *= norm;
+  }
+  _fxNoiseCache.set(key, buf);
+  return buf;
+}
+let _absCurve = null;
+/** Mischt ein Gerätegeräusch dazu, das der Stimme folgt: rauscht nur, solange geredet wird, und klingt sanft aus.
+ *  (Ein dauerndes Rauschen würde sonst schon beim Start der Premiere für alle Lines gleichzeitig laufen.) */
+function addFxNoise(ctx, node, kind, level, lfos) {
+  if (!_absCurve) { _absCurve = new Float32Array(1025); for (let i = 0; i < 1025; i++) _absCurve[i] = Math.abs(i / 512 - 1); }
+  const abs = ctx.createWaveShaper(); abs.curve = _absCurve;
+  const f1 = ctx.createBiquadFilter(), f2 = ctx.createBiquadFilter();
+  f1.type = f2.type = "lowpass"; f1.frequency.value = f2.frequency.value = 2; f1.Q.value = f2.Q.value = -6;   // Q in dB: kein Überschwingen
+  const depth = ctx.createGain(); depth.gain.value = level;
+  const bed = ctx.createGain(); bed.gain.value = 0;
+  node.connect(abs); abs.connect(f1); f1.connect(f2); f2.connect(depth); depth.connect(bed.gain);
+  const n = ctx.createBufferSource(); n.buffer = fxNoiseBuffer(ctx, kind); n.loop = true;
+  n.connect(bed);
+  try { n.start(); lfos.push(n); } catch {}
+  const mix = ctx.createGain(); node.connect(mix); bed.connect(mix);
+  return mix;
+}
+/** Leiern: die Tonhöhe schwankt langsam (Platte) oder flattert schnell (Filmprojektor). */
+function addWow(ctx, node, hz, depth, lfos) {
+  const dl = ctx.createDelay(); dl.delayTime.value = depth * 1.5;
+  const o = ctx.createOscillator(); o.type = "sine"; o.frequency.value = hz;
+  const g = ctx.createGain(); g.gain.value = depth;
+  o.connect(g); g.connect(dl.delayTime); node.connect(dl);
+  try { o.start(); lfos.push(o); } catch {}
+  return dl;
+}
+let _stepCurve = null;
 function buildChain(ctx, role, dest, trim) {
   const input = ctx.createGain();
   const lfos = [];
@@ -15913,6 +16022,83 @@ function buildChain(ctx, role, dest, trim) {
       if (role.effect === "cave" || role.effect === "arena") { const q = ctx.createGain(); q.gain.value = 0.42; node.connect(q); node = q; }   // große Räume: Stimme steht weiter weg
       break;
     }
+    case "oldtv":
+      // Röhrenfernseher im Holzkasten: schmal, leicht übersteuert, dazu Netzbrummen und Rauschen
+      filt("highpass", 190, 0.8); filt("lowpass", 3900, 0.7); filt("lowpass", 4600, 0.7);
+      filt("peaking", 430, 1.8, 5); filt("peaking", 1750, 1.2, 4);
+      node = chainShaper(ctx, node, 14);
+      node = addFxNoise(ctx, node, "tube", 0.13, lfos);
+      node = connectRoom(ctx, node, "small", 0.95, 0.16);
+      break;
+    case "oldfilm":
+      // Lichtton der 40er: mittig, rauscht, flattert minimal, kleiner Kinosaal
+      filt("highpass", 240, 0.8); filt("lowpass", 3300, 0.7); filt("lowpass", 4200, 0.7);
+      filt("peaking", 1250, 1, 5);
+      node = chainShaper(ctx, node, 18);
+      node = addWow(ctx, node, 9, 0.00012, lfos);
+      node = addFxNoise(ctx, node, "film", 0.15, lfos);
+      node = connectRoom(ctx, node, "small", 0.92, 0.24);
+      break;
+    case "gramophone":
+      // Schallplatte über einen Trichter: blechern, knistert und leiert im Takt der Umdrehung
+      filt("highpass", 340, 0.9); filt("lowpass", 2900, 0.8); filt("lowpass", 3600, 0.7);
+      filt("peaking", 850, 2.6, 6); filt("peaking", 1900, 3, 6);
+      node = chainShaper(ctx, node, 12);
+      node = addWow(ctx, node, 0.556, 0.0024, lfos);
+      node = addFxNoise(ctx, node, "crackle", 0.17, lfos);
+      break;
+    case "intercom":
+      // Türsprechanlage: winziger Lautsprecher, quäkig, brummt
+      filt("highpass", 480, 1); filt("lowpass", 3000, 0.9);
+      filt("peaking", 1050, 3, 8); filt("peaking", 2300, 4, 6);
+      node = chainShaper(ctx, node, 34);
+      node = addFxNoise(ctx, node, "hum", 0.12, lfos);
+      break;
+    case "videocall": {
+      // Schlechte Verbindung: grob gerechneter, metallischer Klang mit kurzen Aussetzern — Wörter bleiben verständlich
+      filt("highpass", 260); filt("lowpass", 3400, 0.8);
+      if (!_stepCurve) { _stepCurve = new Float32Array(4097); for (let i = 0; i < 4097; i++) _stepCurve[i] = Math.round((i / 2048 - 1) * 22) / 22; }
+      const pre = ctx.createGain(), steps = ctx.createWaveShaper(), post = ctx.createGain();
+      pre.gain.value = 1.4; steps.curve = _stepCurve; post.gain.value = 1 / 1.4;
+      node.connect(pre); pre.connect(steps); steps.connect(post);
+      const comb = ctx.createDelay(); comb.delayTime.value = 0.0031;
+      const cg = ctx.createGain(); cg.gain.value = 0.42;
+      const sum = ctx.createGain(); sum.gain.value = 0.85;
+      post.connect(sum); post.connect(comb); comb.connect(cg); cg.connect(sum);
+      const drop = ctx.createBufferSource(); drop.buffer = fxNoiseBuffer(ctx, "drop"); drop.loop = true;
+      const dg = ctx.createGain(); dg.gain.value = 0.85;
+      const gate = ctx.createGain(); gate.gain.value = 1;
+      drop.connect(dg); dg.connect(gate.gain); sum.connect(gate);
+      try { drop.start(); lfos.push(drop); } catch {}
+      node = gate;
+      filt("lowpass", 4300, 0.7); filt("peaking", 2100, 1.6, 3);
+      break;
+    }
+    case "narrator": {
+      // Kinotrailer: etwas tiefer (s. effectPitch), warm und nah am Mikro, gleichmäßig, mit einem Hauch Raum
+      filt("highpass", 65, 0.7); filt("lowshelf", 170, 0, 6); filt("peaking", 380, 1, -3); filt("peaking", 3300, 1, 3.5);
+      const nc = ctx.createDynamicsCompressor();
+      nc.threshold.value = -26; nc.knee.value = 12; nc.ratio.value = 4; nc.attack.value = 0.006; nc.release.value = 0.18;
+      node.connect(nc); node = nc;
+      node = connectRoom(ctx, node, "wide", 1, 0.1);
+      break;
+    }
+    case "deeper":
+      // Nur ein Stück tiefer/höher (s. effectPitch) — für Figuren, die nicht zur eigenen Stimmlage passen
+      filt("lowshelf", 200, 0, 2); filt("highshelf", 3500, 0, 1.5);
+      break;
+    case "higher":
+      filt("highpass", 150, 0.7); filt("lowshelf", 260, 0, -3); filt("highshelf", 5000, 0, -1.5);
+      break;
+    case "bathroom":
+      filt("highpass", 110);
+      node = connectRoom(ctx, node, "bathroom", 0.85, ROOMS.bathroom.wet);
+      break;
+    case "car":
+      // Kleine, gepolsterte Kabine: dröhnt unten, oben schlucken die Sitze
+      filt("highpass", 90); filt("lowpass", 5200, 0.6); filt("peaking", 210, 1.3, 5); filt("peaking", 900, 1, -3);
+      node = connectRoom(ctx, node, "car", 0.8, ROOMS.car.wet);
+      break;
     case "titan":
       // Sehr tiefe, bedrohliche Stimme -- staerkerer Bruder von "monster", mit mehr Growl
       filt("lowpass", 1300); filt("peaking", 90, 1.6, 9);
@@ -15937,6 +16123,9 @@ function effectPitch(effect) {
   if (effect === "chipmunk") return 1.6;
   if (effect === "demon") return 0.8;
   if (effect === "alien") return 1.08;
+  if (effect === "narrator") return 0.92;
+  if (effect === "deeper") return 0.87;
+  if (effect === "higher") return 1.16;
   return 1;
 }
 // Die Verzerrung verstärkt leise Signale um bis zu (3+amount)/2 — Funkgerät & Co. waren dadurch
