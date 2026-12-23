@@ -5,7 +5,7 @@
    Modus B: Realtime (eigene Videos ohne Timings)
    ═══════════════════════════════════════════════════════════════ */
 
-const APP_VERSION = "9.35.1";
+const APP_VERSION = "9.36.0";
 
 // Letzte Fehler & Warnungen für „🐞 Problem melden“ mitschreiben — bleibt nur im Speicher
 // dieses Browsers, verschickt wird nichts automatisch.
@@ -868,6 +868,21 @@ document.body.insertAdjacentHTML("beforeend",
    </div>`);
 
 const PATCH_NOTES = [
+  { v: "9.36.0", items: [
+    "📦 Eigene Packs funktionieren jetzt richtig: .ogv-Videos werden beim Laden automatisch umgewandelt (vorher blieb das Bild in Chrome und Safari schwarz)",
+    "🎬 Szenen aus unserem Editor („Export Scene“) kann man jetzt direkt als Pack spielen, ohne sie hochzuladen",
+    "🎵 In Aufnahme und Premiere läuft bei Packs jetzt der Backing-Track statt der Originalstimmen",
+    "🔌 Packs: Später dazukommen, Seite neu laden oder kurz rausfliegen geht jetzt — und Rollen werden nicht mehr neu gewürfelt, wenn jemand sein Pack lädt",
+    "🗜 Packs mit Unterordnern, ZIP im ZIP oder von alten Windows-Programmen werden erkannt; bei kaputten Dateien steht klar da, was nicht stimmt",
+    "🎞 „Frieren — Hoard of Treasure“: Video konnte in der Kabine hängen bleiben — behoben"
+  ], itemsEn: [
+    "📦 Custom packs now work properly: .ogv videos are converted automatically while loading (the picture used to stay black in Chrome and Safari)",
+    "🎬 Scenes from our editor (“Export Scene”) can now be played directly as a pack, no upload needed",
+    "🎵 Packs now play the backing track instead of the original voices while recording and in the premiere",
+    "🔌 Packs: joining late, reloading the page or dropping out briefly now works — and roles are no longer re-rolled when someone loads their pack",
+    "🗜 Packs with subfolders, a ZIP inside a ZIP or made by old Windows tools are recognised; broken files get a clear explanation",
+    "🎞 “Frieren — Hoard of Treasure”: the video could get stuck in the booth — fixed"
+  ]},
   { v: "9.35.1", items: [
     "🎬 Zenitsu vs. Kaigaku war doppelt drin: Es bleibt die scharfe Fassung in zwei Teilen — jetzt mit den vollständigen Texten",
     "⚡ „Sae Vs Rin“ lädt schneller: Figurenbilder 14× kleiner, sehen gleich aus"
@@ -5239,8 +5254,7 @@ function resetRoomLeftovers() {
     clearTimeout(forceMixTimer); clearTimeout(offlineNachpruefTimer); clearTimeout(rateForceTimer);
   });
   safe(() => {
-    packMode = false; packRefFp = null; releasePack();
-    Object.keys(packPeers).forEach(k => delete packPeers[k]);
+    clearPack(false);
   });
   safe(() => resetPremPlayerGains());
   safe(() => exitCinemaMode());
@@ -5668,7 +5682,7 @@ async function handleHostCmd(msg, sender) {
         resetTeamRound();
         scene = null; clearSceneVideoState();
         scenePool = []; duelInfo = null; duelStagedScene = null;
-        packMode = false; packRefFp = null; releasePack(); Object.keys(packPeers).forEach(k => delete packPeers[k]);
+        if (packMode) setPackMode(false);
         players.forEach(p => { p.role = null; p.extraRoles = []; p.ready = false; p.timesSpectated = 0; p.timesPlayed = 0; p.eliminated = false; });
         if ($("scene-card")) $("scene-card").style.display = "none";
         broadcast({ t: "sceneReset" });
@@ -5682,6 +5696,7 @@ async function handleHostCmd(msg, sender) {
         || (msg.sceneIdx != null ? sceneList[msg.sceneIdx] : null);
       if (!s) break;
       if (!await prepareSceneSelection(s, "lobby-status", () => isHost && players.includes(sender) && sender.key === logicalHostKey)) break;
+      if (packMode) setPackMode(false);
       resetForNewRound();
       clearSceneCaches();
       scene = JSON.parse(JSON.stringify(s));
@@ -5773,6 +5788,7 @@ async function handleHostCmd(msg, sender) {
       break;
     case "backScene":
       SFX.back();
+      if (packMode) setPackMode(false);
       scene = null;
       broadcast({ t: "again" });
       resetForNewRound();
@@ -5780,10 +5796,7 @@ async function handleHostCmd(msg, sender) {
       break;
     case "packOn":
     case "packOff":
-      packMode = (msg.cmd === "packOn");
-      if (!packMode) { releasePack(); packRefFp = null; Object.keys(packPeers).forEach(k => delete packPeers[k]); }
-      broadcast({ t: "packMode", on: packMode });
-      renderPackUi();
+      setPackMode(msg.cmd === "packOn");
       break;
     case "matchLobby":
       broadcast({ t: "matchLobby" });
@@ -5965,7 +5978,14 @@ function applyPhaseRestore(msg) {
     renderSettingsView(msg.match);
   }
   if (msg.duelInfo) duelInfo = msg.duelInfo;
+  if (msg.scene?.localPack && !localPackScene(msg.scene)) {
+    // Seite neu geladen / spät dazugekommen: erst das Pack nochmal ablegen, danach geht es hier weiter
+    askForPack(msg.scene.packFp);
+    pendingPhaseRestore = Object.assign({}, msg, { forceRestore: true, needsPack: true });
+    return;
+  }
   if (msg.scene) {
+    msg.scene = localPackScene(msg.scene) || msg.scene;
     const sameVideo = scene?.videoUrl && scene.videoUrl === msg.scene.videoUrl && videoBlobUrl;
     scene = msg.scene;
     if (!sameVideo && !msg.hatVideoUebertragung && !msg.keepReceivedVideo) { revokeFetchedVideo(); videoBlobUrl = null; }
@@ -6130,6 +6150,7 @@ function handleMsg(msg, conn) {
           ...rejoinPlaybackFlags(),
         });
         if (scene && localVideoBuf) sendLocalVideo(conn);
+        sendPackStateTo(conn);
         conn.send({ t: "drawState", drawBoard, drawEpoch });
         pushRoster();
         showToast("🔌 " + rueck.name + tt(" is back!", " ist wieder da!"), "join");
@@ -6142,6 +6163,7 @@ function handleMsg(msg, conn) {
       if (players.length >= 8) { conn.send({ t: "full", cap: 8 }); setTimeout(() => conn.close(), 500); break; }
       players.push({ micState: ["ready","blocked","error","pending"].includes(msg.micState)?msg.micState:"unknown", id: conn.peer, key: typeof msg.key === "string" ? msg.key.slice(0, 80) : null, name: cleanName(stripHostTag(msg.name)) || "?", avatar: cleanAvatar(msg.avatar), accessory: cleanAccessory(msg.accessory), role: null, ready: false, done: 0, total: 0, loadPct: 0, videoReady: false });
       applyLogicalHostLabels();
+      sendPackStateTo(conn);
       if (scene) { if (localVideoBuf) sendLocalVideo(conn); else conn.send({ t: "scene", scene }); }
       conn.send({ t: "drawState", drawBoard, drawEpoch });
       // Spät dazukommen mitten in der Runde → in die laufende Phase holen
@@ -6315,7 +6337,8 @@ function handleMsg(msg, conn) {
       if (msg.premiereLocked && !isHost) tryFollowHostPremiere(!!msg.premPaused);
       break;
     case "scene": {
-      scene = msg.scene; clearSceneVideoState(); clearSceneCaches();
+      if (msg.scene?.localPack && !localPackScene(msg.scene)) { askForPack(msg.scene.packFp); break; }
+      scene = localPackScene(msg.scene) || msg.scene; clearSceneVideoState(); clearSceneCaches();
       // Alte „Video fertig“-Flags der Vorrunde sonst bleiben hängen
       players.forEach(p => { p.loadPct = 0; p.videoReady = false; p.ready = false; p.done = 0; p.total = 0; });
       const phSc = aktuellePhase();
@@ -6371,14 +6394,15 @@ function handleMsg(msg, conn) {
       break;
     }
     case "packMode":
-      packMode = !!msg.on;
-      if (!packMode) { releasePack(); Object.keys(packPeers).forEach(k => delete packPeers[k]); }
+      if (!!msg.on !== packMode) clearPack(!!msg.on);
       renderPackUi();
       break;
     case "packState":
       packRefFp = msg.ref || null;
       Object.keys(packPeers).forEach(k => delete packPeers[k]);
-      (msg.list || []).forEach(e => { if (e && e.id) packPeers[e.id] = { fp: e.fp || null, title: e.title, lines: e.lines | 0, roles: e.roles | 0 }; });
+      (msg.list || []).forEach(e => { if (e && e.id) packPeers[e.id] = { fp: e.fp || null, title: e.title, lines: e.lines | 0, roles: e.roles | 0, pct: e.pct | 0 }; });
+      // Nach einem Verbindungsabbruch kennt der Host unser (noch geladenes) Pack nicht mehr → nochmal melden
+      if (myPack && packPeers[myId]?.fp !== myPack.fp) announceMyPack();
       renderPackUi();
       break;
     case "packScene": adoptPackScene(msg); break;
@@ -6414,7 +6438,9 @@ function handleMsg(msg, conn) {
     case "videoChunk": receiveVideoChunk(msg.buf, msg.transferId, msg.offset); break;
     case "goLines": queueOrStartBooth(); break;
     case "go": queueOrStartRealtime(); break;
-    case "mix": loadMix(msg.data, msg); break;
+    case "mix":
+      if (pendingPhaseRestore?.needsPack) { Object.assign(pendingPhaseRestore, msg, { t: "rejoined", phase: "scr-playback", mix: msg.data }); break; }
+      loadMix(msg.data, msg); break;
     case "outtakesPool":
       outtakes = dedupeOuttakes(Array.isArray(msg.items) ? msg.items : []).map(o => {
         let buf = o && o.buf;
@@ -6450,6 +6476,7 @@ function handleMsg(msg, conn) {
       }
       break;
     case "premGo":
+      if (pendingPhaseRestore?.needsPack) { pendingPhaseRestore.premiereLocked = true; break; }
       onPremGoMsg(msg);
       break;
     case "premReplay":
@@ -7398,6 +7425,7 @@ $("btn-load-scene").onclick = async () => {
     sendHost({ t: "hostCmd", cmd: "loadScene", sceneId: s.id, blind });
     return;
   }
+  if (packMode) setPackMode(false);
   // Host lokal genauso zurücksetzen wie die Gäste (Premiere-Reste, Takes, …)
   resetForNewRound();
   clearSceneCaches();
@@ -8138,10 +8166,6 @@ function showScene(src) {
   $("scene-title").innerHTML = esc(scene.title) + (diff ? ` <span class="difftag diff-${diff.label.toLowerCase().replace(/[^a-z]/g,"")}">${diff.emoji} ${diff.label}</span>` : "");
   renderRoles();
   beginSceneVideoLoad(src);
-  // Bei lokalen Packs steckt im dub_video der Originalton — deshalb stumm schalten
-  // und stattdessen den Backing-Track im Gleichschritt mitlaufen lassen.
-  if (scene && scene.localPack && myPack) attachPackBacking($("preview"), myPack.backingUrl);
-  else detachPackBacking();
 }
 
 // ═════════════════════════════════════════════════════════════
@@ -8393,8 +8417,10 @@ function hostSettingsChanged() {
     $("scene-card").style.display = "none";
     $("btn-go-round").style.display = "none";
     $("btn-start").style.display = "";
+    if (packMode) setPackMode(false);
     broadcast({ t: "sceneReset" });
   }
+  renderPackUi();
 
   broadcastSettings();
   broadcastState();
@@ -8698,80 +8724,115 @@ function startSession() {
 // Erst wenn ALLE dasselbe Pack haben, darf der Host starten.
 // ═════════════════════════════════════════════════════════════
 let packMode = false;          // Lobby-Schalter: spielen wir aus einem lokalen Pack?
-let myPack = null;             // { fp, title, scene, backingUrl, urls: [] }
-const packPeers = {};          // Host: playerId -> { fp, title, lines, roles, error }
+let myPack = null;             // { fp, title, scene, urls: [] }
+const packPeers = {};          // Host: playerId -> { fp, title, lines, roles, pct }
 let packRefFp = null;          // Fingerabdruck, auf den sich alle einigen müssen
+let packJob = 0;               // laufendes Einlesen — ein neues Pack oder Verlassen bricht das alte ab
+let packPct = 0;               // eigener Fortschritt beim Umwandeln (sehen die anderen in der Liste)
 
-/** Liest ein ZIP komplett im Browser — Zentralverzeichnis + DecompressionStream.
- *  Bewusst ohne fremde Bibliothek, passt zum Rest des Projekts. */
-async function readZipEntries(buf) {
-  const dv = new DataView(buf), u8 = new Uint8Array(buf);
+/** Liest ein ZIP im Browser, ohne es komplett in den Speicher zu laden: Unkomprimiertes (Videos)
+ *  bleibt ein Ausschnitt der Datei, nur Gepacktes wird entpackt. Ergebnis: Name -> Blob. */
+async function readZipEntries(file) {
+  const read = async (off, len) => new Uint8Array(await file.slice(off, off + len).arrayBuffer());
+  const kaputt = () => new PackError(tt("Not a valid ZIP file (damaged or not fully downloaded?).", "Das ist keine gültige ZIP-Datei (beschädigt oder nicht fertig heruntergeladen?)."));
   // "End of central directory" von hinten suchen (Kommentar am Ende möglich)
+  const tailOff = Math.max(0, file.size - 66000);
+  const tail = await read(tailOff, 66000), tv = new DataView(tail.buffer);
   let eocd = -1;
-  for (let i = u8.length - 22; i >= Math.max(0, u8.length - 66000); i--) {
-    if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  for (let i = tail.length - 22; i >= 0; i--) if (tv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw kaputt();
+  const u64 = (dv, o) => Number(dv.getBigUint64(o, true));
+  let count = tv.getUint16(eocd + 10, true), cdSize = tv.getUint32(eocd + 12, true), cdOff = tv.getUint32(eocd + 16, true);
+  if (eocd >= 20 && tv.getUint32(eocd - 20, true) === 0x07064b50) {      // ZIP64: echte Werte stehen woanders
+    const z = new DataView((await read(u64(tv, eocd - 12), 56)).buffer);
+    if (z.byteLength === 56 && z.getUint32(0, true) === 0x06064b50) { count = u64(z, 32); cdSize = u64(z, 40); cdOff = u64(z, 48); }
   }
-  if (eocd < 0) throw new PackError(tt("Not a valid ZIP file.", "Das ist keine gültige ZIP-Datei."));
-  let count = dv.getUint16(eocd + 10, true);
-  let cdOff = dv.getUint32(eocd + 16, true);
-  // ZIP64: Werte stehen dann woanders
-  if (cdOff === 0xffffffff || count === 0xffff) {
-    throw new PackError(tt("ZIP64 archives aren't supported — please re-zip the folder.",
-      "ZIP64-Archive werden nicht unterstützt — bitte den Ordner neu zippen."));
-  }
+  const cd = await read(cdOff, cdSize), dv = new DataView(cd.buffer);
   const out = new Map();
-  let p = cdOff;
-  for (let i = 0; i < count; i++) {
+  let p = 0;
+  for (let i = 0; i < count && p + 46 <= cd.length; i++) {
     if (dv.getUint32(p, true) !== 0x02014b50) break;
-    const method = dv.getUint16(p + 10, true);
-    const compSize = dv.getUint32(p + 20, true);
-    const rawSize = dv.getUint32(p + 24, true);
-    const nameLen = dv.getUint16(p + 28, true);
-    const extraLen = dv.getUint16(p + 30, true);
-    const cmtLen = dv.getUint16(p + 32, true);
-    const lfhOff = dv.getUint32(p + 42, true);
-    const name = new TextDecoder("utf-8").decode(u8.subarray(p + 46, p + 46 + nameLen));
+    const flags = dv.getUint16(p + 8, true), method = dv.getUint16(p + 10, true);
+    let compSize = dv.getUint32(p + 20, true), rawSize = dv.getUint32(p + 24, true), lfhOff = dv.getUint32(p + 42, true);
+    const nameLen = dv.getUint16(p + 28, true), extraLen = dv.getUint16(p + 30, true), cmtLen = dv.getUint16(p + 32, true);
+    const name = new TextDecoder("utf-8").decode(cd.subarray(p + 46, p + 46 + nameLen)).replace(/\\/g, "/");   // alte Windows-Packer schreiben „\“
+    for (let x = p + 46 + nameLen, end = x + extraLen; x + 4 <= end;) {
+      const id = dv.getUint16(x, true), len = dv.getUint16(x + 2, true);
+      if (id === 1) {
+        let q = x + 4;
+        if (rawSize === 0xffffffff) { rawSize = u64(dv, q); q += 8; }
+        if (compSize === 0xffffffff) { compSize = u64(dv, q); q += 8; }
+        if (lfhOff === 0xffffffff) lfhOff = u64(dv, q);
+      }
+      x += 4 + len;
+    }
     p += 46 + nameLen + extraLen + cmtLen;
     if (name.endsWith("/")) continue;                      // Ordnereintrag
-    if (/(^|\/)__MACOSX\//.test(name) || /(^|\/)\._/.test(name)) continue;  // macOS-Beiwerk
+    // Beiwerk von macOS/Windows — sonst gälte dasselbe Pack nach neuem Zippen als „anderes Pack“
+    if (/(^|\/)(__MACOSX\/|\.|thumbs\.db$|desktop\.ini$)/i.test(name)) continue;
+    if (flags & 1) throw new PackError(tt("This ZIP is password-protected — please re-zip it without a password.", "Diese ZIP ist mit einem Passwort geschützt — bitte ohne Passwort neu zippen."));
     // Lokaler Kopf: dort stehen die echten Längen der Namens-/Extrafelder
-    const lnLen = dv.getUint16(lfhOff + 26, true);
-    const leLen = dv.getUint16(lfhOff + 28, true);
-    const dataStart = lfhOff + 30 + lnLen + leLen;
-    const comp = u8.subarray(dataStart, dataStart + compSize);
-    let bytes;
-    if (method === 0) bytes = comp.slice();
+    const lh = await read(lfhOff, 30);
+    if (lh.length < 30) throw kaputt();
+    const lv = new DataView(lh.buffer), start = lfhOff + 30 + lv.getUint16(26, true) + lv.getUint16(28, true);
+    const comp = file.slice(start, start + compSize);
+    let blob;
+    if (method === 0) blob = comp;
     else if (method === 8) {
       if (typeof DecompressionStream !== "function") {
         throw new PackError(tt("Your browser is too old to unpack ZIP files.",
           "Dein Browser ist zu alt, um ZIP-Dateien zu entpacken."));
       }
-      const ds = new DecompressionStream("deflate-raw");
-      const stream = new Blob([comp]).stream().pipeThrough(ds);
-      bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+      try { blob = await new Response(comp.stream().pipeThrough(new DecompressionStream("deflate-raw"))).blob(); }
+      catch { blob = null; }
     } else {
       throw new PackError(tt("Unsupported compression in: ", "Nicht unterstützte Komprimierung in: ") + name);
     }
-    if (rawSize && bytes.length !== rawSize) {
+    if (!blob || blob.size !== rawSize) {
       throw new PackError(tt("Damaged file in the pack: ", "Beschädigte Datei im Pack: ") + name);
     }
-    out.set(name, bytes);
+    out.set(name, blob);
   }
   if (!out.size) throw new PackError(tt("The ZIP is empty.", "Die ZIP-Datei ist leer."));
   return out;
+}
+
+/** Den richtigen Ordner im ZIP finden: Szene aus dem Editor (scene.json) oder Choicer-Voicer-Pack
+ *  (dub_video), egal wie tief verschachtelt — auch wenn im ZIP nochmal ein ZIP steckt. */
+async function openPack(file, tiefe = 0) {
+  const files = await readZipEntries(file);
+  const dirs = new Set();
+  files.forEach((_, n) => { if (/(^|\/)(scene\.json|dub_video\.(mp4|ogv|webm|ogg|mov|mkv))$/i.test(n)) dirs.add(n.slice(0, n.lastIndexOf("/") + 1)); });
+  if (!dirs.size) {
+    const inner = [...files].filter(([n]) => /\.zip$/i.test(n)).sort((a, b) => b[1].size - a[1].size)[0];
+    if (inner && tiefe < 2) return openPack(inner[1], tiefe + 1);
+    throw new PackError(tt("No scene found in this ZIP. It needs a scene from our editor (“Export Scene”) or a Choicer Voicer pack (dub_video + lines).",
+      "In dieser ZIP steckt keine Szene. Es geht eine Szene aus unserem Editor („Export Scene“) oder ein Choicer-Voicer-Pack (dub_video + Zeilen)."));
+  }
+  const dir = [...dirs].sort()[0], inDir = new Map();
+  files.forEach((b, n) => { if (n.startsWith(dir)) inDir.set(n.slice(dir.length), b); });
+  return { files: inDir, mehrere: dirs.size };
 }
 
 /** Eigener Fehlertyp: damit im UI die Klartext-Meldung landet und nicht ein Stacktrace. */
 function PackError(msg) { this.name = "PackError"; this.message = msg; }
 PackError.prototype = Object.create(Error.prototype);
 
-const packText = (bytes) => new TextDecoder("utf-8").decode(bytes);
+const packBytes = async (x) => typeof x.arrayBuffer === "function" ? new Uint8Array(await x.arrayBuffer()) : x;
+/** Text lesen — auch von Packs, die mit altem Windows-Editor (UTF-16 oder ANSI) gespeichert wurden. */
+function packText(bytes) {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
+  const t = new TextDecoder("utf-8").decode(bytes);
+  return t.includes("\ufffd") ? new TextDecoder("windows-1252").decode(bytes) : t;
+}
 /** Räumt eine Bildunterschrift auf. Manche Packs schreiben den Sprecher voran
  *  ("[Okuhito] “Text…”") — der Name steht bei uns schon an der Rolle, also weg damit.
  *  Danach die Anführungszeichen abziehen, auch die typografischen. */
 function saeubereBildunterschrift(roh) {
   let t = String(roh || "").trim();
-  t = t.replace(/^\[[^\]]{1,40}\]\s*/, "");        // führendes [Name]
+  t = t.replace(/^["“]?\s*\[[^\]]{1,60}\]\s*/, "");   // führendes [Name], auch kaputt zitiert: „"[Light] "Text“
+  t = t.replace(/\(\s*VFX:[^)]*\)/gi, " ").replace(/\*([^*]+)\*/g, "($1)").replace(/\s{2,}/g, " ").trim();
+  if ((t.match(/"/g) || []).length % 2) t = t.replace(/^"/, "").replace(/"$/, "").trim();
   // Anführungszeichen außen nur entfernen, wenn sie den GANZEN Text umschließen —
   // sonst wurde aus 'Say "hi"' ein kaputtes 'Say "hi'
   const Q = "“”\"'«»„";
@@ -8781,12 +8842,21 @@ function saeubereBildunterschrift(roh) {
 }
 /** Winziger INI-Leser für das Choicer-Voicer-Format (key="wert" / key=[1.5] / key=["a","b"]). */
 function parseIniish(txt) {
-  const o = {};
-  txt.split(/\r?\n/).forEach(line => {
-    const m = line.match(/^\s*([A-Za-z_]+)\s*=\s*(.+?)\s*$/);
+  const o = {}, rows = [];
+  // Texte über mehrere Zeilen (key="… ⏎ …") zusammenziehen — sonst fehlte alles nach dem Umbruch
+  let offen = false;
+  String(txt).replace(/^\ufeff/, "").split(/\r?\n/).forEach(raw => {
+    if (offen && !/^\s*[A-Za-z_]\w*\s*=\s*["[\d]/.test(raw)) rows[rows.length - 1] += " " + raw.trim();
+    else rows.push(raw);
+    const v = /^\s*[A-Za-z_]\w*\s*=\s*"(.*)$/.exec(rows[rows.length - 1]);
+    offen = !!v && !/(^|[^\\])"\s*$/.test(v[1]);
+  });
+  rows.forEach(line => {
+    const m = line.match(/^\s*([A-Za-z_]\w*)\s*=\s*(.+?)\s*$/);
     if (!m) return;
     let v = m[2];
     if (v.startsWith("[")) {
+      try { o[m[1]] = JSON.parse(v); return; } catch { }
       try { o[m[1]] = JSON.parse(v.replace(/'/g, '"')); return; } catch { }
       o[m[1]] = v.slice(1, -1).split(",").map(s => s.trim().replace(/^["']|["']$/g, "")).filter(Boolean);
       return;
@@ -8799,130 +8869,169 @@ function parseIniish(txt) {
 /** Fingerabdruck über Dateinamen + Größen. Bewusst NICHT über die Rohbytes des ZIPs:
  *  wer denselben Ordner neu zippt, bekommt andere Bytes, aber dasselbe Pack. */
 async function packFingerprint(files) {
-  const list = [...files.keys()].map(n => n.split("/").pop().toLowerCase() + ":" + files.get(n).length)
+  const list = [...files.keys()].map(n => n.split("/").pop().toLowerCase() + ":" + (files.get(n).size ?? files.get(n).length))
     .sort().join("|");
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(list));
   return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("").slice(0, 16);
 }
 
+const PACK_AUDIO = { mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg", m4a: "audio/mp4", opus: "audio/ogg", flac: "audio/flac", aac: "audio/aac" };
+const PACK_IMAGE = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp" };
+const PACK_VIDEO = { mp4: "video/mp4", webm: "video/webm", mov: "video/quicktime", mkv: "video/x-matroska", ogv: "video/ogg", ogg: "video/ogg" };
+const packExt = (n) => String(n).split(".").pop().toLowerCase();
+
+/** Tonlänge in Sekunden (null = kann dieser Browser nicht lesen). */
+async function packAudioDuration(x) {
+  try {
+    const Ctx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    const b = await packBytes(x);
+    const a = await new Ctx(1, 1, 44100).decodeAudioData(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
+    return a.duration;
+  } catch { return null; }
+}
+
+/** Szene aus unserem eigenen Editor (scene.json + scenes/<id>/…). Alle Pfade werden durch
+ *  Adressen auf diesem Gerät ersetzt; übernommen wird nur, was das Spiel kennt. */
+async function buildSceneFromEditorZip(files, packName) {
+  let s;
+  const json = [...files.keys()].find(n => n.toLowerCase() === "scene.json");
+  try { s = JSON.parse(packText(await packBytes(files.get(json)))); } catch { throw new PackError(tt("scene.json in this ZIP is damaged.", "Die scene.json in dieser ZIP ist kaputt.")); }
+  const urls = [];
+  const url = (pfad, typen) => {
+    const b = typeof pfad === "string" ? files.get(pfad) : null;
+    if (!b) return null;
+    const u = URL.createObjectURL(new Blob([b], { type: typen[packExt(pfad)] || "" }));
+    urls.push(u);
+    return u;
+  };
+  const roles = (Array.isArray(s?.roles) ? s.roles : []).filter(r => r && Number.isFinite(+r.id))
+    .map(r => ({ id: +r.id, name: String(r.name || "?").slice(0, 60), pan: +r.pan || 0, effect: Object.hasOwn(EFFECTS, r.effect) ? r.effect : "none", gain: Number.isFinite(+r.gain) ? +r.gain : 1 }));
+  const ids = new Set(roles.map(r => r.id));
+  const lines = (Array.isArray(s?.lines) ? s.lines : []).map(l => {
+    const chars = (Array.isArray(l?.chars) ? l.chars : []).map(Number).filter(c => ids.has(c));
+    const text = String(l?.text || l?.de || "…");
+    const line = { t: +l?.t, end: +l?.end, chars, who: String(l?.who || ""), text, de: String(l?.de || text), orig: url(l?.orig, PACK_AUDIO) };
+    if (Object.hasOwn(EFFECTS, l?.effect)) line.effect = l.effect;
+    return line;
+  }).filter(l => l.chars.length && l.t >= 0 && l.end > l.t).sort((a, b) => a.t - b.t);
+  if (!lines.length) throw new PackError(tt("No usable lines found in the pack.", "Im Pack wurden keine brauchbaren Zeilen gefunden."));
+  const avatars = {};
+  roles.forEach(r => { const u = url(s.avatars?.[r.id], PACK_IMAGE); if (u) avatars[r.id] = u; });
+  // Konnte der Editor das Video nicht umwandeln, liegen Video und Hintergrundton roh in _source/
+  const src = [...files.keys()];
+  const fertig = files.get(s.videoUrl);
+  const video = fertig ? s.videoUrl : src.find(n => /^_source\/.*_SOURCE\.\w+$/i.test(n));
+  const backing = fertig ? null : src.find(n => /^_source\/.*_backing_track\.\w+$/i.test(n));
+  if (!video) throw new PackError(tt("The scene video is missing in this ZIP.", "In dieser ZIP fehlt das Szenen-Video."));
+  let title = String(s.title || packName).trim();
+  if (title.length > 100) title = title.slice(0, 97) + "…";
+  return {
+    scene: { id: "localpack", title: "📦 " + title, videoUrl: url(video, PACK_VIDEO), avatars, roles, lines, localPack: true },
+    urls, media: { video: files.get(video), backing: backing ? files.get(backing) : null, keepAudio: !!fertig }
+  };
+}
+
 /** Baut aus den Pack-Dateien eine Szene im Format des Spiels. Wirft PackError mit
  *  Klartext, sobald etwas fehlt — lieber sauber abbrechen als halb starten. */
 async function buildSceneFromPack(files, packName) {
+  if ([...files.keys()].some(n => n.toLowerCase() === "scene.json")) return buildSceneFromEditorZip(files, packName);
   const urls = [];
-  const kurz = new Map();   // Dateiname ohne Ordner, klein geschrieben -> Bytes
-  files.forEach((v, k) => kurz.set(k.split("/").pop().toLowerCase(), v));
-  const hol = (name) => name ? kurz.get(String(name).split("/").pop().toLowerCase()) : null;
+  const kurz = new Map();   // Dateiname ohne Ordner, klein geschrieben -> Inhalt (oberster Ordner gewinnt)
+  const norm = (n) => String(n).split("/").pop().toLowerCase().normalize("NFC");
+  [...files.keys()].sort((a, b) => b.split("/").length - a.split("/").length).forEach(k => kurz.set(norm(k), files.get(k)));
   const blobFor = (bytes, mime) => { const u = URL.createObjectURL(new Blob([bytes], { type: mime })); urls.push(u); return u; };
 
   // ── Video + Backing-Track ──
   let videoName = null, backingName = null;
   // Liegen mehrere Videos im Pack, das nehmen, das am ehesten überall abspielbar ist
-  const videoRang = { mp4: 0, webm: 1, mov: 2, ogv: 3, ogg: 4 };
+  const videoRang = { mp4: 0, webm: 1, mov: 2, mkv: 3, ogv: 4, ogg: 5 };
   kurz.forEach((_, n) => {
-    const vm = /^dub_video\.(mp4|ogv|webm|ogg|mov)$/.exec(n);
-    if (vm && (!videoName || videoRang[vm[1]] < videoRang[videoName.split(".").pop()])) videoName = n;
-    if (/^_backing_track\.(mp3|wav|ogg|m4a|opus)$/.test(n)) backingName = n;
+    const vm = /^dub_video\.(mp4|ogv|webm|ogg|mov|mkv)$/.exec(n);
+    if (vm && (!videoName || videoRang[vm[1]] < videoRang[packExt(videoName)])) videoName = n;
+    if (/^_backing_track\.(mp3|wav|ogg|m4a|opus|flac|aac)$/.test(n)) backingName = n;
   });
   if (!videoName) throw new PackError(tt("No dub_video found in the pack.", "Im Pack fehlt das dub_video."));
-  const vExt = videoName.split(".").pop();
-  const vMime = vExt === "mp4" ? "video/mp4" : vExt === "webm" ? "video/webm" : "video/ogg";
-  const videoUrl = blobFor(kurz.get(videoName), vMime);
-  const backingUrl = backingName ? blobFor(kurz.get(backingName), "audio/mpeg") : null;
+  const videoUrl = blobFor(kurz.get(videoName), PACK_VIDEO[packExt(videoName)]);
 
   // ── Zeilen einsammeln ──
-  const zeilen = [];
-  const AUDIO_EXT = ["mp3", "wav", "ogg", "m4a", "opus"];
-  kurz.forEach((bytes, n) => {
+  const zeilen = [], gesehen = new Set();
+  for (const [n, inhalt] of kurz) {
     // Metadaten stehen je nach Pack in .txt ODER .ini (der Szenen-Editor schreibt .ini) —
     // vorher wurden nur .txt gelesen und Editor-Packs meldeten „keine brauchbaren Zeilen“.
-    if (!/\.(txt|ini)$/.test(n) || n.startsWith("_") || /readme/.test(n)) return;
-    const meta = parseIniish(packText(bytes));
-    if (!meta.caption && !meta.dub_characters) return;
+    if (!/\.(txt|ini)$/.test(n) || n.startsWith("_") || /readme/.test(n)) continue;
     const basis = n.replace(/\.(txt|ini)$/, "");
-    let audio = null;
-    for (const e of AUDIO_EXT) { if (kurz.has(basis + "." + e)) { audio = kurz.get(basis + "." + e); break; } }
-    const ts = Array.isArray(meta.dub_timestamps) ? parseFloat(meta.dub_timestamps[0]) : NaN;
-    const wer = Array.isArray(meta.dub_characters) ? String(meta.dub_characters[0] || "").trim() : "";
-    if (!wer) return;
-    zeilen.push({
-      basis,
-      t: isFinite(ts) ? ts : 0,
-      who: wer,
-      text: saeubereBildunterschrift(meta.caption),
-      bild: meta.image ? hol(meta.image) : null,
-      audio
-    });
-  });
+    if (gesehen.has(basis)) continue;      // dieselbe Zeile als .txt UND .ini
+    const meta = parseIniish(packText(await packBytes(inhalt)));
+    const ts = (Array.isArray(meta.dub_timestamps) ? meta.dub_timestamps : [meta.dub_timestamps]).map(parseFloat).filter(isFinite);
+    const wer = (Array.isArray(meta.dub_characters) ? meta.dub_characters : [meta.dub_characters]).map(w => String(w ?? "").trim()).filter(Boolean);
+    if (!wer.length || !ts.length) continue;
+    gesehen.add(basis);
+    const ae = Object.keys(PACK_AUDIO).find(e => kurz.has(basis + "." + e));
+    const ie = Object.keys(PACK_IMAGE).find(e => kurz.has(basis + "." + e));
+    const bildName = meta.image && kurz.has(norm(meta.image)) ? norm(meta.image) : ie ? basis + "." + ie : null;
+    const z = { basis, wer, text: saeubereBildunterschrift(meta.caption) || "…", de: saeubereBildunterschrift(meta.caption_de), bildName, audio: ae ? kurz.get(basis + "." + ae) : null };
+    z.dur = z.audio ? await packAudioDuration(z.audio) : null;
+    z.origUrl = z.audio ? blobFor(z.audio, PACK_AUDIO[ae]) : null;
+    // Mehrere Zeitangaben = derselbe Satz kommt mehrmals vor → jede Stelle wird eine eigene Zeile
+    new Set(ts).forEach(t => zeilen.push({ ...z, t: Math.max(0, t) }));
+  }
   if (!zeilen.length) throw new PackError(tt("No usable lines found in the pack.", "Im Pack wurden keine brauchbaren Zeilen gefunden."));
-  zeilen.sort((a, b) => a.t - b.t || a.basis.localeCompare(b.basis));
+  // Ohne localeCompare: die Reihenfolge muss auf jedem Gerät gleich sein, egal welche Sprache eingestellt ist
+  zeilen.sort((a, b) => a.t - b.t || (a.basis < b.basis ? -1 : a.basis > b.basis ? 1 : 0));
 
   // ── Rollen: Reihenfolge des ersten Auftretens, damit sie bei allen gleich ist ──
   // Achtung: manche Packs schreiben denselben Namen mal "Chris", mal "chris", mal
   // "CHRIS" (echter Fall: JACKPOOOOT ergab sonst 5 Rollen statt 2). Deshalb wird
   // klein geschrieben verglichen und als Anzeige die schönste Schreibweise genommen.
   const varianten = new Map();   // klein -> Liste der vorgefundenen Schreibweisen
-  zeilen.forEach(z => {
-    const k = z.who.toLowerCase();
+  zeilen.forEach(z => z.wer.forEach(w => {
+    const k = w.toLowerCase();
     if (!varianten.has(k)) varianten.set(k, []);
-    varianten.get(k).push(z.who);
-  });
+    varianten.get(k).push(w);
+  }));
   const huebsch = (liste) => {
     const gemischt = liste.find(v => v !== v.toUpperCase() && v !== v.toLowerCase());
     if (gemischt) return gemischt;
+    if (liste[0].length <= 3 && liste.every(v => v === liste[0])) return liste[0];   // Kürzel wie „CC“ so lassen
     return liste[0].toLowerCase().replace(/(^|[\s_-])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
   };
-  const rollenNamen = [...varianten.keys()].map(k => huebsch(varianten.get(k)));
-  const roleId = {};
-  // Zuordnung ebenfalls über die Kleinschreibung
-  const idFuer = (name) => roleId[name.toLowerCase()];
-  const roles = rollenNamen.map((name, i) => {
-    roleId[name.toLowerCase()] = i + 1;
+  const schluessel = [...varianten.keys()];
+  const idFuer = (name) => schluessel.indexOf(name.toLowerCase()) + 1;
+  const roles = schluessel.map((k, i) => ({
+    id: i + 1, name: huebsch(varianten.get(k)),
     // Stimmen leicht im Raum verteilen, damit man sie auseinanderhält
-    const pan = rollenNamen.length < 2 ? 0 : Math.round((-0.6 + (1.2 * i) / (rollenNamen.length - 1)) * 100) / 100;
-    return { id: i + 1, name, pan, effect: "none", gain: 1 };
-  });
+    pan: schluessel.length < 2 ? 0 : Math.round((-0.6 + (1.2 * i) / (schluessel.length - 1)) * 100) / 100,
+    effect: "none", gain: 1
+  }));
 
   // ── Avatare: pro Rolle das erste Bild, das dazu auftaucht ──
   const avatars = {};
-  zeilen.forEach(z => { const id = idFuer(z.who); if (z.bild && !avatars[id]) avatars[id] = blobFor(z.bild, "image/png"); });
+  zeilen.forEach(z => { const id = idFuer(z.wer[0]); if (z.bildName && !avatars[id]) avatars[id] = blobFor(kurz.get(z.bildName), PACK_IMAGE[packExt(z.bildName)] || "image/png"); });
   // Sonst <name>_avatar.png/.jpg/.webp (so legt der Szenen-Editor die Charakterbilder ab)
-  rollenNamen.forEach((name, i) => {
-    const id = i + 1;
-    if (avatars[id]) return;
-    const key = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
-    for (const ext of ["png", "jpg", "jpeg", "webp"]) {
-      const bytes = kurz.get(key + "_avatar." + ext);
-      if (bytes) { avatars[id] = blobFor(bytes, ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg"); break; }
-    }
+  roles.forEach(r => {
+    if (avatars[r.id]) return;
+    const key = r.name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") + "_avatar.";
+    const ext = Object.keys(PACK_IMAGE).find(e => kurz.has(key + e));
+    if (ext) avatars[r.id] = blobFor(kurz.get(key + ext), PACK_IMAGE[ext]);
   });
 
-  // ── Endzeiten: bis zur nächsten Zeile; die letzte über ihre Tonlänge ──
-  // Achtung: Packs können mehrere Zeilen auf DENSELBEN Zeitstempel legen (zwei
-  // Leute reden gleichzeitig). Dann wäre end == t und die Zeile hätte kein
-  // Zeitfenster — Teleprompter und Aufnahme kämen durcheinander. Mindestens 0,8 s.
-  const MIN_FENSTER = 0.8;
-  const lines = zeilen.map((z, i) => ({
-    t: z.t,
-    end: Math.max((i + 1 < zeilen.length ? zeilen[i + 1].t : z.t + 4), z.t + MIN_FENSTER),
-    chars: [idFuer(z.who)],
-    who: rollenNamen[idFuer(z.who) - 1],
-    text: z.text,
-    de: z.text,
-    orig: z.audio ? blobFor(z.audio, "audio/mpeg") : null
-  }));
-  const letzte = zeilen[zeilen.length - 1];
-  if (letzte.audio) {
-    try {
-      const ctx = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, 1, 44100);
-      const ab = await ctx.decodeAudioData(letzte.audio.buffer.slice(letzte.audio.byteOffset, letzte.audio.byteOffset + letzte.audio.byteLength));
-      lines[lines.length - 1].end = Math.max(letzte.t + ab.duration, letzte.t + MIN_FENSTER);
-    } catch { /* Schätzung von oben reicht */ }
-  }
+  // ── Endzeiten: so lang wie der Original-Ton der Zeile ──
+  // (Früher immer bis zur nächsten Zeile: nach langen Pausen hatte man 20 Sekunden Aufnahmefenster,
+  // redeten zwei gleichzeitig, wurde der Take nach 0,8 s abgeschnitten.)
+  const lines = zeilen.map((z, i) => {
+    const next = zeilen[i + 1];
+    const len = z.dur > 0.2 ? z.dur : next ? Math.min(4, next.t - z.t) : 3;
+    return {
+      t: +z.t.toFixed(3), end: +(z.t + Math.max(len, 0.8)).toFixed(3),
+      chars: z.wer.map(idFuer), who: z.wer.map(w => roles[idFuer(w) - 1].name).join(" & "),
+      text: z.text, de: z.de || z.text, orig: z.origUrl
+    };
+  });
 
   // ── Titel aus _pack_info.ini, sonst Dateiname ──
   let title = packName.replace(/\.(zip|rar)$/i, "").replace(/[_-]+/g, " ").trim();
   const ini = kurz.get("_pack_info.ini");
-  if (ini) { const m = parseIniish(packText(ini)); if (m.title) title = m.title; }
+  if (ini) { const m = parseIniish(packText(await packBytes(ini))); if (m.title) title = m.title; }
   if (title.length > 90) title = title.slice(0, 87) + "…";
 
   return {
@@ -8930,52 +9039,255 @@ async function buildSceneFromPack(files, packName) {
       id: "localpack",
       title: "📦 " + title + " (" + roles.length + (roles.length === 1 ? " Rolle)" : " Rollen)"),
       videoUrl, avatars, roles, lines,
-      localPack: true,
-      mutedVideo: true            // Originalton aus, nur der Backing-Track läuft
+      localPack: true
     },
-    backingUrl, urls
+    urls,
+    media: {
+      video: kurz.get(videoName), backing: backingName ? kurz.get(backingName) : null,
+      // Original-Zeilen, die dieser Browser nicht lesen kann (z. B. OGG auf älteren iPhones)
+      audioFix: zeilen.filter(z => z.audio && z.dur == null).map(z => ({ blob: z.audio, url: z.origUrl }))
+    }
   };
 }
 
-/** Alte blob:-Adressen freigeben, damit der Speicher nicht vollläuft. */
+// ── Video spielfertig machen ──
+// Choicer-Voicer-Packs bringen meist dub_video.ogv (Theora) mit. Das zeigen Chrome und Safari nicht mehr —
+// das Bild blieb schwarz. Außerdem steckt im Videoton oft die Originalstimme, die Musik liegt daneben in
+// _backing_track. Deshalb baut jeder beim Laden auf dem eigenen Gerät EIN normales Video: Bild + Backing-Track.
+// So laufen Kabine, Premiere und Export genau wie bei jeder anderen Szene.
+let packEngine = null;
+function stopPackEngine() {
+  packEngine?.stop();
+  packEngine = null;
+}
+async function startPackEngine(onPct) {
+  const base = new URL("editor/ffmpeg/", location.href).href;
+  const workers = [], warten = new Map(), urls = [];
+  let nr = 0, tot = false;
+  const eng = {
+    stop() {
+      tot = true;
+      workers.forEach(w => w.terminate());
+      warten.forEach(j => j.reject(new Error("stopped")));
+      warten.clear();
+      urls.forEach(u => URL.revokeObjectURL(u));
+    },
+    async add() {
+      const w = new Worker("pack-worker.js?v=" + APP_VERSION, { type: "module" });
+      if (tot) { w.terminate(); throw new Error("stopped"); }
+      workers.push(w);
+      w.jobs = new Set();
+      const fail = (msg) => { w.jobs.forEach(id => { warten.get(id)?.reject(new Error(msg)); warten.delete(id); }); w.jobs.clear(); };
+      w.onmessage = ({ data }) => {
+        if (data.type === "time") { w.onTime?.(data.sec); return; }
+        const j = warten.get(data.id);
+        if (!j) return;
+        warten.delete(data.id); w.jobs.delete(data.id);
+        data.error ? j.reject(new Error(data.error)) : j.resolve(data);
+      };
+      w.onerror = (e) => { e.preventDefault?.(); fail(e.message || "worker"); };
+      w.call = (msg, onTime) => new Promise((resolve, reject) => {
+        const id = ++nr;
+        w.onTime = onTime;
+        warten.set(id, { resolve, reject }); w.jobs.add(id);
+        w.postMessage({ id, ...msg });
+      });
+      await w.call({ type: "load", core: urls[0], wasm: urls[1] });
+      return w;
+    }
+  };
+  packEngine = eng;
+  const [core, wasm] = await Promise.all([
+    StudioReliability.downloadBlob(base + "ffmpeg-core.js", { type: "text/javascript" }),
+    StudioReliability.downloadBlob(base + "ffmpeg-core.wasm", { type: "application/wasm", onProgress: onPct })
+  ]);
+  if (tot) throw new Error("stopped");
+  urls.push(URL.createObjectURL(core), URL.createObjectURL(wasm));
+  return eng;
+}
+const canPlay = (type) => !!document.createElement("video").canPlayType(type);
+
+/** Springt testweise im Video herum. Manche H.264-Videos (offene GOPs) laufen von vorne normal, aber
+ *  Chrome bricht ab, sobald man an bestimmte Stellen springt — und genau das macht die Kabine ständig. */
+function packSeekOk(blob, times) {
+  return new Promise(resolve => {
+    const v = document.createElement("video"), url = URL.createObjectURL(blob);
+    let i = -1, timer;
+    const ende = (ok) => {
+      clearTimeout(timer);
+      v.onerror = v.onseeked = v.onloadedmetadata = null;
+      try { v.pause(); v.removeAttribute("src"); v.load(); } catch {}
+      URL.revokeObjectURL(url);
+      resolve(ok);
+    };
+    const weiter = () => {
+      if (++i >= times.length) { ende(true); return; }
+      clearTimeout(timer);
+      timer = setTimeout(() => ende(true), 8000);          // langsam ist nicht kaputt
+      v.currentTime = times[i];
+    };
+    timer = setTimeout(() => ende(true), 15000);
+    v.muted = true; v.playsInline = true; v.preload = "auto";
+    v.onerror = () => ende(false);
+    v.onloadedmetadata = () => {
+      if (!times) times = Array.from({ length: Math.min(80, Math.floor(v.duration / 1.5) || 1) }, (_, k, n = Math.min(80, Math.floor(v.duration / 1.5) || 1)) => v.duration * (k + 0.5) / n);
+      weiter();
+    };
+    v.onseeked = () => setTimeout(() => { if (v.error) ende(false); else weiter(); }, 30);
+    v.src = url;
+  });
+}
+
+/** Macht aus den Pack-Medien ein Video, das dieser Browser sicher abspielt. */
+async function preparePackMedia(media, scene, onProgress, neuKodieren = false) {
+  const { video, backing, keepAudio, audioFix = [] } = media;
+  const eng = await startPackEngine(p => onProgress(Math.round(p * 0.1), true));
+  const first = await eng.add();
+  onProgress(10);
+  const info = (await first.call({ type: "exec", files: [{ name: "v", blob: video }], args: ["-hide_banner", "-i", "@/v"] })).log;
+  const d = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(info);
+  const vid = /Video:\s*(\w+)[^\n]*/.exec(info);
+  if (!vid) throw new PackError(tt("The video in this pack is damaged or not a video.", "Das Video in diesem Pack ist beschädigt oder gar kein Video."));
+  const dur = d ? +d[1] * 3600 + +d[2] * 60 + +d[3] : Math.max(...scene.lines.map(l => l.end)) + 2;
+  if (!(dur > 0.2)) throw new PackError(tt("The video in this pack is empty.", "Das Video in diesem Pack ist leer."));
+  const h264 = canPlay('video/mp4; codecs="avc1.4D4028"');
+  const mp4 = vid[1] !== "vp8" && vid[1] !== "vp9" ? h264 : false;
+  // Bild unverändert übernehmen, wenn der Browser es ohnehin kann — geht in Sekunden und ohne Verlust
+  const copy = neuKodieren ? false : mp4 ? /h264[^\n]*yuvj?420p[(,\s]/.test(vid[0]) : /^(vp8|vp9)$/.test(vid[1]) && canPlay(`video/webm; codecs="${vid[1]}"`);
+
+  // ── Aufträge: Ton, Bild-Stücke, nicht lesbare Zeilen ── mehrere Helfer arbeiten sie parallel ab
+  const jobs = [], teile = [];
+  const vf = { name: "v", blob: video };
+  const len = dur.toFixed(3), ac = mp4 ? ["-c:a", "aac", "-b:a", "160k"] : ["-c:a", "libvorbis", "-q:a", "5"];
+  // (nicht libopus: der Opus-Kodierer dieser Engine lässt den ganzen Tab abstürzen)
+  const aName = "/a." + (mp4 ? "m4a" : "webm");
+  let ton = null;
+  if (backing || /Audio:/.test(info)) {
+    // Ohne Backing-Track: Videoton nehmen, aber dort stumm, wo Zeilen gesprochen werden (sonst redet das Original mit)
+    const stumm = scene.lines.map(l => `between(t,${Math.max(0, l.t - 0.06).toFixed(2)},${(l.end + 0.06).toFixed(2)})`).join("+");
+    const af = backing || keepAudio ? "apad" : `volume=enable='${stumm}':volume=0,apad`;
+    jobs.push({
+      cost: dur * 0.05, files: [backing ? { name: "v", blob: backing } : vf], out: aName,
+      args: ["-i", "@/v", "-map", "0:a:0", "-vn", "-af", af, "-t", len, "-ac", "2", ...ac, aName], done: b => { ton = b; }, optional: true
+    });
+  }
+  if (!copy) {
+    // Lange Videos und Handys etwas kleiner, sonst dauert das Umwandeln zu lange
+    const w = IS_PHONE || dur > 480 ? 960 : 1280;
+    const venc = mp4 ? ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "22", "-g", "60", "-pix_fmt", "yuv420p"]
+      : ["-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "8", "-crf", "12", "-b:v", "2500k", "-pix_fmt", "yuv420p"];
+    const n = Math.max(1, Math.round(dur / 20)), step = dur / n, ext = mp4 ? "mp4" : "webm";
+    for (let i = 0; i < n; i++) {
+      jobs.push({
+        cost: step, files: [vf], out: "/s." + ext,
+        args: ["-ss", (i * step).toFixed(3), "-t", step.toFixed(3), "-i", "@/v", "-an", "-sn", "-vf", `scale=trunc(min(${w}\\,iw)/2)*2:-2:flags=fast_bilinear`, ...venc, "/s." + ext],
+        done: b => { teile[i] = { name: `s${i}.${ext}`, blob: b, step }; }
+      });
+    }
+  }
+  audioFix.forEach(a => jobs.push({
+    cost: 0.3, files: [{ name: "v", blob: a.blob }], out: "/l.mp3", optional: true,
+    args: ["-i", "@/v", "-ac", "1", "-c:a", "libmp3lame", "-b:a", "96k", "/l.mp3"], done: b => { a.fixed = b; }
+  }));
+
+  const total = jobs.reduce((s, j) => s + j.cost, 0) || 1;
+  let fertig = 0;
+  const laeuft = new Map();
+  const melden = () => onProgress(10 + Math.round(85 * Math.min(1, (fertig + [...laeuft.values()].reduce((a, b) => a + b, 0)) / total)));
+  const queue = [...jobs].sort((a, b) => b.cost - a.cost);
+  const arbeite = async (w) => {
+    while (queue.length) {
+      const j = queue.shift();
+      const r = await w.call({ type: "exec", files: j.files, args: ["-hide_banner", ...j.args], out: j.out },
+        sec => { laeuft.set(w, Math.min(j.cost, j.cost * sec / (j.cost === dur * 0.05 ? dur : j.cost))); melden(); });
+      laeuft.delete(w); fertig += j.cost; melden();
+      if (r.ret === 0 && r.out?.length > 200) j.done(new Blob([r.out]));
+      else if (!j.optional) throw new Error("ffmpeg: " + r.log.split("\n").slice(-3).join(" / "));
+    }
+  };
+  const helfer = Math.min(jobs.length, IS_PHONE ? 2 : Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1)));
+  const alle = [arbeite(first)];
+  // Weitere Helfer sind Bonus: klappt einer nicht (wenig Speicher), macht der erste alles allein
+  for (let i = 1; i < helfer; i++) alle.push(eng.add().catch(() => null).then(w => w && arbeite(w)));
+  await Promise.all(alle);
+
+  // ── Zusammensetzen ──
+  const files = copy ? [vf] : [...teile, { name: "list.txt", blob: new Blob([teile.map(s => `file ${s.name}\nduration ${s.step.toFixed(6)}\n`).join("")]) }];
+  if (ton) files.push({ name: "ton", blob: ton });
+  const out = "/out." + (mp4 ? "mp4" : "webm");
+  const r = await first.call({
+    type: "exec", files, out, args: ["-hide_banner", ...(copy ? ["-i", "@/v"] : ["-f", "concat", "-safe", "0", "-i", "@/list.txt"]),
+      ...(ton ? ["-i", "@/ton", "-map", "0:v:0", "-map", "1:a:0"] : ["-map", "0:v:0"]), "-c", "copy", "-t", len, ...(mp4 ? ["-movflags", "+faststart"] : []), out]
+  });
+  if (r.ret !== 0 || !(r.out?.length > 1000)) throw new Error("ffmpeg: " + r.log.split("\n").slice(-3).join(" / "));
+  const blob = new Blob([r.out], { type: mp4 ? "video/mp4" : "video/webm" });
+  if (copy) {
+    // An jede Einsprungstelle einmal springen; klemmt eine, wird das Bild doch neu kodiert
+    const k = await first.call({ type: "exec", files: [{ name: "v", blob }], out: "/k.txt", args: ["-hide_banner", "-i", "@/v", "-map", "0:v:0", "-c", "copy", "-bsf:v", "noise=drop=not(key)", "-f", "framecrc", "/k.txt"] });
+    const txt = k.out ? new TextDecoder().decode(k.out) : "", tb = /#tb 0: (\d+)\/(\d+)/.exec(txt);
+    const keys = tb ? [...txt.matchAll(/^0,\s*-?\d+,\s*(\d+),/gm)].map(m => +m[1] * tb[1] / tb[2] + 0.15).filter(t => t < dur - 0.1) : [];
+    const jeder = Math.ceil(keys.length / 120) || 1;
+    if (!await packSeekOk(blob, keys.length ? keys.filter((_, i) => i % jeder === 0) : null)) {
+      eng.stop();
+      return preparePackMedia(media, scene, onProgress, true);
+    }
+  }
+  onProgress(100);
+  return { blob, dur, ton: !!ton };
+}
+
+/** Eigenes Pack vergessen: blob:-Adressen freigeben, damit der Speicher nicht vollläuft. */
 function releasePack() {
-  if (myPack && myPack.urls) myPack.urls.forEach(u => { try { URL.revokeObjectURL(u); } catch { } });
-  detachPackBacking();
+  packJob++; packPct = 0;
+  stopPackEngine();
+  myPack?.urls.forEach(u => { try { URL.revokeObjectURL(u); } catch { } });
   myPack = null;
 }
-
-// ── Backing-Track: läuft als eigenes Audio-Element im Gleichschritt mit dem Video ──
-// Das Video wird stumm geschaltet, weil in dub_video die ORIGINALSTIMMEN stecken.
-let packBackingEl = null, packBackingHandlers = null;
-function detachPackBacking() {
-  if (packBackingEl) { try { packBackingEl.pause(); } catch { } }
-  if (packBackingHandlers) {
-    const { el, map } = packBackingHandlers;
-    Object.keys(map).forEach(ev => { try { el.removeEventListener(ev, map[ev]); } catch { } });
+/** Pack-Modus an/aus auf diesem Gerät (alles Alte weg). */
+function clearPack(on) {
+  packMode = on; packRefFp = null;
+  releasePack();
+  Object.keys(packPeers).forEach(k => delete packPeers[k]);
+  packStatus("", "");
+  if (pendingPhaseRestore?.needsPack) pendingPhaseRestore = null;
+  if (scene?.localPack) {
+    scene = null; clearSceneVideoState();
+    if ($("scene-card")) $("scene-card").style.display = "none";
   }
-  packBackingHandlers = null; packBackingEl = null;
 }
-function attachPackBacking(videoEl, url) {
-  detachPackBacking();
-  if (!videoEl || !url) return;
-  const a = new Audio(); a.src = url; a.preload = "auto";
-  packBackingEl = a;
-  try { videoEl.muted = true; } catch { }
-  const sync = (hart) => {
-    const soll = videoEl.currentTime;
-    if (hart || Math.abs(a.currentTime - soll) > 0.15) { try { a.currentTime = soll; } catch { } }
-  };
-  const map = {
-    play: () => { sync(true); a.play().catch(() => { }); },
-    pause: () => { try { a.pause(); } catch { } },
-    seeking: () => sync(true),
-    seeked: () => sync(true),
-    timeupdate: () => sync(false),
-    ratechange: () => { try { a.playbackRate = videoEl.playbackRate; } catch { } },
-    ended: () => { try { a.pause(); } catch { } }
-  };
-  Object.keys(map).forEach(ev => videoEl.addEventListener(ev, map[ev]));
-  packBackingHandlers = { el: videoEl, map };
+/** Host: Pack-Modus für alle umschalten. */
+function setPackMode(on) {
+  clearPack(on);
+  broadcast({ t: "packMode", on });
+  renderPackUi();
+  broadcastState();
+}
+/** Host → frisch (wieder) verbundener Spieler: läuft gerade ein Pack, und welches? */
+function sendPackStateTo(conn) {
+  if (!packMode) return;
+  conn.send({ t: "packMode", on: true });
+  conn.send(packStateMsg());
+}
+/** Pack-Szene vom Host → dieselbe Szene aus dem eigenen Pack (blob:-Adressen gelten nur auf dem
+ *  Gerät, das sie erzeugt hat). null = keine Pack-Szene oder das passende Pack fehlt hier noch. */
+function localPackScene(s) {
+  if (!s?.localPack || !myPack || myPack.fp !== s.packFp) return null;
+  const mein = myPack.scene;
+  // Namen/Pan vom Host übernehmen, damit alle dieselbe Beschriftung sehen
+  if (Array.isArray(s.roles) && s.roles.length === mein.roles.length) {
+    s.roles.forEach((r, i) => Object.assign(mein.roles[i], { name: r.name, pan: r.pan, effect: r.effect, gain: r.gain }));
+  }
+  return mein;
+}
+/** Hier läuft eine Pack-Szene, aber dieses Gerät hat das Pack nicht (mehr) → in der Lobby danach fragen. */
+function askForPack(fp) {
+  packMode = true; packRefFp = fp || packRefFp;
+  scene = null; clearSceneVideoState();
+  if ($("scene-card")) $("scene-card").style.display = "none";
+  show("scr-lobby");
+  if ($("leave-btn")) $("leave-btn").style.display = "";
+  renderPackUi();
+  status("lobby-status", tt("📦 This room is playing a local pack — drop the same ZIP below and you’re in.", "📦 Dieser Raum spielt ein eigenes Pack — leg unten dieselbe ZIP ab, dann bist du dabei."));
 }
 
 /** Zeigt der Browser von diesem Video ein Bild? (false = nur Ton / nicht abspielbar) */
@@ -9003,92 +9315,129 @@ function packVideoHasPicture(url) {
 // ── Was passiert, wenn jemand eine Datei auswählt ──
 async function onPackFile(file) {
   if (!file) return;
+  releasePack();
+  const job = packJob;
+  const weg = () => job !== packJob;      // inzwischen anderes Pack gewählt oder Raum verlassen
+  let urls = [];
   packStatus(tt("📦 Reading pack …", "📦 Pack wird gelesen …"), "");
-  if (/\.rar$/i.test(file.name)) {
-    packStatus(tt("RAR can't be read in the browser — please repack the folder as ZIP.",
-      "RAR kann der Browser nicht lesen — bitte den Ordner als ZIP neu packen."), "err");
-    return;
-  }
+  renderPackUi();
   try {
-    const buf = await file.arrayBuffer();
-    const files = await readZipEntries(buf);
-    const fp = await packFingerprint(files);
-    const built = await buildSceneFromPack(files, file.name);
-    releasePack();
-    myPack = { fp, title: built.scene.title, scene: built.scene, backingUrl: built.backingUrl, urls: built.urls };
-    packStatus(tt("✅ Pack loaded: ", "✅ Pack geladen: ") + built.scene.title + " — " +
-      built.scene.lines.length + tt(" lines, ", " Zeilen, ") + built.scene.roles.length + tt(" roles", " Rollen"), "ok");
-    if (!built.backingUrl) {
-      packStatus(tt("⚠ No _backing_track in the pack — the scene will play silent.",
-        "⚠ Kein _backing_track im Pack — die Szene läuft ohne Hintergrundton."), "warn", true);
+    if (/\.(rar|7z)$/i.test(file.name)) {
+      throw new PackError(tt("RAR/7z can't be read in the browser — please repack the folder as ZIP.",
+        "RAR/7z kann der Browser nicht lesen — bitte den Ordner als ZIP neu packen."));
     }
-    // Choicer-Voicer-Packs haben meist dub_video.ogv (Theora). Chrome und Safari spielen das
-    // nicht mehr ab — man hört nur den Ton. Lieber gleich klar sagen als schwarzes Bild zeigen.
-    packVideoHasPicture(built.scene.videoUrl).then(ok => {
-      if (ok || !myPack || myPack.fp !== fp) return;
-      packStatus(tt("⚠ Your browser can’t show this pack’s video (probably .ogv — Chrome and Safari no longer play it), you’ll only hear the sound. Tip: export the pack as MP4 in the scene editor, or use Firefox.",
-        "⚠ Dein Browser kann das Video dieses Packs nicht anzeigen (vermutlich .ogv — Chrome und Safari spielen das nicht mehr ab), du hörst nur den Ton. Tipp: Pack im Szenen-Editor als MP4 exportieren oder Firefox nehmen."), "warn", true);
-    });
-    announceMyPack();
-    if (isHost) applyPackSceneIfReady();
-    renderPackUi();
+    const { files, mehrere } = await openPack(file);
+    const fp = await packFingerprint(files);
+    const { scene: sc, urls: u, media } = await buildSceneFromPack(files, file.name);
+    urls = u;
+    if (weg()) return;
+    let hinweis = "";
+    // Fertige Szenen aus unserem Editor laufen direkt; alles andere erst passend machen
+    if (!media.keepAudio || !await packVideoHasPicture(sc.videoUrl) || !await packSeekOk(media.video, null)) {
+      const fertig = await preparePackMedia(media, sc, (pct, laden) => {
+        if (weg()) return;
+        packStatus(laden ? tt("🎬 Loading the video converter (first time only) …", "🎬 Video-Umwandler wird geladen (nur beim ersten Mal) …")
+          : tt("🎬 Preparing the video for your device … ", "🎬 Video wird für dein Gerät vorbereitet … ") + pct + " %" + tt(" — keep this tab open", " — Tab bitte offen lassen"), "");
+        if (pct >= packPct + 5) { packPct = pct; announceMyPack(); }
+      });
+      if (weg()) return;
+      URL.revokeObjectURL(sc.videoUrl);
+      sc.videoUrl = URL.createObjectURL(fertig.blob);
+      urls.push(sc.videoUrl);
+      for (const a of (media.audioFix || [])) {
+        if (!a.fixed) continue;
+        const neu = URL.createObjectURL(new Blob([a.fixed], { type: "audio/mpeg" })), sek = await packAudioDuration(a.fixed);
+        urls.push(neu);
+        sc.lines.forEach(l => { if (l.orig === a.url) { l.orig = neu; if (sek > 0.2) l.end = +(l.t + Math.max(sek, 0.8)).toFixed(3); } });
+      }
+      if (!media.backing && !media.keepAudio) hinweis = fertig.ton
+        ? tt("ℹ No _backing_track in the pack — using the video’s own sound, muted while someone speaks.", "ℹ Kein _backing_track im Pack — es läuft der Ton des Videos, stumm während gesprochen wird.")
+        : tt("⚠ No _backing_track in the pack — the scene will play silent.", "⚠ Kein _backing_track im Pack — die Szene läuft ohne Hintergrundton.");
+    }
+    if (weg()) return;
+    stopPackEngine();
+    sc.packFp = fp;
+    myPack = { fp, title: sc.title, scene: sc, urls };
+    urls = [];
+    packPct = 0;
+    packStatus(tt("✅ Pack loaded: ", "✅ Pack geladen: ") + sc.title + " — " +
+      sc.lines.length + tt(" lines, ", " Zeilen, ") + sc.roles.length + tt(" roles", " Rollen"), "ok");
+    if (hinweis) packStatus(hinweis, "warn", true);
+    if (mehrere > 1) packStatus(tt("ℹ This ZIP contains several scenes — the first one was loaded.", "ℹ In dieser ZIP stecken mehrere Szenen — geladen wurde die erste."), "warn", true);
   } catch (e) {
+    if (weg()) return;
     releasePack();
-    const txt = (e && e.name === "PackError") ? e.message : (tt("Pack couldn't be read: ", "Pack konnte nicht gelesen werden: ") + (e && e.message ? e.message : e));
-    packStatus("❌ " + txt, "err");
+    packStatus("❌ " + ((e && e.name === "PackError") ? e.message
+      : tt("The pack couldn’t be prepared. Check your internet and try again — if it keeps failing, the video may be too big for this device.",
+        "Das Pack konnte nicht vorbereitet werden. Prüf kurz dein Internet und versuch es nochmal — klappt es nie, ist das Video wohl zu groß für dieses Gerät.")), "err");
     console.warn("Pack-Fehler:", e);
-    announceMyPack();
+  } finally {
+    urls.forEach(u => URL.revokeObjectURL(u));
   }
-  renderPackList();
+  announceMyPack();
+  renderPackUi();
 }
 
 function announceMyPack() {
   const info = myPack ? { fp: myPack.fp, title: myPack.title, lines: myPack.scene.lines.length, roles: myPack.scene.roles.length }
-    : { fp: null, title: null, lines: 0, roles: 0 };
-  if (isHost) { packPeers[myId] = info; broadcastPackState(); checkStartable(); }
+    : { fp: null, title: null, lines: 0, roles: 0, pct: packPct };
+  if (isHost) collectPackInfo(myId, info);
   else sendHost({ t: "packInfo", ...info });
 }
 
 function collectPackInfo(pid, msg) {
-  if (!isHost) return;
-  packPeers[pid] = { fp: msg.fp || null, title: msg.title || null, lines: msg.lines | 0, roles: msg.roles | 0 };
+  if (!isHost || !packMode) return;
+  const fp = typeof msg.fp === "string" ? msg.fp.slice(0, 32) : null;
+  packPeers[pid] = { fp, title: String(msg.title || "").slice(0, 120), lines: msg.lines | 0, roles: msg.roles | 0, pct: Math.max(0, Math.min(100, msg.pct | 0)) };
+  // Das Pack des (sichtbaren) Hosts gibt vor, welches das richtige ist
+  if (fp && players.find(p => p.id === pid)?.key === logicalHostKey) packRefFp = fp;
   applyPackSceneIfReady();
+  // Wer sein Pack gerade fertig hat, bekommt die Szene — ohne bei den anderen Rollen und Video zurückzusetzen
+  const c = conns.get(pid);
+  if (c?.open && fp && scene?.localPack && scene.packFp === fp) c.send(packSceneMsg());
   broadcastPackState();
   renderPackList();
   checkStartable();
 }
 
+const packSceneMsg = () => ({ t: "packScene", fp: scene.packFp, roles: scene.roles, title: scene.title });
 /** Host übernimmt seine eigene Pack-Szene als aktuelle Szene, sobald sie da ist. */
 function applyPackSceneIfReady() {
-  if (!isHost || !packMode || !myPack) return;
-  packRefFp = myPack.fp;
+  if (!isHost || !packMode || !myPack || myPack.fp !== packRefFp || scene === myPack.scene) return;
   scene = myPack.scene;
-  clearSceneVideoState && clearSceneVideoState();
+  clearSceneVideoState();
+  clearSceneCaches();
   rouletteRoles();
   showScene(sceneVideoSrc());
   // Bewusst NUR die Rollen/Namen verschicken, nicht die blob:-Adressen — die
   // sind bei jedem anders. Alle bauen ihre Szene selbst aus ihrem eigenen Pack.
-  broadcast({ t: "packScene", fp: myPack.fp, roles: scene.roles, title: scene.title });
-  broadcastState && broadcastState();
+  broadcast(packSceneMsg());
+  broadcastState();
 }
 
 /** Gast: eigene Pack-Szene übernehmen, Rollenzuschnitt kommt vom Host. */
 function adoptPackScene(msg) {
-  if (!myPack) return;
-  if (msg.fp && msg.fp !== myPack.fp) return;   // anderes Pack — Gate schlägt sowieso an
-  scene = myPack.scene;
-  if (Array.isArray(msg.roles) && msg.roles.length === scene.roles.length) {
-    // Namen/Pan vom Host übernehmen, damit alle dieselbe Beschriftung sehen
-    msg.roles.forEach((r, i) => { if (scene.roles[i]) Object.assign(scene.roles[i], { name: r.name, pan: r.pan, effect: r.effect, gain: r.gain }); });
+  const mein = localPackScene({ localPack: true, packFp: msg.fp, roles: msg.roles });
+  if (!mein) return;   // anderes oder noch kein Pack — Gate schlägt sowieso an
+  if (pendingPhaseRestore?.needsPack) {
+    const m = pendingPhaseRestore;
+    pendingPhaseRestore = null;
+    scene = null;
+    applyPhaseRestore(m);
+    return;
   }
-  clearSceneVideoState && clearSceneVideoState();
+  if (scene === mein) return;          // schon übernommen — nicht nochmal laden, sonst ginge ein gemerkter Start verloren
+  scene = mein;
+  clearSceneVideoState();
+  clearSceneCaches();
   showScene(sceneVideoSrc());
 }
 
+function packStateMsg() {
+  return { t: "packState", list: players.map(p => ({ id: p.id, name: p.name, ...(packPeers[p.id] || { fp: null }) })), ref: packRefFp };
+}
 function broadcastPackState() {
-  if (!isHost) return;
-  const list = players.map(p => ({ id: p.id, name: p.name, ...(packPeers[p.id] || { fp: null }) }));
-  broadcast({ t: "packState", list, ref: packRefFp });
+  if (isHost) broadcast(packStateMsg());
 }
 
 /** Kern des Tors: erst wenn jeder Anwesende dasselbe Pack hat, darf es losgehen. */
@@ -9100,7 +9449,7 @@ function packGate() {
   const fehlt = [], anders = [];
   anwesend.forEach(p => {
     const e = packPeers[p.id];
-    if (!e || !e.fp) fehlt.push(p.name);
+    if (!e || !e.fp) fehlt.push(p.name + (e?.pct ? " (" + e.pct + " %)" : ""));
     else if (e.fp !== ref) anders.push(p.name);
   });
   if (anders.length) return { ok: false, grund: tt("Different pack: ", "Anderes Pack: ") + anders.join(", ") };
@@ -9127,6 +9476,7 @@ function renderPackList() {
     if (p.offline) { sym = "🔌"; farbe = "#888"; zus = tt("offline", "offline"); }
     else if (e.fp && ref && e.fp === ref) { sym = "✅"; farbe = "var(--vu)"; zus = e.lines + tt(" lines", " Zeilen"); }
     else if (e.fp) { sym = "❌"; farbe = "var(--hot)"; zus = tt("different pack!", "anderes Pack!"); }
+    else if (e.pct) zus = tt("preparing … ", "bereitet vor … ") + e.pct + " %";
     return `<div class="raterow" style="border-color:${farbe}"><span>${sym} ${esc(p.name)}</span><span class="mono" style="opacity:.7">${esc(zus)}</span></div>`;
   }).join("");
 }
@@ -9144,7 +9494,8 @@ function renderPackUi() {
     sw.disabled = !iAmLogicalHost();
   }
   const zeile = $("pack-mode-row");
-  if (zeile) zeile.style.display = (iAmLogicalHost() && inLobby) ? "" : "none";
+  // Packs gibt es nur im freien Modus — Runden, Duell und Team ziehen ihre Szenen aus dem Katalog
+  if (zeile) zeile.style.display = (iAmLogicalHost() && inLobby && !["rounds", "elimination", "duell", "team"].includes(match.mode)) ? "" : "none";
   // Der Host legt zuerst ab — sein Pack gibt vor, welches das richtige ist.
   // Vorher bleibt die Ablage für Gäste gesperrt, sonst laden alle wild durcheinander.
   const frei = iAmLogicalHost() || !!packRefFp;
@@ -9169,14 +9520,9 @@ function renderPackUi() {
 // Taster (nur Host): schaltet den lokalen Pack-Modus fuer alle an/aus
 if ($("pack-mode")) $("pack-mode").onclick = () => {
   if (!iAmLogicalHost()) return;
-  packMode = !packMode;
-  if (!packMode) {
-    releasePack(); packRefFp = null;
-    Object.keys(packPeers).forEach(k => delete packPeers[k]);
-    packStatus("", "");
-  }
-  if (isHost) broadcast({ t: "packMode", on: packMode });
-  else sendHost({ t: "hostCmd", cmd: packMode ? "packOn" : "packOff" });
+  if (isHost) { setPackMode(!packMode); return; }
+  clearPack(!packMode);
+  sendHost({ t: "hostCmd", cmd: packMode ? "packOn" : "packOff" });
   renderPackUi();
 };
 if ($("pack-file")) $("pack-file").onchange = (e) => {
@@ -16191,7 +16537,7 @@ $("btn-again").onclick = () => {
 $("btn-back").onclick = () => {
   if (!iAmLogicalHost()) return status("play-status", tt("Only the host can change the scene.", "Nur der Host kann die Szene wechseln."), true);
   if (!isHost) { sendHost({ t: "hostCmd", cmd: "backScene" }); return; }
-  SFX.back(); scene = null; broadcast({ t: "again" }); resetForNewRound(); $("scene-card").style.display = "none";
+  SFX.back(); if (packMode) setPackMode(false); scene = null; broadcast({ t: "again" }); resetForNewRound(); $("scene-card").style.display = "none";
 };
 /** Laufende Premiere/Wiederholung anhalten — sonst liefen Bild und Ton nach dem Weiterschalten
  *  des Hosts unsichtbar in Lobby und Kabine weiter. */

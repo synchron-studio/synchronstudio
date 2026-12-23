@@ -96,7 +96,7 @@
       "pack.mode": "Play from a local pack",
       "pack.mode.sub": "Everyone uploads the same ZIP",
       "pack.h2": "Local pack",
-      "pack.hint": "Every player drops the same Choicer-Voicer ZIP. Only then can the host start — the files stay on your own device.",
+      "pack.hint": "Everyone drops the same ZIP: a scene from our editor or a Choicer Voicer pack. Then the host can start — the files stay on your own device.",
       "pack.drop": "📦 Drop the ZIP here",
 
       "scene.h2": "Pick a scene",
@@ -355,7 +355,7 @@
       "pack.mode": "Aus lokalem Pack spielen",
       "pack.mode.sub": "Alle laden dieselbe ZIP hoch",
       "pack.h2": "Lokales Pack",
-      "pack.hint": "Jede Person zieht dieselbe Choicer-Voicer-ZIP hier rein. Erst dann kann der Host starten — die Dateien bleiben auf deinem Gerät.",
+      "pack.hint": "Alle ziehen dieselbe ZIP hier rein: eine Szene aus unserem Editor oder ein Choicer-Voicer-Pack. Dann kann der Host starten — die Dateien bleiben auf deinem Gerät.",
       "pack.drop": "📦 ZIP hier ablegen",
 
       "scene.h2": "Szene wählen",

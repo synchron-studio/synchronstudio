@@ -596,6 +596,65 @@ test('local packs with several dub_videos prefer the MP4 over the OGV', async t 
   assert.equal(types[0], 'video/mp4');
 });
 
+test('local packs: repeated lines, several speakers, multi-line captions and other languages', async t => {
+  const w = app(t, `window.build = buildSceneFromPack;`);
+  w.TextDecoder = TextDecoder;
+  const enc = s => new TextEncoder().encode(s);
+  const files = new Map([
+    ['dub_video.ogv', enc('v')],
+    ['b.txt', enc('\ufeff[data]\r\ncaption="[Eren] “First\r\nsecond *laughs*”"\r\ndub_timestamps=[4.0, 9.5]\r\ndub_characters=["Eren","ARMIN"]\r\n')],
+    ['b.ini', enc('caption="twin of b.txt"\ndub_timestamps=[4.0]\ndub_characters=["Eren"]\n')],
+    ['a.ini', new Uint8Array(Buffer.from('caption="Größe"\ndub_timestamps=[1.0]\ndub_characters=["CC"]\n', 'latin1'))],
+    ['notes.txt', enc('caption="no timestamp"\n')],
+  ]);
+  const { scene, media } = await w.build(files, 'x.zip');
+  assert.deepEqual([...scene.lines].map(l => l.t), [1, 4, 9.5]);
+  assert.deepEqual([...scene.lines].map(l => l.text), ['Größe', 'First second (laughs)', 'First second (laughs)']);
+  assert.deepEqual([...scene.roles].map(r => r.name), ['CC', 'Eren', 'Armin']);
+  assert.equal(scene.lines[1].chars.length, 2);
+  assert.equal(scene.lines[2].end, 12.5, 'no 20-second recording windows');
+  assert.equal(media.backing, null);
+});
+
+test('local packs: a scene ZIP exported by our own editor is playable', async t => {
+  const w = app(t, `window.build = buildSceneFromPack;`);
+  w.TextDecoder = TextDecoder;
+  let n = 0;
+  w.URL.createObjectURL = () => 'blob:local/' + (++n);
+  const enc = s => new TextEncoder().encode(s);
+  const json = { id: 'mine', title: 'Mine (1 Rolle)', videoUrl: 'scenes/mine.mp4', avatars: { 0: 'scenes/mine/hero.png' },
+    roles: [{ id: 0, name: 'Hero', pan: 0, effect: 'constructor', gain: 1 }],
+    lines: [{ t: 0.5, end: 2, chars: [0], who: 'Hero', text: 'Hi', de: 'Hallo', orig: 'scenes/mine/lines/01.mp3' }, { t: 3, end: 4, chars: [7], text: 'nobody' }, { t: 5, end: 6, chars: [0], text: 'x', orig: 'https://evil.example/x.mp3' }] };
+  const files = new Map([['scene.json', enc(JSON.stringify(json))], ['scenes/mine.mp4', enc('v')], ['scenes/mine/hero.png', enc('p')], ['scenes/mine/lines/01.mp3', enc('a')]]);
+  const { scene, media } = await w.build(files, 'mine.zip');
+  assert.ok(scene.localPack && media.keepAudio);
+  assert.equal(scene.lines.length, 2, 'line without a role is dropped');
+  assert.ok([scene.videoUrl, scene.avatars[0], scene.lines[0].orig].every(u => u.startsWith('blob:local/')));
+  assert.equal(scene.lines[1].orig, null, 'only files from the ZIP are used');
+  assert.equal(scene.roles[0].effect, 'none');
+});
+
+test('local packs: loading a pack late does not re-roll roles, and foreign blob addresses are never used', t => {
+  const w = app(t, `isHost = true; myId = 'h'; logicalHostKey = 'kh'; packMode = true; showScene = () => {}; window.sent = [];
+    players = [{ id: 'h', key: 'kh', name: 'H' }, { id: 'g', key: 'kg', name: 'G' }];
+    conns.set('g', { open: true, send: m => window.sent.push(m) });
+    const mk = () => ({ id: 'localpack', localPack: true, packFp: 'f1', title: 'P', videoUrl: 'blob:mine', roles: [{ id: 1, name: 'A' }, { id: 2, name: 'B' }], lines: [{ t: 1, end: 2, chars: [1] }] });
+    window.hostLoad = () => { myPack = { fp: 'f1', title: 'P', scene: mk(), urls: [] }; announceMyPack(); };
+    window.pick = () => { players[0].role = 2; players[0].ready = true; players[1].role = 1; players[1].ready = true; };
+    window.guest = fp => collectPackInfo('g', { fp }); window.roles = () => players.map(p => [p.role, p.ready].join()); window.gate = () => packGate().ok;
+    window.local = s => localPackScene(s);`);
+  w.hostLoad(); w.pick();
+  assert.equal(w.gate(), false);
+  w.guest('f1');
+  assert.deepEqual([...w.roles()], ['2,true', '1,true']);
+  assert.equal(w.gate(), true);
+  assert.equal(w.sent.filter(m => m.t === 'packScene').length, 2);
+  assert.equal(w.local({ localPack: true, packFp: 'f1', videoUrl: 'blob:host' }).videoUrl, 'blob:mine');
+  assert.equal(w.local({ localPack: true, packFp: 'other' }), null);
+  w.guest('f2');
+  assert.equal(w.gate(), false, 'different pack blocks the start');
+});
+
 test('scene of the day is stable per day, rotates daily and never repeats back to back', t => {
   const w = app(t, `sceneList = Array.from({ length: 40 }, (_, i) => ({ id: 's' + String(i).padStart(2, '0'), lineCount: 3, roles: [{ id: 0 }] }))
     .concat([{ id: 'testplace', lineCount: 3, roles: [] }, { id: 'nolines', lineCount: 0, roles: [] }]);

@@ -298,7 +298,10 @@ async function freeRound(ps, host, sceneId, roles) {
     await H.createRoom(p);
     await p.click('#pack-mode');
     await p.setInputFiles('#pack-file', path.join(H.ASSETS, 'pack_ogv.zip'));
-    await p.waitForFunction(() => /Chrome/.test(document.getElementById('pack-status').textContent), null, { timeout: 20000 });
+    await p.waitForFunction(() => /✅|❌/.test(document.getElementById('pack-status').textContent), null, { timeout: 60000 });
+    // Theora (.ogv) zeigt Chrome nicht — das Spiel muss es selbst umgewandelt haben
+    const bild = await p.evaluate(() => packVideoHasPicture(myPack && myPack.scene.videoUrl));
+    if (!bild) throw new Error('Pack-Video ohne Bild');
     return (await p.textContent('#pack-status')).replace(/\s+/g, ' ');
   });
   await scenario('blind', async (b, reg) => {

@@ -526,7 +526,17 @@ function splitSegments(metas, dur) {
 /** H.264 mit 8-Bit-Farben spielt jeder Browser direkt ab → kein Neukodieren nötig. */
 function isBrowserH264(file) {
   const r = cp.spawnSync('ffmpeg', ['-hide_banner', '-i', file], { encoding: 'utf8' });
-  return /Video: h264[^\n]*\byuv420p\b/.test(r.stderr || '');
+  return /Video: h264[^\n]*\byuv420p\b/.test(r.stderr || '') && jumpsCleanly(file);
+}
+/** Manche H.264-Videos (offene GOPs) brechen in Chrome ab, sobald man mitten hineinspringt — die Kabine
+ *  tut das bei jeder Zeile. Sauber ist ein Video nur, wenn jede Einsprungstelle ein echter Neustart (IDR) ist. */
+function jumpsCleanly(file) {
+  const keys = String(cp.spawnSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'packet=flags', '-of', 'csv=p=0', file],
+    { encoding: 'utf8', maxBuffer: 1 << 28 }).stdout || '').split('\n').filter(l => l.includes('K')).length;
+  const raw = cp.spawnSync('ffmpeg', ['-v', 'error', '-i', file, '-map', '0:v:0', '-c', 'copy', '-bsf:v', 'h264_mp4toannexb', '-f', 'h264', '-'], { maxBuffer: 1 << 30 }).stdout || Buffer.alloc(0);
+  let idr = 0;
+  for (let i = raw.indexOf('\0\0\x01', 0, 'latin1'); i >= 0; i = raw.indexOf('\0\0\x01', i + 3, 'latin1')) if ((raw[i + 3] & 31) === 5) idr++;
+  return idr >= keys;
 }
 function buildCvScene({ dir, metas, allMetas, a, b, id, rawTitle, avatarDir, videoSrc, backingName, videoHasAudio, out, long }) {
   const notes = [];
