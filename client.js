@@ -5,7 +5,7 @@
    Modus B: Realtime (eigene Videos ohne Timings)
    ═══════════════════════════════════════════════════════════════ */
 
-const APP_VERSION = "9.36.1";
+const APP_VERSION = "9.36.2";
 
 // Letzte Fehler & Warnungen für „🐞 Problem melden“ mitschreiben — bleibt nur im Speicher
 // dieses Browsers, verschickt wird nichts automatisch.
@@ -85,6 +85,7 @@ const OVERSIZE_MP4 = new Set([
   "scenes/attack_on_titan_declaration_of_war.mp4", // 66.8 MB (automatisch importiert)
   "scenes/a_silent_voice_amusement_park.mp4", // 76.8 MB (automatisch importiert)
   "scenes/konosuba_please_identify_yourself_master.mp4", // 55.8 MB (automatisch importiert)
+  "scenes/kayuma.mp4", // 94.0 MB (automatisch importiert)
 ]);
 function useCdnAssets() {
   try { return /\.github\.io$/i.test(location.hostname); } catch { return false; }
@@ -869,6 +870,11 @@ document.body.insertAdjacentHTML("beforeend",
    </div>`);
 
 const PATCH_NOTES = [
+  { v: "9.36.2", items: [
+    "🎬 Neue Szene: kayuma"
+  ], itemsEn: [
+    "🎬 New scene: kayuma"
+  ]},
   { v: "9.36.1", items: [
     "🎬 Neue Szene: Konosuba Please Identify Yourself Master (FIXED))"
   ], itemsEn: [
@@ -2772,6 +2778,8 @@ const AVATAR_CHARS = [
   { img: "scenes/konosuba_please_identify_yourself_master/aqua.png", label: "Aqua · Konosuba Please Identify Yourself Master (FIXED))" },
   { img: "scenes/konosuba_please_identify_yourself_master/robot.png", label: "Robot · Konosuba Please Identify Yourself Master (FIXED))" },
   { img: "scenes/konosuba_please_identify_yourself_master/creator.png", label: "Creator · Konosuba Please Identify Yourself Master (FIXED))" },
+  { img: "scenes/kayuma/kazuma.png", label: "Kazuma · kayuma" },
+  { img: "scenes/kayuma/aqua.png", label: "Aqua · kayuma" },
 ];
 // ── Schwebende Hintergrund-Punkte: Mix aus Farbverlauf-Kreisen und ganz dezenten Charakterbildern aus unseren Szenen ──
 (function buildFloaties() {
