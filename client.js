@@ -5,7 +5,7 @@
    Modus B: Realtime (eigene Videos ohne Timings)
    ═══════════════════════════════════════════════════════════════ */
 
-const APP_VERSION = "9.35.0";
+const APP_VERSION = "9.35.1";
 
 // Letzte Fehler & Warnungen für „🐞 Problem melden“ mitschreiben — bleibt nur im Speicher
 // dieses Browsers, verschickt wird nichts automatisch.
@@ -59,7 +59,6 @@ const GH_RAW_BASE = "https://raw.githubusercontent.com/synchron-studio/synchrons
 // Über dem jsDelivr-Limit (Stand v9.12.1). Beim Neu-Encodieren unter 20 MB hier rausnehmen.
 const OVERSIZE_MP4 = new Set([
   "scenes/aottraitor_v918.mp4", // Längere 720p-Fassung: Qualität beibehalten, über dem CDN-Limit.
-  "scenes/zenitsukaigaku.mp4",   // 23,3 MB
   "scenes/kawaimarin.mp4",       // 21,3 MB
   "scenes/akazafullfight.mp4",   // ~93 MB 720p (~24 min FULL FIGHT)
   "scenes/giyu_and_tanjiro_vs_akaza_full_fight_44_teil1.mp4", // 71.7 MB (automatisch importiert)
@@ -869,6 +868,13 @@ document.body.insertAdjacentHTML("beforeend",
    </div>`);
 
 const PATCH_NOTES = [
+  { v: "9.35.1", items: [
+    "🎬 Zenitsu vs. Kaigaku war doppelt drin: Es bleibt die scharfe Fassung in zwei Teilen — jetzt mit den vollständigen Texten",
+    "⚡ „Sae Vs Rin“ lädt schneller: Figurenbilder 14× kleiner, sehen gleich aus"
+  ], itemsEn: [
+    "🎬 Zenitsu vs. Kaigaku was in there twice: the sharp two-part version stays — now with the complete lines",
+    "⚡ “Sae Vs Rin” loads faster: character pictures are 14× smaller and look the same"
+  ]},
   { v: "9.35.0", items: [
     "🎛 10 neue Stimmeffekte: alter Röhrenfernseher, Schwarz-Weiß-Film, alte Schallplatte, Türsprechanlage, schlechter Videoanruf, Erzähler/Kinotrailer, etwas tiefer, etwas höher, Badezimmer, im Auto",
     "📺 Alte Geräte rauschen, brummen und knistern jetzt richtig — aber nur, solange jemand redet",

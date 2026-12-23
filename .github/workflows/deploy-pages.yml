@@ -24,8 +24,16 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      # Szenen-Videos (über 2 GB) gar nicht erst herunterladen: Sie kommen nicht auf die Website.
+      # Den Tests reicht das Verzeichnis von Git, um zu prüfen, dass die Dateien da sind.
+      - name: Checkout (ohne Szenen-Videos)
         uses: actions/checkout@v5
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/scenes/**/*.mp4
+            !/editor-src/
 
       - name: Setup Node
         uses: actions/setup-node@v5
@@ -103,6 +111,5 @@ jobs:
           else
             FILES=$(gh api "repos/${{ github.repository }}/commits/${{ github.sha }}" --jq '.files[].filename' 2>/dev/null || true)
           fi
-          echo "$FILES" | grep -E '^(scenes|scenedata)/' | head -400 | while read -r f; do
-            curl -s -o /dev/null -m 20 -w "%{http_code} $f\n" "https://purge.jsdelivr.net/gh/${{ github.repository }}@main/$f" || true
-          done
+          echo "$FILES" | grep -E '^(scenes|scenedata)/' | head -400 | tr '\n' '\0' | xargs -0 -r -P 6 -I{} \
+            curl -s -o /dev/null -m 20 -w "%{http_code} {}\n" "https://purge.jsdelivr.net/gh/${{ github.repository }}@main/{}" || true
