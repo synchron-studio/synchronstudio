@@ -5,7 +5,7 @@
    Modus B: Realtime (eigene Videos ohne Timings)
    ═══════════════════════════════════════════════════════════════ */
 
-const APP_VERSION = "9.36.0";
+const APP_VERSION = "9.36.1";
 
 // Letzte Fehler & Warnungen für „🐞 Problem melden“ mitschreiben — bleibt nur im Speicher
 // dieses Browsers, verschickt wird nichts automatisch.
@@ -84,6 +84,7 @@ const OVERSIZE_MP4 = new Set([
   "scenes/attack_on_titan_hear_me_subjects_of_ymir.mp4", // 63.0 MB (automatisch importiert)
   "scenes/attack_on_titan_declaration_of_war.mp4", // 66.8 MB (automatisch importiert)
   "scenes/a_silent_voice_amusement_park.mp4", // 76.8 MB (automatisch importiert)
+  "scenes/konosuba_please_identify_yourself_master.mp4", // 55.8 MB (automatisch importiert)
 ]);
 function useCdnAssets() {
   try { return /\.github\.io$/i.test(location.hostname); } catch { return false; }
@@ -868,6 +869,11 @@ document.body.insertAdjacentHTML("beforeend",
    </div>`);
 
 const PATCH_NOTES = [
+  { v: "9.36.1", items: [
+    "🎬 Neue Szene: Konosuba Please Identify Yourself Master (FIXED))"
+  ], itemsEn: [
+    "🎬 New scene: Konosuba Please Identify Yourself Master (FIXED))"
+  ]},
   { v: "9.36.0", items: [
     "📦 Eigene Packs funktionieren jetzt richtig: .ogv-Videos werden beim Laden automatisch umgewandelt (vorher blieb das Bild in Chrome und Safari schwarz)",
     "🎬 Szenen aus unserem Editor („Export Scene“) kann man jetzt direkt als Pack spielen, ohne sie hochzuladen",
@@ -2760,6 +2766,12 @@ const AVATAR_CHARS = [
   { img: "scenes/a_silent_voice_amusement_park/satoshi.png", label: "Satoshi · A Silent Voice — Amusement Park" },
   { img: "scenes/a_silent_voice_amusement_park/naoka.png", label: "Naoka · A Silent Voice — Amusement Park" },
   { img: "scenes/a_silent_voice_amusement_park/kazuki.png", label: "Kazuki · A Silent Voice — Amusement Park" },
+  { img: "scenes/konosuba_please_identify_yourself_master/darkness.png", label: "Darkness · Konosuba Please Identify Yourself Master (FIXED))" },
+  { img: "scenes/konosuba_please_identify_yourself_master/kazuma.png", label: "Kazuma · Konosuba Please Identify Yourself Master (FIXED))" },
+  { img: "scenes/konosuba_please_identify_yourself_master/megumin.png", label: "Megumin · Konosuba Please Identify Yourself Master (FIXED))" },
+  { img: "scenes/konosuba_please_identify_yourself_master/aqua.png", label: "Aqua · Konosuba Please Identify Yourself Master (FIXED))" },
+  { img: "scenes/konosuba_please_identify_yourself_master/robot.png", label: "Robot · Konosuba Please Identify Yourself Master (FIXED))" },
+  { img: "scenes/konosuba_please_identify_yourself_master/creator.png", label: "Creator · Konosuba Please Identify Yourself Master (FIXED))" },
 ];
 // ── Schwebende Hintergrund-Punkte: Mix aus Farbverlauf-Kreisen und ganz dezenten Charakterbildern aus unseren Szenen ──
 (function buildFloaties() {
