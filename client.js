@@ -5,7 +5,7 @@
    Modus B: Realtime (eigene Videos ohne Timings)
    ═══════════════════════════════════════════════════════════════ */
 
-const APP_VERSION = "9.36.2";
+const APP_VERSION = "9.36.3";
 
 // Letzte Fehler & Warnungen für „🐞 Problem melden“ mitschreiben — bleibt nur im Speicher
 // dieses Browsers, verschickt wird nichts automatisch.
@@ -870,15 +870,20 @@ document.body.insertAdjacentHTML("beforeend",
    </div>`);
 
 const PATCH_NOTES = [
-  { v: "9.36.2", items: [
-    "🎬 Neue Szene: kayuma"
+  { v: "9.36.3", items: [
+    "🎬 Die beiden neuen KonoSuba-Szenen: passende Charakterbilder und bessere Übersetzungen"
   ], itemsEn: [
-    "🎬 New scene: kayuma"
+    "🎬 The two new KonoSuba scenes: fitting character pictures and better translations"
+  ]},
+  { v: "9.36.2", items: [
+    "🎬 Neue Szene: KonoSuba — Stall & Riesenkröten (Deutsch)"
+  ], itemsEn: [
+    "🎬 New scene: KonoSuba — Stall & Riesenkröten (Deutsch)"
   ]},
   { v: "9.36.1", items: [
-    "🎬 Neue Szene: Konosuba Please Identify Yourself Master (FIXED))"
+    "🎬 Neue Szene: KonoSuba — Please Identify Yourself, Master"
   ], itemsEn: [
-    "🎬 New scene: Konosuba Please Identify Yourself Master (FIXED))"
+    "🎬 New scene: KonoSuba — Please Identify Yourself, Master"
   ]},
   { v: "9.36.0", items: [
     "📦 Eigene Packs funktionieren jetzt richtig: .ogv-Videos werden beim Laden automatisch umgewandelt (vorher blieb das Bild in Chrome und Safari schwarz)",
@@ -2772,14 +2777,14 @@ const AVATAR_CHARS = [
   { img: "scenes/a_silent_voice_amusement_park/satoshi.png", label: "Satoshi · A Silent Voice — Amusement Park" },
   { img: "scenes/a_silent_voice_amusement_park/naoka.png", label: "Naoka · A Silent Voice — Amusement Park" },
   { img: "scenes/a_silent_voice_amusement_park/kazuki.png", label: "Kazuki · A Silent Voice — Amusement Park" },
-  { img: "scenes/konosuba_please_identify_yourself_master/darkness.png", label: "Darkness · Konosuba Please Identify Yourself Master (FIXED))" },
-  { img: "scenes/konosuba_please_identify_yourself_master/kazuma.png", label: "Kazuma · Konosuba Please Identify Yourself Master (FIXED))" },
-  { img: "scenes/konosuba_please_identify_yourself_master/megumin.png", label: "Megumin · Konosuba Please Identify Yourself Master (FIXED))" },
-  { img: "scenes/konosuba_please_identify_yourself_master/aqua.png", label: "Aqua · Konosuba Please Identify Yourself Master (FIXED))" },
-  { img: "scenes/konosuba_please_identify_yourself_master/robot.png", label: "Robot · Konosuba Please Identify Yourself Master (FIXED))" },
-  { img: "scenes/konosuba_please_identify_yourself_master/creator.png", label: "Creator · Konosuba Please Identify Yourself Master (FIXED))" },
-  { img: "scenes/kayuma/kazuma.png", label: "Kazuma · kayuma" },
-  { img: "scenes/kayuma/aqua.png", label: "Aqua · kayuma" },
+  { img: "scenes/konosuba_please_identify_yourself_master/darkness.png", label: "Darkness · KonoSuba — Please Identify Yourself, Master" },
+  { img: "scenes/konosuba_please_identify_yourself_master/kazuma.png", label: "Kazuma · KonoSuba — Please Identify Yourself, Master" },
+  { img: "scenes/konosuba_please_identify_yourself_master/megumin.png", label: "Megumin · KonoSuba — Please Identify Yourself, Master" },
+  { img: "scenes/konosuba_please_identify_yourself_master/aqua.png", label: "Aqua · KonoSuba — Please Identify Yourself, Master" },
+  { img: "scenes/konosuba_please_identify_yourself_master/robot.png", label: "Robot · KonoSuba — Please Identify Yourself, Master" },
+  { img: "scenes/konosuba_please_identify_yourself_master/creator.png", label: "Creator · KonoSuba — Please Identify Yourself, Master" },
+  { img: "scenes/kayuma/kazuma.png", label: "Kazuma · KonoSuba — Stall & Riesenkröten (Deutsch)" },
+  { img: "scenes/kayuma/aqua.png", label: "Aqua · KonoSuba — Stall & Riesenkröten (Deutsch)" },
 ];
 // ── Schwebende Hintergrund-Punkte: Mix aus Farbverlauf-Kreisen und ganz dezenten Charakterbildern aus unseren Szenen ──
 (function buildFloaties() {
