@@ -44,11 +44,34 @@ const ARCHIVE_TOOLS = (zipFile, dir) => [
   ['unar', ['-q', '-f', '-o', dir, zipFile]],
 ];
 /** Mit welcher Datei fängt ein (ggf. mehrteiliges) Archiv an? Nur die wird entpackt, 7z holt die Teile dazu. */
-function isFirstArchive(n) {
+function isFirstArchive(n, dir) {
   let m;
-  if ((m = /part0*(\d+)\.rar$/i.exec(n))) return +m[1] === 1;          // auch „…minutespart1.rar“
+  if ((m = /part0*(\d+)\.rar$/i.exec(n))) return +m[1] === 1 || !isRarVolume(path.join(dir, n));          // auch „…minutespart1.rar“
   if ((m = /\.(zip|rar|7z)\.(\d{2,3})$/i.exec(n))) return +m[2] === 1;
   return /\.(zip|rar|7z)$/i.test(n);
+}
+
+/** „Szene part2.rar“ kann das zweite Stück eines geteilten Archivs sein — oder einfach die zweite Szene. Das steht im Kopf der Datei. */
+function isRarVolume(file) {
+  const b = Buffer.alloc(64), fd = fs.openSync(file, 'r');
+  try { fs.readSync(fd, b, 0, 64, 0); } finally { fs.closeSync(fd); }
+  const sig = b.toString('hex', 0, 8);
+  if (sig.startsWith('526172211a0700')) return !!(b.readUInt16LE(10) & 1);   // RAR 4
+  if (sig !== '526172211a070100') return true;                              // unbekannt: der Dateiname entscheidet
+  let p = 12;                                                               // RAR 5: nach der Prüfsumme Größe, Art, Flags, (Länge des Zusatzes), Archiv-Flags
+  const num = () => { let v = 0, s = 0, c; do { c = b[p++]; v |= (c & 127) << s; s += 7; } while (c & 128 && s < 28); return v; };
+  num();
+  if (num() !== 1) return true;
+  if (num() & 1) num();
+  return !!(num() & 1);
+}
+
+/** Alle Dateien desselben Archivs: x.part1.rar + x.part2.rar, x.zip.001 + x.zip.002, x.zip + x.z01, x.rar + x.r00 … */
+function archiveParts(zip) {
+  const stem = (n) => n.toLowerCase().replace(/part0*\d+\.rar$/, 'part.rar').replace(/\.(zip|rar|7z)\.\d{2,3}$/, '.$1.teile').replace(/\.z\d\d$/, '.zip').replace(/\.r\d\d$/, '.rar');
+  const dir = path.dirname(zip), own = f => /part0*\d+\.rar$/i.test(f) && !isRarVolume(f);
+  if (own(zip)) return [zip];
+  return fs.readdirSync(dir).filter(n => ARCHIVE_RE.test(n) && stem(n) === stem(path.basename(zip))).map(n => path.join(dir, n)).filter(f => !own(f));
 }
 
 function extract(zipFile) {
@@ -198,6 +221,8 @@ function validate(dir, opts = {}) {
   // in H.264 umwandeln, Qualität so hoch, dass man praktisch keinen Unterschied sieht (CRF 18).
   // Auch nötig, wenn die Datei für GitHub zu groß ist; dann Schritt für Schritt etwas kleiner.
   const vcodec = probeVideoCodec(videoPath);
+  // Vorher kam auch ein kaputtes Video ins Spiel — die Szene ließ sich dort dann nicht laden
+  if (!vcodec && (has('ffprobe') || has('ffmpeg'))) throw new ImportError(`Das Video ${video} im ZIP lässt sich nicht lesen (beschädigt oder gar kein Video). Bitte die Szene im Editor nochmal exportieren.`);
   if ((vcodec && !isBrowserH264(videoPath)) || videoBytes > MAX_FILE_BYTES) {
     if (!has('ffmpeg')) throw new ImportError(`Das Video (${vcodec || '?'}, ${(videoBytes / 1048576).toFixed(0)} MB) müsste umgewandelt werden, aber ffmpeg fehlt.`);
     const tmpV = fs.mkdtempSync(path.join(os.tmpdir(), 'ss-vid-'));
@@ -296,6 +321,11 @@ function upsertScene(scene) {
   const list = JSON.parse(text);
   const old = list.find(s => s && s.id === scene.id);
   const exists = !!old;
+  // Ersetzt durch eine kürzere Fassung: Zeilen, die niemand mehr benutzt, nicht liegen lassen (Bilder bleiben, die kann jemand als Profilbild haben)
+  if (old) {
+    const used = new Set([scene, ...list.filter(s => s && s !== old)].flatMap(s => (s.lines || []).map(l => l.orig)));
+    for (const l of old.lines || []) if (typeof l.orig === 'string' && !used.has(l.orig) && inside(path.join(ROOT, 'scenes', scene.id), path.join(ROOT, l.orig))) fs.rmSync(path.join(ROOT, l.orig), { force: true });
+  }
   scene.imported = true;
   scene.catalogChange = exists ? 'updated' : 'new';
   scene.catalogChangedAt = today();
@@ -505,7 +535,7 @@ function convertChoicerPack(dir, takenIds, forceId, fallbackTitle) {
   const videoHasAudio = (() => { try { cp.execFileSync('ffmpeg', ['-hide_banner', '-i', videoSrc], { stdio: 'pipe' }); } catch (e) { return /Audio:/.test(String(e.stderr || '')); } return false; })();
   for (const m of metas) { const d = m.audio ? probeDuration(path.join(dir, m.audio)) : null; m.dur = d && d > 0.2 ? d : null; }
 
-  const segs = splitSegments(metas, videoDur);
+  const segs = splitSegments(metas, videoDur), faces = new Map();   // Rollenbilder gelten für alle Teile gemeinsam
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'ss-cv-'));
   const results = segs.map(([a, b], k) => {
     const part = segs.length > 1 ? { k: k + 1, n: segs.length } : null;
@@ -513,7 +543,7 @@ function convertChoicerPack(dir, takenIds, forceId, fallbackTitle) {
     const pid = part ? `${id.slice(0, 50)}_teil${part.k}` : id;
     const pTitle = part ? `${rawTitle} — Teil ${part.k}/${part.n}` : rawTitle;
     const r = buildCvScene({ dir, metas: segMetas, allMetas: metas, a, b, id: pid, rawTitle: pTitle, avatarDir: part ? id : pid,
-      videoSrc, backingName, videoHasAudio, out: fs.mkdtempSync(path.join(out, 'p')), long: !!part });
+      videoSrc, backingName, videoHasAudio, faces, out: fs.mkdtempSync(path.join(out, 'p')), long: !!part });
     if (part && part.k === 1) r.notes.push(`Das Pack ist ${Math.round(videoDur / 60)} Minuten lang — aufgeteilt in ${part.n} Szenen à ca. ${Math.round(videoDur / part.n / 60)} Minuten (geschnitten in Sprechpausen), damit die Qualität gut bleibt und GitHub die Videos annimmt.`);
     r.cleanup = out;
     return r;
@@ -563,7 +593,19 @@ function jumpsCleanly(file) {
   for (let i = raw.indexOf('\0\0\x01', 0, 'latin1'); i >= 0; i = raw.indexOf('\0\0\x01', i + 3, 'latin1')) if ((raw[i + 3] & 31) === 5) idr++;
   return idr >= keys;
 }
-function buildCvScene({ dir, metas, allMetas, a, b, id, rawTitle, avatarDir, videoSrc, backingName, videoHasAudio, out, long }) {
+/** Winziges Graubild (16 × 16) zum Vergleichen — null, wenn sich das Bild nicht lesen lässt. */
+function tinyGray(file) {
+  const r = cp.spawnSync('ffmpeg', ['-v', 'error', '-i', file, '-vf', 'scale=16:16,format=gray', '-frames:v', '1', '-f', 'rawvideo', '-'], { maxBuffer: 1 << 20 });
+  return r.stdout && r.stdout.length === 256 ? r.stdout : null;
+}
+/** Taugt es als Rollenbild? Nicht, wenn es (fast) einfarbig ist — schwarz, Überblendung — oder so aussieht wie das einer anderen Rolle. */
+function goodFace(gray, others) {
+  if (!gray) return false;
+  const mean = gray.reduce((a, b) => a + b, 0) / 256;
+  if (Math.sqrt(gray.reduce((a, b) => a + (b - mean) ** 2, 0) / 256) < 10) return false;
+  return !others.some(o => o.reduce((a, b, i) => a + Math.abs(b - gray[i]), 0) / 256 < 4);
+}
+function buildCvScene({ dir, metas, allMetas, a, b, id, rawTitle, avatarDir, videoSrc, backingName, videoHasAudio, faces, out, long }) {
   const notes = [];
   const len = b - a;
   const files = new Map();
@@ -624,20 +666,27 @@ function buildCvScene({ dir, metas, allMetas, a, b, id, rawTitle, avatarDir, vid
 
   // Figurenbilder: 160 × 160 px, die Mitte wie im Spiel (bei Teilen gemeinsam genutzt). Zu Beginn der ersten Zeile ist die
   // Figur oft noch gar nicht zu sehen → das Bild der längsten Zeile nehmen, in der sie allein spricht
-  const bildFuer = (name) => [...metas, ...allMetas].filter(x => x.image && x.chars[0] === name)
-    .sort((p, q) => (p.chars.length - q.chars.length) || ((q.dur || 0) - (p.dur || 0)))[0];
-  const avatars = {};
+  // — und das der nächsten, wenn darauf nichts zu erkennen ist oder dasselbe wie bei einer anderen Figur
+  const bilderFuer = (name) => [...new Set([...metas, ...allMetas].filter(x => x.image && x.chars[0] === name)
+    .sort((p, q) => (p.chars.length - q.chars.length) || ((q.dur || 0) - (p.dur || 0))).map(x => x.image))].slice(0, 6);
+  const avatars = {}, check = [];
   for (const r of roles) {
-    const m = bildFuer(r.name);
-    if (!m) continue;
+    const known = faces.get(r.name);   // aus einem früheren Teil
+    if (known) { files.set(known.rel, known.dst); avatars[r.id] = known.rel; continue; }
+    const images = bilderFuer(r.name);
+    if (!images.length) continue;
     // 日本, Иван … ergeben alle „szene“, und Müller/Muller dasselbe Kürzel: ohne Zusatz teilten sich diese Figuren ein Bild
     const slug = slugify(r.name, 30);
     const clash = slug === 'szene' || allMetas.some(x => x.chars.some(n => n !== r.name && slugify(n, 30) === slug));
     const rel = `scenes/${avatarDir}/${slug}${clash ? '_' + require('node:crypto').createHash('sha1').update(r.name).digest('hex').slice(0, 6) : ''}.png`;
     const dst = path.join(out, `avatar_${r.id}.png`);
-    try { ffmpegRun(['-i', path.join(dir, m.image), '-vf', "crop='min(iw,ih)':'min(iw,ih)',scale=160:160", '-frames:v', '1', dst], `Bild ${m.image}`); files.set(rel, dst); avatars[r.id] = rel; }
-    catch { notes.push(`Bild für ${r.name} konnte nicht umgewandelt werden — Platzhalter wird angezeigt.`); }
+    const make = (image) => { try { ffmpegRun(['-i', path.join(dir, image), '-vf', "crop='min(iw,ih)':'min(iw,ih)',scale=160:160", '-frames:v', '1', dst], `Bild ${image}`); return true; } catch { return false; } };
+    const good = images.find(image => make(image) && goodFace(tinyGray(dst), [...faces.values()].map(f => f.gray)));
+    if (!good && !images.some(make)) { notes.push(`Bild für ${r.name} konnte nicht umgewandelt werden — Platzhalter wird angezeigt.`); continue; }
+    if (!good) check.push(r.name);
+    faces.set(r.name, { rel, dst, gray: tinyGray(dst) || Buffer.alloc(256) }); files.set(rel, dst); avatars[r.id] = rel;
   }
+  if (check.length) notes.push(`Bitte die Bilder dieser Rollen ansehen (dunkel oder gleich wie bei einer anderen Figur): ${check.join(', ')}`);
 
   // Zeilen: Original-Ton als Mono-MP3, Ende = Start + Länge des Tons
   let noAudio = 0, fxLines = 0;
@@ -871,7 +920,7 @@ function fetchLinks(failed, summary) {
           try { curl(['-o', path.join(dlDir, safe), f._sDownloadUrl]); }
           catch (e) { throw new ImportError(`Download von ${f._sFile} (${((f._nFilesize || 0) / 1048576).toFixed(0)} MB) fehlgeschlagen: ${String(e.stderr || e.message).trim().split('\n').pop().slice(0, 200)}`); }
         }
-        const firsts = fs.readdirSync(dlDir).filter(isFirstArchive).map(n => path.join(dlDir, n));
+        const firsts = fs.readdirSync(dlDir).filter(n => isFirstArchive(n, dlDir)).map(n => path.join(dlDir, n));
         if (!firsts.length) throw new ImportError('Heruntergeladen, aber kein Anfang eines Archivs gefunden (Teil 1 fehlt?).');
         return { dlDir, firsts };
       } });
@@ -960,7 +1009,7 @@ function main() {
   const summary = ['## 🎬 Szenen-Import', ''];
   const gbInfo = [];
   const zips = args.length ? args.map(a => ({ zip: path.resolve(a), name: path.basename(a) }))
-    : [...(fs.existsSync(IMPORT_DIR) ? fs.readdirSync(IMPORT_DIR).filter(isFirstArchive).map(n => ({ zip: path.join(IMPORT_DIR, n), name: n })) : []),
+    : [...(fs.existsSync(IMPORT_DIR) ? fs.readdirSync(IMPORT_DIR).filter(n => isFirstArchive(n, IMPORT_DIR)).map(n => ({ zip: path.join(IMPORT_DIR, n), name: n })) : []),
       ...fetchLinks(preFailed, gbInfo)];
   if (gbInfo.length) summary.push('### 📥 GameBanana', '', ...gbInfo, '');
   if (!zips.length && !preFailed.length) {
@@ -999,6 +1048,10 @@ function main() {
             cleanup = results[0] && results[0].cleanup;
             for (const r of results) checkIdFree(r.scene);   // erst alle Teile prüfen, dann einbauen
             for (const r of results) install(zip, packName, r);
+            // Lange Packs werden geteilt: Hat die neue Fassung weniger Teile, stehen die übrigen der alten noch im Spiel
+            const base = results[0].scene.id.replace(/_teil\d+$/, ''), now = new Set(results.map(r => r.scene.id));
+            const rest = [...taken.keys()].filter(x => !now.has(x) && x.replace(/_teil\d+$/, '') === base && (x !== base || taken.get(x) === 'imported'));
+            if (rest.length) results[0].notes.push(`Von einer früheren Fassung stehen noch Szenen im Spiel, die jetzt überflüssig sein könnten: ${rest.join(', ')}`);
           } else install(zip, packName, validate(dir, opts));
         } catch (e) {
           const msg = e instanceof ImportError ? e.message : ('Unerwarteter Fehler: ' + (e && e.message || e));
@@ -1059,7 +1112,7 @@ function main() {
       cp.execFileSync(process.execPath, [path.join(ROOT, 'tools', 'sync-scene-index.cjs')], { cwd: ROOT, stdio: 'inherit' });
       v = bumpVersion(rest);
     }
-    for (const x of imported) if (inside(IMPORT_DIR, x.zip)) fs.rmSync(x.zip, { force: true });
+    for (const z of new Set(imported.map(x => x.zip))) if (inside(IMPORT_DIR, z)) for (const p of archiveParts(z)) fs.rmSync(p, { force: true });   // ein Archiv kann mehrere Szenen enthalten
     summary.push(`### ✅ Eingebaut (Version ${v})`, '');
     for (const x of imported) {
       summary.push(`- **${plainTitle(x.title)}** (\`${x.id}\`) — ${x.updated ? 'aktualisiert' : 'neu'}, ${x.roles} ${x.roles === 1 ? "Rolle" : "Rollen"}, ${x.lines} Zeilen, Video ${x.mb.toFixed(1)} MB`);
@@ -1072,7 +1125,7 @@ function main() {
     summary.push('### ❌ Nicht eingebaut', '');
     for (const f of failed) {
       const local = f.zip && inside(IMPORT_DIR, f.zip) && fs.existsSync(f.zip);
-      if (local) fs.renameSync(f.zip, path.join(FAILED_DIR, path.basename(f.zip)));
+      if (local) for (const p of archiveParts(f.zip)) fs.renameSync(p, path.join(FAILED_DIR, path.basename(p)));
       if (local || !f.zip || f.downloaded || f.partOf) {
         fs.writeFileSync(path.join(FAILED_DIR, f.name.replace(ARCHIVE_RE, '').replace(/[^\w.\-() ]+/g, '_').slice(0, 120) + ' - FEHLER.txt'),
           `Diese Szene wurde NICHT eingebaut.\n\nGrund:\n${f.msg}\n\nNach dem Beheben das ZIP (bzw. den Link in _import/links.txt) einfach nochmal hochladen.\n`);

@@ -10,10 +10,14 @@ export function toggleSpeaker(current: string[], name: string, addToOthers = fal
   return addToOthers ? [...current, name] : [name];
 }
 
+/** Zeile ohne eigenes Bild: sie zeigt das ihrer Figur. Ein altes Zeilenbild gewann sonst — im Pack ist das Bild der längsten Zeile das Gesicht der Figur. */
+export const NO_LINE_PICTURE = { imageUrl: undefined, originalImageFilename: undefined, capturedAtTime: undefined };
+
 /** Vom Editor selbst vergebener Bildname (figur.png, figur_avatar.png, figur_frame_3.png)? Dazu gibt es keine Datei des Nutzers. */
 export function isAutoImageName(filename: string, clip: TimelineClip, characters: Character[]): boolean {
   const base = (filename.split(/[/\\]/).pop() || '').replace(/\.[a-z0-9]+$/i, '').toLowerCase();
-  if (base === 'default' || base.endsWith('_avatar')) return true;
+  // „_frame_1“: Standbild einer Figur ohne lateinische Buchstaben · in fremden Packs heißt das Figurenbild wie eine Zeile („001_Goku.png“)
+  if (base === 'default' || base.endsWith('_avatar') || /^_frame_\d+$/.test(base) || characters.some((c) => c.avatarFilename === filename)) return true;
   const names = [...(clip.dubCharacters || []), ...characters.map((c) => c.name)];
   return names.some((n) => {
     const raw = n.toLowerCase().replace(/[^a-z0-9]+/g, '_');

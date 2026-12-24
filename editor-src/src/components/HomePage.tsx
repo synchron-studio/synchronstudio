@@ -88,7 +88,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                     <Clock className="w-3 h-3" /> Active Session
                   </span>
                   <span className="text-xs text-zinc-400">
-                    Last saved {new Date(currentActiveProject.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    {currentActiveProject.updatedAt ? `Last saved ${new Date(currentActiveProject.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : 'Not saved yet'}
                   </span>
                 </div>
                 <h2 className="text-lg font-bold text-zinc-100">{currentActiveProject.title || 'Untitled Project'}</h2>
@@ -222,7 +222,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                 <Clock className="w-4 h-4 text-amber-400" />
                 Recent Works & Projects
               </h2>
-              <p className="text-xs text-zinc-400">Your 10 latest projects, stored in this browser. Export a draft or scene to keep more.</p>
+              <p className="text-xs text-zinc-400">Your 10 latest projects, stored in this browser. Use “Export Scene” to keep more.</p>
             </div>
 
             {projectsList.length > 0 && (

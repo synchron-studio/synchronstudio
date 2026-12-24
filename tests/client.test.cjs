@@ -1304,7 +1304,7 @@ test('numbers and roles sent by other players never reach the page as HTML', t =
   const evil = '<img src=x onerror=alert(1)>';
   w.say({ t: 'progress', done: evil, total: 1 }, 'p1');
   assert.equal(w.p1().done, 0); assert.equal(w.p1().total, 1);
-  w.say({ t: 'progress', done: 3, total: 7 }, 'p1'); assert.match(w.list(), /3\/7 Lines/);
+  w.say({ t: 'progress', done: 3, total: 7 }, 'p1'); assert.match(w.list(), /3\/7 lines/);
   w.p1().done = evil; w.p1().total = evil;                         // so käme es von einem manipulierten Host
   assert.doesNotMatch(w.list(), /<img src=.?x/);
   w.cb([['p1', evil]]); w.mg('rx', [['p1', evil]]); w.duel({ winner: 'a', aName: 'A', bName: 'B', tally: { a: evil, b: evil } });
@@ -2107,4 +2107,391 @@ test('the result of a duel or team battle is scrolled into view: the host sees t
       showTeamResult({ avgA: 4, avgB: 3, winner: 'a', a: teamInfo.a, b: teamInfo.b, namesA: 'A', namesB: 'B' }); return [duell, z, $('btn-duel-back').style.display === 'none']; };`);
   assert.deepEqual([...w.ziel(true)], ['btn-duel-back', 'btn-duel-back', false]);
   assert.deepEqual([...w.ziel(false)], ['duel-result', 'duel-result', true]);
+});
+test('the other players only ever get a fingerprint of the secret keys', t => {
+  const mail = {};
+  const h = app(t, `const echt = broadcast;` + ROOM + `window.go_ = () => { room(4); broadcast = echt; logicalHostKey = 'k-p1'; show('scr-lobby');
+      players.slice(1).forEach(p => conns.set(p.id, { peer: p.id, open: true, send: m => window.post(p.id, m) })); };
+    window.stand = () => flushStateBroadcast(); window.geben = id => commitLogicalHost('k-' + id, 'X'); window.abdruck = schluesselAbdruck; window.sha = sha256;
+    window.runde = () => { match.mode = 'free'; match.rounds = 3; match.round = 1; nextRoundArmed = true; return advanceMatch(); };
+    window.back = () => { show('scr-booth'); handleMsg({ t: 'hello', key: 'k-p2', name: 'Name2', wiederkehr: true }, { peer: 'neu2', open: true, close() {}, send: m => window.post('neu2', m) }); };`,
+    x => { x.post = (id, m) => (mail[id] ||= []).push(JSON.stringify(m)); });
+  for (const s of ['', 'abc', 'ä€😀', 'x'.repeat(55), 'x'.repeat(56), 'x'.repeat(64), 'k2j3h4-mb8x9z'.repeat(20)])
+    assert.equal(h.sha(s), require('node:crypto').createHash('sha256').update(s, 'utf8').digest('hex'));
+  h.go_(); h.stand(); h.geben('p3'); h.geben('p0'); h.geben('p1'); h.runde(); h.back(); h.stand();
+  const alles = Object.values(mail).flat().join('\n');
+  for (const typ of ['state', 'hostHandoff', 'nextRound', 'rejoined']) assert.ok(alles.includes(`"t":"${typ}"`), 'sent: ' + typ);
+  assert.ok(!alles.includes('"k-p0"') && !alles.includes('"k-p2"'), 'no secret of anybody else is sent');
+  for (const [id, post] of Object.entries(mail)) for (const m of post) for (const [, key] of m.matchAll(/"(k-p\d)"/g))
+    assert.equal(key, 'k-' + id, 'only the leading player gets the own key: ' + m.slice(0, 200));
+  assert.ok(mail.p1.some(m => m.includes('"logicalHostKey":"k-p1"')), 'a tab with the previous version recognises itself as host');
+  assert.ok(mail.p3.some(m => m.includes(h.abdruck('k-p1'))), 'the others know who leads');
+});
+test('a guest recognises the host role by fingerprint, by the own key and from a host with the previous version', t => {
+  const g = app(t, ROOM + `window.go_ = () => { room(3, { isHost: false, me: 'p1' }); show('scr-lobby'); }; window.lead = () => iAmLogicalHost(); window.abdruck = schluesselAbdruck;
+    window.names = () => players.map(p => p.name).join('|');`);
+  g.go_();
+  const leute = f => [0, 1, 2].map(i => ({ id: 'p' + i, key: f('k-p' + i), name: 'Name' + i, role: i + 1 })), klar = x => x;
+  const stand = (f, wer) => { g.say({ t: 'state', now: Date.now(), players: leute(f), logicalHostKey: wer }); return g.lead(); };
+  assert.equal(stand(g.abdruck, 'k-p1'), true); assert.equal(stand(g.abdruck, g.abdruck('k-p2')), false);
+  assert.equal(stand(g.abdruck, g.abdruck('k-p1')), true); assert.equal(stand(g.abdruck, g.abdruck('k-p0')), false);
+  assert.equal(stand(klar, 'k-p1'), true, 'room owner still on the previous version'); assert.equal(stand(klar, 'k-p0'), false);
+  stand(g.abdruck, g.abdruck('k-p0'));
+  g.say({ t: 'hostHandoff', newKey: 'k-p1', newName: 'Name1' }); assert.equal(g.lead(), true); assert.match(g.names(), /^Name0\|Name1 \(Host\)\|Name2$/);
+  g.say({ t: 'hostHandoff', newKey: g.abdruck('k-p2'), newName: 'Name2' }); assert.equal(g.lead(), false); assert.match(g.names(), /^Name0\|Name1\|Name2 \(Host\)$/);
+});
+test('cancelling the very first take of a line keeps the button at "Record"', async t => {
+  const w = app(t, ROOM + `window.go_ = (take, abbruch) => { room(1); show('scr-booth'); myLines = scene.lines.map((l, i) => ({ ...l, idx: i })); curLine = 0; takes = take ? { 0: new ArrayBuffer(8) } : {};
+      recording = true; recAbortOuttake = abbruch; stopLineRec(); const text = $('btn-line-rec').textContent;
+      outtakeBufOk = () => true; pushLocalOuttake = () => {}; onLineRecorded(new ArrayBuffer(8), myLines[0], { aborted: false }, recRun); return [text, $('booth-status').textContent]; }; window.lang = l => setLang(l);`);
+  w.lang('de');
+  assert.deepEqual([...w.go_(false, true)], ['⏺ Aufnehmen', 'Outtake gespeichert — bereit für den nächsten Versuch.']);
+  assert.deepEqual([...w.go_(true, true)], ['⏺ Nochmal', 'Outtake gespeichert — alter Take bleibt. Nochmal oder weiter.']);
+  assert.equal(w.go_(false, false)[0], '⏺ Nochmal');
+});
+test('the sound export of a very long scene needs less memory on a phone', async t => {
+  const messen = async (agent, ende) => { const w = app(t, ROOM + `window.go_ = ende => { room(1); scene.lines = [{ t: 0, end: ende, chars: [1], text: 'x' }]; mixItems = []; return exportAudioFast(); };`, x => {
+      if (agent) Object.defineProperty(x.navigator, 'userAgent', { value: agent, configurable: true });
+      x.args = []; x.OfflineAudioContext = function (ch, len, rate) { x.args.push([rate, Math.round(len / rate)]); throw new Error('nicht unterstützt'); }; x.console.error = () => {}; });
+    await w.go_(ende); return JSON.stringify(w.args); };
+  const iPhone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1';
+  assert.equal(await messen(iPhone, 100), '[[44100,102],[44100,102]]');
+  assert.equal(await messen(iPhone, 400), '[[32000,402],[44100,402]]');
+  assert.equal(await messen(iPhone, 1400), '[[24000,1402],[44100,1402]]', 'falls back when the browser refuses the low rate');
+  assert.equal(await messen(null, 1400), '[[44100,1402],[44100,1402]]', 'computers keep the full quality');
+});
+test('recording works right after "Next", while a double tap on "Stop" still does not start a new take', async t => {
+  const w = app(t, ROOM + `window.go_ = () => { room(1); scene.lines = [0, 1].map(i => ({ t: i, end: i + 1, chars: [1], text: 'x' })); show('scr-booth'); myLines = scene.lines.map((l, i) => ({ ...l, idx: i })); curLine = 0;
+      takes = { 0: new ArrayBuffer(8) }; window.starts = 0; ensureMic = async () => { window.starts++; return false; }; recStopT = performance.now(); };
+    window.rec = () => $('btn-line-rec').onclick(); window.next = () => $('btn-line-next').onclick(); window.zeile = () => curLine;`, x => { x.console.error = () => {}; });
+  w.go_(); await w.rec(); assert.equal(w.starts, 0);
+  w.next(); assert.equal(w.zeile(), 1);
+  await w.rec(); assert.equal(w.starts, 1);
+});
+const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1';
+const CHROME = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
+const agent = (x, ua) => Object.defineProperty(x.navigator, 'userAgent', { value: ua, configurable: true });
+test('microphone: a device that older versions stored on their own is forgotten in Safari and Firefox, an own choice stays', t => {
+  const gemerkt = (ua, own) => app(t, `window.id = () => micSettings.deviceId;`, x => { agent(x, ua); x.localStorage.setItem('ss_mic', JSON.stringify({ deviceId: 'mikro1', own })); }).id();
+  assert.equal(gemerkt(IPHONE), null); assert.equal(gemerkt(IPHONE, true), 'mikro1'); assert.equal(gemerkt(CHROME), 'mikro1');
+});
+test('microphone: answering the question of the last room opens it for the new room, the test cannot be skipped, the dot fits the device', async t => {
+  const w = app(t, ROOM + `window.fragen = 0; const s = { stopped: false }; const track = { readyState: 'live', addEventListener() {}, getSettings: () => ({}), stop() { s.stopped = true; } }; s.getTracks = s.getAudioTracks = () => [track];
+    getMicStream = () => { window.fragen++; return new Promise(r => { window.erlauben = () => r(s); }); };
+    recDest = {}; micHP = { frequency: {}, connect() {} }; micGain = { gain: {} }; startGateLoop = () => {}; AudioContext.prototype.createMediaStreamSource = () => ({ connect() {}, disconnect() {} });
+    window.frag = () => buildMic(); window.anzeige = () => initMicAnzeige(true); window.raus = () => releaseMic(); window.offen = () => micStream === s && !s.stopped;
+    window.karte = () => { room(1); return playerCard(players[0]).includes('mic-live-dot'); };
+    window.test_ = v => { micTestBusy = v; };`);
+  const eins = w.frag().catch(() => {}); await delay(5); w.raus(); const zwei = w.frag(); w.erlauben(); await zwei; await eins;
+  assert.equal(w.offen(), true); assert.equal(w.fragen, 1);
+  w.test_(true); await w.anzeige(); assert.equal(w.document.getElementById('btn-mic-done').disabled, true); w.test_(false); await w.anzeige(); assert.equal(w.document.getElementById('btn-mic-done').disabled, false);
+  assert.equal(w.karte(), true); w.raus(); assert.equal(w.karte(), true, 'computer');
+  assert.equal(app(t, ROOM + `window.karte = () => { room(1); return playerCard(players[0]).includes('mic-live-dot'); };`, x => agent(x, IPHONE)).karte(), false, 'phone with a closed microphone');
+});
+test('iPhone: the end of a microphone check does not close the microphone under a running recording', t => {
+  const w = app(t, `window.go_ = hold => { let zu = false; micStream = { getTracks: () => [{ stop() { zu = true; } }] }; rtMicHold = hold; startGateLoop = () => {}; parkMic(); return zu; };`, x => agent(x, IPHONE));
+  assert.equal(w.go_(true), false); assert.equal(w.go_(false), true);
+});
+test('a random scene that cannot be loaded says so once, also to a guest with the host role', async t => {
+  const w = app(t, ROOM + `window.go_ = async lead => { room(2, { mode: 'rounds' }); logicalHostKey = lead; scene = null; sceneRolling = null; scenePool = []; window.meldungen = []; const uhr = new MutationObserver(l => l.forEach(x => x.addedNodes.forEach(n => { if (/could|ließ|nicht/.test(n.textContent)) window.meldungen.push(n.textContent); }))); uhr.observe($('lobby-status'), { childList: true }); window.post = [];
+      conns.set('p1', { open: true, send: m => window.post.push(m) }); sceneList = [1, 2, 3, 4].map(i => ({ id: 's' + i, title: 'S', roles: [{ id: 1, name: 'A' }], lineCount: 2 })); ensureSceneLines = async () => null;
+      const ok = await pickRandomScene(); await new Promise(r => setTimeout(r, 5)); uhr.disconnect(); return JSON.stringify([ok, window.meldungen.length, window.post.filter(m => m.t === 'sceneFail').length]); };`, x => { x.console.error = x.console.warn = () => {}; });
+  assert.equal(await w.go_('k-p0'), '[false,1,0]'); assert.equal(await w.go_('k-p1'), '[false,1,1]');
+});
+test('a guest with the host role hears about it when the room owner does not know the scene', async t => {
+  const h = app(t, ROOM + `window.go_ = (mode, cmd) => { room(3, { mode }); logicalHostKey = 'k-p1'; sceneList = [{ id: 'andere', title: 'A', roles: [{ id: 1, name: 'A' }], lineCount: 1 }]; loadSceneList = async () => {}; window.post = [];
+      players.forEach((p, i) => { p.team = i ? 'b' : 'a'; }); conns.set('p1', { open: true, send: m => window.post.push(m) }); const vorher = scene;
+      return Promise.resolve(handleHostCmd(cmd, players[1])).then(() => JSON.stringify([window.post.filter(m => m.t === 'sceneFail').map(m => [m.id, m.why ?? null]), scene === vorher])); };
+    window.leer = () => { room(2, { mode: 'team' }); logicalHostKey = 'k-p1'; players[0].team = players[1].team = 'a'; ensureTeams = () => {}; window.post = []; conns.set('p1', { open: true, send: m => window.post.push(m) }); startTeamBattle('andere'); return window.post[0]?.why; };`);
+  assert.equal(await h.go_('free', { cmd: 'loadScene', sceneId: 'weg' }), '[[["lobby-status",null]],true]');
+  assert.equal(await h.go_('duell', { cmd: 'duelStart', sceneId: 'weg', roleId: 1, aId: 'p1', bId: 'p2' }), '[[["duel-setup-status",null]],true]');
+  assert.equal(await h.go_('team', { cmd: 'teamStart', sceneId: 'weg' }), '[[["team-setup-status",null]],true]', 'no other scene starts instead');
+  assert.equal(h.leer(), 'teams');
+  const g = app(t, ROOM + `window.go_ = () => { room(2, { isHost: false, me: 'p1', mode: 'rounds' }); logicalHostKey = 'k-p1'; scene = null; show('scr-lobby'); $('btn-start').onclick(); }; window.txt = id => $(id).textContent; window.zu = () => $('btn-start').disabled;`);
+  g.go_(); assert.equal(g.toHost[0].cmd, 'pickRandom'); assert.match(g.txt('start-hint'), /🎲/); assert.equal(g.zu(), true);
+  g.say({ t: 'sceneFail', id: 'lobby-status' }); assert.match(g.txt('lobby-status'), /could not load|nicht geladen/); assert.equal(g.zu(), false);
+  g.say({ t: 'sceneFail', id: 'team-setup-status', why: 'teams' }); assert.match(g.txt('team-setup-status'), /at least one player|mindestens einen Spieler/);
+});
+test('singular and plural, and pictures and patch notes in English', t => {
+  const w = app(t, ROOM + `window.go_ = l => { setLang(l); room(1); scene.lines = [{ t: 0, end: 1, chars: [1], text: 'x' }]; players[0].done = 3; players[0].total = 7; renderRoles(); renderPlayers(); return $('role-list').textContent + ' ' + $('player-list').textContent; };
+    window.namen = l => { setLang(l); renderAvatarPicker(); return [...document.querySelectorAll('#avatar-chars [aria-label]')].map(b => b.getAttribute('aria-label')).join('|') || AVATAR_CHARS.map(avatarName).join('|'); };
+    window.notizen = l => { setLang(l); renderPatchNotes(); return $('patchnotes-body').textContent.split('only available in German').length - 1; };`);
+  assert.match(w.go_('de'), /· 1 Zeile(?!n)/); assert.match(w.go_('de'), /3\/7 Zeilen/); assert.match(w.go_('en'), /· 1 line(?!s)/); assert.match(w.go_('en'), /3\/7 lines/);
+  assert.match(w.namen('en'), /Gingerbread Man/); assert.doesNotMatch(w.namen('en'), /Lebkuchenmann|Thadd[a-zäöü]* ·|\(Deutsch\)|Teil \d/); assert.match(w.namen('de'), /Lebkuchenmann/);
+  assert.equal(w.notizen('en'), 1); assert.equal(w.notizen('de'), 0);
+});
+test('leaving the room in the middle of the premiere lets the screen turn off again', t => {
+  const w = app(t, ROOM + `window.go_ = () => { room(2, { isHost: false, me: 'p1' }); show('scr-playback'); keepAwake('premiere', true); const an = wakeReasons.size; leaveRoom(); return [an, wakeReasons.size].join(); };`);
+  assert.equal(w.go_(), '1,0');
+});
+test('nothing of the last round is left in the next one: original voices, "duel running", scene of the day, "starting …"', async t => {
+  const w = app(t, ROOM + `window.sicht = id => $(id).style.display !== 'none';
+    window.duell = () => { room(2); $('prem-orig-panel').style.display = ''; setVersusUi(true); return window.sicht('prem-orig-panel'); };
+    window.video = () => { room(2); $('duel-waiting-note').style.display = ''; dailyRound = '2026-12-24'; players[0].role = null; startRealtime(); return [window.sicht('duel-waiting-note'), dailyRound]; };
+    window.text = () => { room(2, { isHost: false, me: 'p1' }); show('scr-lobby'); status('duel-setup-status', 'wird gestartet'); status('team-setup-status', 'wird gestartet'); resetForNewRound(); return $('duel-setup-status').textContent + $('team-setup-status').textContent; };`);
+  assert.equal(w.duell(), false); assert.deepEqual([...w.video()], [false, null]); assert.equal(w.text(), '');
+});
+test('redoing a line: only the own ones, and after a page reload with the chaos effects', t => {
+  const w = app(t, ROOM + `window.go_ = (rolle, idx) => { room(1); players[0].role = rolle; match.chaos = true; match.chaosSeed = 7; scene.roles.push({ id: 2, name: 'R2' }); scene.lines = [1, 2].map(i => ({ t: i, end: i + 1, chars: [i], text: 'x' })); show('scr-wait');
+      myLines = []; redoMode = null; for (const k in myEffectOverrides) delete myEffectOverrides[k]; renderLine = prepareBoothVideo = startVizOn = openBoothTool = () => {}; redoLine(idx, 'scr-wait'); return [redoMode, myEffectOverrides[idx] ?? null, chaosEffectFor(idx)]; };`);
+  assert.equal(w.go_(1, 1)[0], null, 'line of somebody else'); assert.equal(w.go_(null, 0)[0], null, 'watching this time');
+  const [modus, effekt, soll] = w.go_(1, 0); assert.equal(modus, 0); assert.equal(effekt, soll);
+});
+test('a blocked microphone never locks a line that has no original voice', async t => {
+  const w = app(t, ROOM + `window.go_ = async () => { room(1); show('scr-booth'); myLines = [{ ...scene.lines[0], idx: 0 }]; curLine = 0; takes = {}; $('btn-line-skip').style.display = 'none'; ensureMic = async () => false; await $('btn-line-rec').onclick(); return $('btn-line-skip').style.display; };`, x => { x.console.error = () => {}; });
+  assert.equal(await w.go_(), '');
+});
+test('the typing race does not take the focus away from somebody at a board game', t => {
+  const w = app(t, ROOM + `window.go_ = p => { room(2); show('scr-wait'); ttt.p = p; document.activeElement.blur(); tpRun('abc'); const da = document.activeElement.id; ttt.p = []; return da; };`);
+  assert.notEqual(w.go_(['p0', 'p1']), 'tp-input'); assert.equal(w.go_(['p1']), 'tp-input');
+});
+test('a short disconnect while redoing a line stays in the booth, a changed or removed scene does not stay on the screen', t => {
+  const w = app(t, ROOM + `window.setup = o => { room(2, { isHost: false, me: 'p1' }); myVideoReady = true; videoBlobUrl = 'blob:alt'; $('preview').setAttribute('src', 'blob:alt'); show(o.screen); redoMode = o.redo ?? null; showId = o.show || null; beginSceneVideoLoad = src => { window.geladen = src ?? null; }; queueOrStartRealtime = () => { window.rt = true; }; };
+    window.back = m => { handleMsg({ t: 'rejoined', role: 2, players: players.map(p => ({ ...p })), scene: scene && JSON.parse(JSON.stringify(scene)), ...m }, null); return screen_(); };
+    window.st = () => [redoMode, scene && scene.title, $('preview').getAttribute('src'), videoBlobUrl, !!pendingPhaseRestore, $('scene-card').style.display]; window.fertig = v => { myPremLocalReady = v; };`);
+  w.setup({ screen: 'scr-booth', redo: 0 });
+  assert.equal(w.back({ phase: 'scr-wait', takesDone: true }), 'scr-booth'); assert.equal(w.st()[0], 0);
+  w.setup({ screen: 'scr-wait' });
+  assert.equal(w.back({ phase: 'scr-wait', takesDone: true }), 'scr-wait');
+  const neu = { id: 'neu', title: 'Neu', videoUrl: 'scenes/neu.mp4', roles: [{ id: 1, name: 'A' }], lines: [] };
+  w.setup({ screen: 'scr-lobby' }); w.back({ phase: 'scr-lobby', scene: neu });
+  assert.deepEqual([...w.st()].slice(1, 4), ['Neu', null, null], 'the old film is gone from the players');
+  w.setup({ screen: 'scr-lobby' }); w.back({ phase: 'scr-record', scene: { title: 'Eigenes', roles: neu.roles }, hatVideoUebertragung: true });
+  assert.deepEqual([...w.st()].slice(1, 5), ['Eigenes', null, null, true], 'waits for the file of the host instead of recording to the old film'); assert.equal(w.rt, undefined);
+  w.setup({ screen: 'scr-lobby' }); w.back({ phase: 'scr-lobby', scene: null });
+  assert.equal(w.st()[1], null); assert.equal(w.st()[5], 'none');
+  // Vorführung noch da: „fertig geladen“ und „Weiter“ gehen nicht verloren
+  w.setup({ screen: 'scr-playback', show: 'S1' }); w.fertig(true); w.toHost.length = 0; w.back({ phase: 'scr-playback', sameShow: true, showId: 'S1' });
+  assert.ok(w.toHost.some(m => m.t === 'premReady'));
+});
+test('after the rating nobody is left without the "next" button when its message got lost', t => {
+  const g = app(t, ROOM + `window.go_ = lead => { room(3, { isHost: false, me: 'p1', mode: 'rounds' }); logicalHostKey = lead; show('scr-playback'); showId = 'S1'; $('rate-card').style.display = ''; const o = roundOutcome = { t: 'rateResult', id: 'O1', results: [] }; $('btn-next-round').style.display = lead === 'k-p1' ? 'none' : '';
+      handleMsg({ t: 'rejoined', phase: 'scr-playback', sameShow: true, showId: 'S1', role: 2, players: players.map(p => ({ ...p })), scene: JSON.parse(JSON.stringify(scene)), outcome: o }, null); return $('btn-next-round').style.display; };`);
+  assert.equal(g.go_('k-p1'), ''); assert.equal(g.go_('k-p0'), 'none');
+});
+test('own video still arriving while the host changes the game: the next premiere is not skipped', t => {
+  const g = app(t, ROOM + `window.mixe = 0; loadMix = () => { window.mixe++; return Promise.resolve(); }; beginSceneVideoLoad = () => { myVideoReady = true; };
+    window.go_ = weg => { window.mixe = 0; room(2, { isHost: false, me: 'p1' }); show('scr-lobby'); const alt = { title: 'Mein Video', roles: scene.roles }, neu = JSON.parse(JSON.stringify(scene)); scene = null; videoBlobUrl = null;
+      handleMsg({ t: 'rejoined', phase: 'scr-lobby', role: null, scene: alt, hatVideoUebertragung: true }, null); const wartet = !!pendingPhaseRestore;
+      handleMsg({ t: 'videoMeta', size: 4, scene: alt, transferId: 'T1', videoId: 'V1' }, null); const immerNoch = !!pendingPhaseRestore;
+      handleMsg(weg === 'video' ? { t: 'videoMeta', size: 4, scene: { title: 'Anderes Video', roles: scene.roles }, transferId: 'T2' } : weg === 'scene' ? { t: 'scene', scene: neu } : { t: 'sceneReset' }, null);
+      const danach = !!pendingPhaseRestore; show('scr-wait'); rxBuf = null; handleMsg({ t: 'mix', data: [{ role: 1, items: [] }], showId: 'S9' }, null); return JSON.stringify([wartet, immerNoch, danach, window.mixe]); };`);
+  for (const weg of ['sceneReset', 'scene', 'video']) assert.equal(g.go_(weg), '[true,true,false,1]', weg);
+  // Ergebnis kommt, solange das Video noch lädt: merken, statt danach nochmal abstimmen zu lassen
+  const o = app(t, ROOM + `window.go_ = () => { room(2, { isHost: false, me: 'p1' }); show('scr-lobby'); pendingPhaseRestore = { t: 'rejoined' }; handleMsg({ t: 'rateResult', id: 'O1', results: [] }, null); return pendingPhaseRestore.outcome.id; };`);
+  assert.equal(o.go_(), 'O1');
+});
+test('host: nobody enters under the address of another player, and a returning guest never sees an old scene or a "?"', t => {
+  const h = app(t, ROOM + `window.go_ = (mitSzene) => { room(3); if (!mitSzene) scene = null; show('scr-lobby'); ttt.p = ['p1', 'p2']; window.sent = []; window.toGuest = []; };
+    window.hallo = (peer, key) => { let zu = false; handleMsg({ t: 'hello', key, name: 'X' }, { peer, open: true, close() { zu = true; }, send: x => window.toGuest.push(x) }); return zu; }; window.name = i => players[i].name; window.leute = () => players.length;`);
+  h.go_(true); assert.equal(h.hallo('p1', 'fremd'), true); assert.equal(h.hallo('p1'), true); assert.equal(h.name(1), 'Name1'); assert.equal(h.hallo('p1', 'k-p1'), false); assert.equal(h.leute(), 3);
+  h.go_(true); h.hallo('neu1', 'k-p1'); assert.ok(!h.toGuest.some(m => m.t === 'sceneReset'));
+  const folge = h.sent.map(m => m.t); assert.ok(folge.indexOf('tttState') > folge.indexOf('playerBack'), folge.join());
+  h.go_(false); h.hallo('neu1', 'k-p1'); assert.ok(h.toGuest.some(m => m.t === 'sceneReset'));
+});
+test('own video: no recording starts behind a premiere that the host started without me, and "ready" needs a film that plays', async t => {
+  const w = app(t, ROOM + `window.go_ = async () => { room(2); delete scene.videoUrl; videoBlobUrl = 'blob:x'; window.recs = 0; takeRecorder = () => { window.recs++; return { state: 'inactive', start() {}, stop() {} }; }; waitCanPlay = async () => {}; attachPrompter = () => {}; ensureMic = async () => true;
+      let los; countdown = () => new Promise(r => { los = r; }); const lauf = startRealtime(); await new Promise(r => setTimeout(r, 20)); kabineVerlassen(); show('scr-playback'); los(); await lauf; return window.recs; };
+    window.bereit = async () => { room(2, { isHost: false, me: 'p1' }); delete scene.videoUrl; videoBlobUrl = 'blob:x'; myVideoReady = false; sceneVideoBusy = false; show('scr-lobby'); window.neu = 0; retrySceneVideoLoad = () => { window.neu++; }; ensureMic = async () => true; await $('btn-ready').onclick(); return [window.neu, window.toHost.length].join(); };`);
+  assert.equal(await w.go_(), 0); assert.equal(await w.bereit(), '1,0');
+});
+test('duel: a late take still counts as long as the film has not started', t => {
+  const h = app(t, ROOM + `window.go_ = started => { room(3, { mode: 'duell' }); loadDuelSequence = () => {}; duelInfo = newDuelInfo(1, 'p1', 'p2'); versusShow = null; for (const k in duelSubs) delete duelSubs[k]; const take = [{ idx: 0, startAt: 0, buf: new ArrayBuffer(8) }];
+      collectDuelSubmit('p1', take); maybeFinishDuel(true); const erst = versusShow.dataB[0].items.length; versusShow.started = started; collectDuelSubmit('p2', take); const dann = versusShow.dataB[0].items.length;
+      collectDuelSubmit('p1', []); return JSON.stringify([erst, dann, versusShow.dataA[0].items.length, window.sent.filter(m => m.t === 'duelReady').length]); };`);
+  assert.equal(h.go_(false), '[0,1,1,2]'); assert.equal(h.go_(true), '[0,0,1,1]');
+});
+test('match: whoever leaves before the rating is done keeps name and points, also after coming back in round one', t => {
+  const h = app(t, ROOM + `window.go_ = () => { room(3, { mode: 'rounds' }); match.round = 1; match.rounds = 3; match.totals = {}; match.names = {}; matchLeute.clear(); allRatings.clear(); ratingDone = false; show('scr-playback'); showRateResult = () => {};
+      collectRating('p0', { p1: 5, p2: 3 }, null); endgueltigWeg(players[1]); collectRating('p2', { p0: 4 }, null); const erg = roundOutcome.results.map(r => r.name + r.avg).join();
+      handleMsg({ t: 'hello', key: 'k-p1', name: 'Name1' }, { peer: 'neu1', open: true, close() {}, send() {} }); return [erg, match.totals.neu1, 'p1' in match.totals].join('|'); };`);
+  assert.equal(h.go_(), 'Name15,Name04,Name23|5|false');
+});
+test('local packs: lines with the same name in two folders both count, a copy in a sub folder does not', async t => {
+  const w = app(t, `window.build = buildSceneFromPack;`); w.TextDecoder = TextDecoder;
+  let n = 0; const inhalt = {}; w.URL.createObjectURL = b => { inhalt['blob:' + ++n] = b.size; return 'blob:' + n; };
+  const enc = s => new TextEncoder().encode(s), zeile = (wer, t) => enc(`caption="${wer} ${t}"\ndub_timestamps=[${t}]\ndub_characters=["${wer}"]\n`);
+  const zwei = await w.build(new Map([['dub_video.mp4', enc('v')], ['Anna/01.ini', zeile('Anna', 1)], ['Anna/01.wav', enc('aaaa')], ['Chris/01.ini', zeile('Chris', 2)], ['Chris/01.wav', enc('cccccc')], ['Chris/02.ini', zeile('Chris', 3)], ['Bilder/02.png', enc('p')]]), 'x.zip');
+  assert.deepEqual([...zwei.scene.lines].map(l => l.text), ['Anna 1', 'Chris 2', 'Chris 3']);
+  assert.deepEqual([...zwei.scene.lines].map(l => inhalt[l.orig] || 0), [4, 6, 0], 'every line has the voice from its own folder'); assert.ok(zwei.scene.avatars[2]);
+  const kopie = await w.build(new Map([['dub_video.mp4', enc('v')], ['alt/01.ini', zeile('Alt', 1)], ['01.txt', zeile('Neu', 1)], ['ton/01.wav', enc('aaaa')]]), 'x.zip');
+  assert.deepEqual([...kopie.scene.lines].map(l => l.text), ['Neu 1']); assert.equal(inhalt[kopie.scene.lines[0].orig], 4);
+});
+test('ceremony: the film neither starts again when somebody leaves nor lies over the podium, and a running save is silent', t => {
+  const w = app(t, PREM + `window.go_ = speichert => { prem({ isHost: false, me: 'p1' }); match.mode = 'rounds'; mixItems = [{ role: 1 }]; myPremLocalReady = premiereLocked = true; show('scr-playback'); document.body.classList.add('cinema');
+      window.starts = 0; premNodes = { hearGain: { gain: { value: 1 } } }; el('dl-progress').style.display = speichert ? '' : 'none';
+      handleMsg({ t: 'matchEnd', id: 'E' + speichert, list: [{ id: 'p0', name: 'A', sum: 4 }, { id: 'p1', name: 'B', sum: 3 }], rounds: 3, championName: null, championId: null }, null);
+      handleMsg({ t: 'state', now: Date.now(), players: players.slice(0, 2).map(p => ({ ...p })), premiereLocked: true, hostPhase: 'scr-final' }, null);
+      return [screen_(), window.starts, document.body.classList.contains('cinema'), premNodes.hearGain.gain.value].join(); };`, x => { x.console.info = () => {}; });
+  assert.equal(w.go_(false), 'scr-final,0,false,1'); assert.equal(w.go_(true), 'scr-final,0,false,0');
+});
+test('own pack: whoever reloads during the premiere keeps the new bloopers and gets none of the last round', async t => {
+  const w = app(t, ROOM + `window.go_ = async (topf, alt) => { room(2, { isHost: false, me: 'p1' }); let da = false; localPackScene = s => s && s.localPack ? (da ? s : null) : null; askForPack = () => {}; loadMix = async () => { show('scr-playback'); return true; }; premStart = showScene = scheduleOuttakesPrecache = () => {};
+      const ot = n => ({ uid: n, name: 'A', lineIdx: 0, text: 'x', t: 0, end: 1, buf: new ArrayBuffer(3000) }), sc = { id: 'p', title: 'P', localPack: true, packFp: 'f', videoUrl: 'blob:x', roles: scene.roles, lines: scene.lines };
+      rundenNr = alt ? 2 : 0; outtakes = alt ? [ot('alt')] : []; show(alt ? 'scr-playback' : 'scr-lobby'); const pl = players.map(p => ({ ...p }));
+      handleMsg({ t: 'rejoined', phase: 'scr-playback', role: null, scene: sc, players: pl, match: { mode: 'free', round: 1, rounds: 1 }, mix: [{ role: 1, items: [] }], rid: 3, showId: 'S', premiereLocked: true }, null);
+      if (topf) handleMsg({ t: 'outtakesPool', items: [ot('neu1'), ot('neu2')] }, null);
+      handleMsg({ t: 'state', now: Date.now(), players: pl, premiereLocked: true, hostPhase: 'scr-playback' }, null);
+      da = true; const m = pendingPhaseRestore; pendingPhaseRestore = null; applyPhaseRestore(m); await new Promise(r => setTimeout(r, 5)); return outtakes.map(o => o.uid).join(); };`);
+  assert.equal(await w.go_(true, false), 'neu1,neu2'); assert.equal(await w.go_(true, true), 'neu1,neu2'); assert.equal(await w.go_(false, true), '');
+});
+test('bloopers: a recorder that delivers nothing is not tried again and again, and odd picture sizes are rounded', async t => {
+  const knoten = () => ({ gain: { value: 1 }, playbackRate: { value: 1 }, connect() {}, disconnect() {}, start() {}, stop() {}, stream: { getAudioTracks: () => [{}] } });
+  const w = app(t, PREM + `window.mass_ = (b, h) => { const f = frameSource(Object.assign(document.createElement('video'), {}), { alwaysRaf: true, lockW: b, lockH: h }); f.stop(); return window.mass.join(); };
+    window.go_ = async daten => { prem(); show('scr-playback'); window.daten = daten; window.nochmal = 0; scheduleOuttakesPrecache = () => { window.nochmal++; }; waitCanPlay = async () => {}; withRecordedDuration = async b => b;
+      frameSource = () => ({ stream: { getVideoTracks: () => [{}], addTrack() {} }, count: () => 9, paint() {}, stop() {} }); outtakesCache = null;
+      outtakes = [{ lineIdx: 0, text: 'x', t: 0, end: 0.1, buf: new ArrayBuffer(3000), name: 'A', uid: 'u1' }]; await playOuttakesReel({ quiet: true }); return [window.nochmal, !!outtakesCache].join(); };`, x => {
+    x.HTMLCanvasElement.prototype.captureStream = function () { x.mass = [this.width, this.height]; return { getVideoTracks: () => [], getTracks: () => [], addTrack() {} }; };
+    Object.defineProperty(x.HTMLVideoElement.prototype, 'videoWidth', { configurable: true, get: () => 320 });
+    x.AudioContext = class { constructor() { this.state = 'running'; this.currentTime = 0; this.destination = {}; } resume() { return Promise.resolve(); } decodeAudioData() { return Promise.resolve({ duration: 0.05 }); }
+      createGain() { return knoten(); } createBufferSource() { return knoten(); } createMediaElementSource() { return knoten(); } createMediaStreamDestination() { return knoten(); } };
+    x.MediaRecorder = class { static isTypeSupported() { return true; } constructor() { this.state = 'inactive'; } start() { this.state = 'recording'; } stop() { this.state = 'inactive'; if (x.daten) this.ondataavailable({ data: new Blob([new Uint8Array(5000)]) }); this.onstop?.(); } }; });
+  assert.equal(w.mass_(641, 481), '640,480');
+  assert.equal(await w.go_(false), '0,false'); assert.equal(await w.go_(true), '0,true');
+});
+test('booth: start tone and countdown have faded away before the recorder runs, and cancelling in between starts nothing', async t => {
+  const w = app(t, `scene = { roles: [{ id: 1, name: 'A' }], videoUrl: 'x.mp4', lines: [{ t: 0, end: 1, chars: [1], text: 'Hi' }] };
+    myId = 'p1'; players = [{ id: 'p1', role: 1, extraRoles: [] }]; myLines = [{ ...scene.lines[0], idx: 0 }]; curLine = 0; ensureMic = async () => true;
+    window.ton = 0; window.recs = []; window.filme = 0; SFX.rec = () => { window.ton = performance.now(); };
+    takeRecorder = () => { const r = { state: 'inactive', onstop: null, start() { window.recs.push(performance.now() - window.ton); r.state = 'recording'; }, stop() { r.state = 'inactive'; } }; return r; };
+    const v = document.getElementById('booth-video'); let pos = 0; Object.defineProperty(v, 'currentTime', { get: () => pos, set: x => { pos = x; } });
+    StudioReliability.seekMedia = async () => {}; playMedia = async () => { window.filme++; pos = 0.5; }; startDualViz = () => {}; renderLine = () => {};
+    show('scr-booth'); document.getElementById('rec-timer').checked = false;`);
+  const rec = w.document.getElementById('btn-line-rec'), cancel = w.document.getElementById('btn-line-abort');
+  rec.click(); for (let i = 0; i < 50 && !w.ton; i++) await delay(5);
+  cancel.click(); await delay(260);
+  assert.equal(w.filme, 0); assert.equal(w.recs.length, 0);
+  w.ton = 0; rec.click(); for (let i = 0; i < 100 && !w.recs.length; i++) await delay(10);
+  assert.equal(w.recs.length, 1); assert.ok(w.recs[0] >= 140, 'recorder started ' + w.recs[0] + ' ms after the tone');
+});
+test('host: a foreign connection under the address of a player does not push his own one out', t => {
+  const h = app(t, ROOM + `window.go_ = () => { room(2); show('scr-lobby');
+      const leitung = () => { const on = {}; return { peer: 'p1', open: true, on: (e, f) => { on[e] = f; }, los: (e, x) => on[e] && on[e](x), send() {}, close() { if (this.open) { this.open = false; this.los('close'); } } }; };
+      const echt = leitung(); setupHostConn(echt); echt.los('open'); const eins = conns.get('p1') === echt;
+      const fremd = leitung(); setupHostConn(fremd); fremd.los('open'); fremd.los('data', { t: 'hello', key: 'x', name: 'X' });
+      const zwei = conns.get('p1') === echt && !fremd.open && !players[1].offline;
+      const neu = leitung(); setupHostConn(neu); neu.los('open'); neu.los('data', { t: 'hello', key: 'k-p1', name: 'Name1' });
+      return [eins, zwei, conns.get('p1') === neu, players.length].join(); };`);
+  assert.equal(h.go_(), 'true,true,true,2');
+});
+/** Kleiner IndexedDB-Ersatz: ein Speicher, Schlüssel als Liste, alles verzögert wie im Browser. */
+const fakeDb = (x, store) => { x.indexedDB = { open() { const q = {}; setTimeout(() => { q.result = { transaction() {
+  const tx = { busy: 0 }, done = () => setTimeout(() => { if (!tx.busy && tx.oncomplete) { const f = tx.oncomplete; tx.oncomplete = null; f(); } });
+  const s = { put(v, k) { store.set(JSON.stringify(k), v); done(); }, openCursor() { const keys = [...store.keys()], r = {}; let i = 0; tx.busy++;
+    const step = () => setTimeout(() => { const k = keys[i++]; r.result = k === undefined ? null : { key: JSON.parse(k), value: store.get(k), delete() { store.delete(k); }, continue: step }; r.onsuccess(); if (k === undefined) { tx.busy--; done(); } }); step(); return r; } };
+  tx.objectStore = () => s; done(); return tx; } }; q.onsuccess(); }); return q; } }; };
+test('booth: a page reload keeps the finished takes of this round, not those of another round, role or player', async t => {
+  const store = new Map();
+  const page = key => app(t, ROOM + `window.go_ = (rid, role, isHost_) => { room(3, { isHost: !!isHost_, me: 'p1' }); myKey = '${key}'; players[1].role = role || 2; scene.id = 's'; scene.lines = [0, 1, 2, 3].map(i => ({ t: i, end: i + 1, chars: [2, 3], text: 'x' + i })); myVideoReady = true; rundenNr = rid; show('scr-lobby'); startBooth(); };
+      window.take = n => { takes[n] = new ArrayBuffer(8 + n); myLineShifts[n] = 0.1 * n; curLine++; renderLine(); }; window.skip = () => { takes[curLine] = 'SKIP'; curLine++; renderLine(); }; window.idle = () => takeSafe.load();
+      window.stand = () => curLine + ':' + Object.keys(takes).map(i => takes[i] === 'SKIP' ? 'S' : takes[i].byteLength).join() + ':' + (myLineShifts[1] || 0); window.weg = (...a) => a.length ? handleMsg({ t: 'kicked', elsewhere: true }, null) : leaveRoom();`, x => fakeDb(x, store));
+  const ruhe = async p => { await p.idle(); await delay(20); }, stand = async (p, ...a) => { p.go_(...a); await ruhe(p); return p.stand(); };
+  const rid = Date.now(), eins = page('k1');
+  assert.equal(await stand(eins, rid), '0::0'); eins.take(0); eins.take(1); eins.skip(); await ruhe(eins);
+  assert.equal(await stand(page('k1'), rid), '3:8,9,S:0.1');
+  assert.equal(await stand(page('k1'), rid, 3), '0::0', 'other role'); assert.equal(await stand(page('k2'), rid), '0::0', 'other player');
+  assert.equal(store.size, 4); assert.equal(await stand(page('k1'), rid + 5), '0::0', 'next round'); assert.equal(store.size, 0, 'old takes are removed');
+  const host = page('k1'); await stand(host, rid + 9, 2, true); host.take(0); await delay(60); assert.equal(store.size, 0, 'a host has no room left after a reload');
+  const zwei = page('k1'); await stand(zwei, rid + 10); zwei.take(0); await ruhe(zwei); assert.equal(store.size, 2);
+  zwei.weg('anderes Fenster', true); await delay(60); assert.equal(store.size, 2, 'the other window goes on with these takes');
+  const drei = page('k1'); assert.equal(await stand(drei, rid + 10), '1:8:0');
+  drei.weg(); for (let i = 0; i < 100 && store.size; i++) await delay(10); assert.equal(store.size, 0, 'leaving the room');
+});
+test('booth: without storage for the takes everything works as before', async t => {
+  const w = app(t, ROOM + `window.go_ = async () => { room(2, { isHost: false, me: 'p1' }); scene.id = 's'; scene.lines = [0, 1].map(i => ({ t: i, end: i + 1, chars: [2], text: 'x' })); myVideoReady = true; rundenNr = 5; startBooth(); takes[0] = new ArrayBuffer(8); curLine++; renderLine(); await takeSafe.load(); return curLine + aktuellePhase(); };`, x => { x.console.warn = () => {}; });
+  assert.equal(await w.go_(), '1scr-booth');
+});
+test('after a page reload the code of the room is already filled in', async t => {
+  const w = app(t, `window.feld = () => [document.getElementById('in-code').value, document.getElementById('invite-note').style.display, /12345/.test(document.getElementById('invite-note').textContent)].join(); window.merk = c => { rememberRoom(c); return sessionStorage.getItem('ss_raum'); };`, x => x.sessionStorage.setItem('ss_raum', '12345'));
+  for (let i = 0; i < 100 && !w.document.getElementById('in-code').value; i++) await delay(5);
+  assert.equal(w.feld(), '12345,,true'); assert.equal(w.merk(null), null); assert.equal(w.merk('54321'), '54321|');
+  const neu = app(t, `window.feld = () => document.getElementById('in-code').value + document.getElementById('invite-note').style.display;`); await delay(30); assert.equal(neu.feld(), 'none');
+  // Mit Einladungs-Link in der Adresse: Ein neuer Link schlägt den Raum von vorher, der alte nicht den, in dem man zuletzt war
+  const mitLink = async gemerkt => {
+    const x = app(t, `window.feld = () => [document.getElementById('in-code').value, /12345/.test(document.getElementById('invite-note').textContent)].join(); window.merk = c => { rememberRoom(c); return sessionStorage.getItem('ss_raum'); };`, x => { x.history.replaceState(null, '', '?raum=22222'); if (gemerkt) x.sessionStorage.setItem('ss_raum', gemerkt); });
+    await delay(30); return [x.feld(), x.merk('12345')].join(' ');
+  };
+  assert.equal(await mitLink(''), '22222,false 12345|22222'); assert.equal(await mitLink('12345|'), '22222,false 12345|22222'); assert.equal(await mitLink('12345|33333'), '22222,false 12345|22222');
+  assert.equal(await mitLink('12345|22222'), '12345,true 12345|22222', 'reloaded: joined with a typed code, the old link is still in the address');
+});
+test('local packs: a copied folder, a second language or a plain text file neither doubles nor hides a line', async t => {
+  const w = app(t, ROOM + `window.build = buildSceneFromPack; Object.defineProperty(window, 'crypto', { configurable: true, value: { subtle: { digest: async (a, b) => new Uint8Array([...new Uint8Array(b)].reduce((h, x) => { h[x % 8] = (h[x % 8] * 31 + x) & 255; return h; }, Array(8).fill(7))).buffer } } });
+    window.fp = async files => { room(2); show('scr-lobby'); openPack = async () => ({ files, mehrere: 1 }); packVideoHasPicture = packSeekOk = async () => true; preparePackMedia = async () => ({ dur: 99, blob: new Blob(['x']), ton: true }); await onPackFile({ name: 'x.zip' }); return [myPack.fp === await packFingerprint(files), myPack.scene.lines.length].join(); };`);
+  w.TextDecoder = TextDecoder;
+  const enc = s => new TextEncoder().encode(s), zeile = (wer, t) => enc(`caption="x"\ndub_timestamps=[${t}]\ndub_characters=["${wer}"]\n`), o = enc('o');
+  const files = l => new Map([['dub_video.mp4', enc('v')], ...l]), lies = async (...l) => (await w.build(files(l), 'x.zip')).scene.lines.map(z => [z.t, z.who, z.orig ? 'o' : '-'].join()).join(' ');
+  assert.equal(await lies(['Zeilen - Kopie/01.ini', zeile('Anna', 1.2)], ['Zeilen - Kopie/01.ogg', o], ['Zeilen/01.ini', zeile('Anna', 1)], ['Zeilen/01.ogg', o]), '1,Anna,o');
+  assert.equal(await lies(['de/01.ini', zeile('Anna', 1)], ['en/01.ini', zeile('Anna', 1)], ['audio/01.ogg', o]), '1,Anna,o');
+  assert.equal(await lies(['txt/01.txt', zeile('Anna', 1)], ['ini/01.ini', zeile('Anna', 1)], ['audio/01.ogg', o]), '1,Anna,o');
+  assert.equal(await lies(['01.txt', enc('only text')], ['ini/01.ini', zeile('Anna', 1)], ['ini/01.ogg', o]), '1,Anna,o');
+  // Dieselbe Reihenfolge und derselbe Fingerabdruck wie in der Fassung davor — außer sie läse das Pack anders
+  const gleich = [['Anna/02.ini', zeile('Anna', 1)], ['Chris/01.ini', zeile('Chris', 1)]], anders = [['Anna/01.ini', zeile('Anna', 1)], ['Chris/01.ini', zeile('Chris', 1)]];
+  assert.equal(await lies(...gleich), '1,Chris,- 1,Anna,-'); assert.equal(await w.fp(files(gleich)), 'true,2');
+  assert.equal(await lies(...anders), '1,Anna,- 1,Chris,-'); assert.equal(await w.fp(files(anders)), 'false,2');
+  const txt = ['01.txt', zeile('Anna', 1)];
+  assert.equal(await w.fp(files([txt, ['ini/01.ini', zeile('Chris', 3)]])), 'false,1', '.txt on top, a different .ini below: 9.37.0 read the .ini'); assert.equal(await w.fp(files([txt, ['ini/01.ini', zeile('Anna', 1)]])), 'true,1', 'the same in both');
+  assert.equal(await w.fp(files([['01.ini', enc('only text')], ['ini/01.ini', zeile('Anna', 1)]])), 'false,1', '9.37.0 found no line at all');
+});
+test('own video: pressing "ready" while the preview is still loading does not start loading again', async t => {
+  const w = app(t, ROOM + `window.go_ = () => { room(2, { isHost: false, me: 'p1' }); players[1].ready = false; scene.videoUrl = null; videoBlobUrl = 'blob:x'; show('scr-lobby'); ensureMic = async () => true; window.starts = 0; const orig = waitCanPlay; waitCanPlay = (...a) => { window.starts++; return orig(...a); }; showScene(videoBlobUrl); };
+    window.stand = () => [window.starts, myVideoReady, players[1].ready].join();`);
+  const film = w.document.getElementById('preview'), tap = async () => { w.document.getElementById('btn-ready').click(); await delay(5); };
+  w.go_(); await tap(); await tap(); assert.equal(w.stand(), '1,false,false');
+  film.dispatchEvent(new w.Event('error')); await delay(5); await tap(); assert.equal(w.stand(), '2,false,false', 'after a failure the button loads it again');
+  Object.defineProperty(film, 'readyState', { value: 4, configurable: true }); film.dispatchEvent(new w.Event('canplay')); await delay(5); await tap(); assert.equal(w.stand(), '2,true,true');
+});
+test('typing race: the cursor is in the field, unless somebody else starts it in the middle of my game', t => {
+  const w = app(t, ROOM + `window.fall = (was, selbst) => { room(3); show('scr-wait'); ttt = newTTT(); rps = newRPS(); dice = newDice(); tpSelbst = -1e9; const zwei = ['p0', 'p1'];
+      ({ nichts() {}, ttt() { ttt.p = zwei; }, tttAus() { ttt.p = zwei; ttt.winner = 0; }, rps() { rps.p = zwei; rps.picks = { p1: 'rock' }; }, rpsPause() { rps.p = zwei; }, dice() { dice.p = zwei; }, diceAus() { dice.p = zwei; dice.winner = 'tie'; } })[was]();
+      document.activeElement.blur(); if (selbst) document.getElementById('btn-tp-start').click(); else mgHostStart('tp'); const f = document.activeElement.id === 'tp-input'; mgAbort(); return f; };`);
+  for (const was of ['nichts', 'tttAus', 'rpsPause', 'diceAus']) assert.equal(w.fall(was, false), true, was);
+  for (const was of ['ttt', 'rps', 'dice']) { assert.equal(w.fall(was, false), false, was); assert.equal(w.fall(was, true), true, was + ' self'); }
+});
+test('premiere: "record again" is offered once the film is loaded, not while it is loading', async t => {
+  const w = app(t, PREM + `window.zahl = () => document.querySelectorAll('#redo-panel-prem .redo-btn').length; window.go_ = () => { prem({ isHost: false, me: 'p1' }); scene.lines = [{ t: 0, end: 1, chars: [2], text: 'x' }]; show('scr-wait'); renderRedoPanel('redo-panel-prem'); window.vorher = zahl();
+      audioCtx.decodeAudioData = () => new Promise(r => { window.fertig = () => r({ duration: 1 }); }); window.lauf = loadMix([{ role: 2, items: [{ idx: 0, startAt: 0, buf: new ArrayBuffer(8) }] }], {}); };`);
+  w.go_(); await delay(5); assert.equal(w.vorher, 1); assert.equal(w.zahl(), 0); w.fertig(); await w.lauf; assert.equal(w.zahl(), 1);
+});
+test('redoing a line: the film stays in the booth, also when the host already has the premiere', t => {
+  const w = app(t, ROOM + `window.go_ = andere => { room(2, { isHost: false, me: 'p1' }); myVideoReady = true; videoBlobUrl = null; show('scr-booth'); redoMode = 0; $('booth-video').setAttribute('src', 'blob:pack'); loadMix = () => Promise.resolve(); beginSceneVideoLoad = () => {};
+      handleMsg({ t: 'rejoined', phase: 'scr-playback', role: 2, takesDone: true, mix: [{ role: 1, items: [] }], showId: 'S2', players: players.map(p => ({ ...p })), scene: andere ? { ...scene, id: 'andere', title: 'Andere' } : JSON.parse(JSON.stringify(scene)) }, null);
+      return [$('booth-video').getAttribute('src'), redoMode].join(); };`);
+  assert.equal(w.go_(false), 'blob:pack,0'); assert.equal(w.go_(true), ',', 'another scene: the old film goes');
+});
+test('own video still arriving: the ceremony comes at once, nobody is pulled back into the old round or out of the new one', t => {
+  const g = app(t, ROOM + `loadMix = () => { window.mixe++; show('scr-playback'); return Promise.resolve(); }; showFinal = () => show('scr-final'); beginSceneVideoLoad = () => { myVideoReady = true; }; startRealtime = () => show(myRole() == null ? 'scr-wait' : 'scr-record');
+    window.zurueck = (phase, role, o) => { window.mixe = 0; room(2, { isHost: false, me: 'p1' }); show('scr-lobby'); scene = roundOutcome = videoBlobUrl = null; rundenNr = 5; const alt = { title: 'Mein Video', roles: [{ id: 1, name: 'A' }, { id: 2, name: 'B' }] };
+      handleMsg({ t: 'rejoined', phase, role, rid: 5, scene: alt, hatVideoUebertragung: true, players: players.map(p => ({ ...p, role: p.id === 'p1' ? role : 1 })), ...o }, null);
+      handleMsg({ t: 'videoMeta', size: 4, scene: alt, transferId: 'T1', videoId: 'V1' }, null); return !!pendingPhaseRestore; };
+    window.da = () => { handleMsg({ t: 'videoChunk', buf: new Uint8Array(4).buffer, transferId: 'T1', offset: 0 }, null); return [screen_(), window.mixe, rundenNr].join(); };
+    window.pack = () => { handleMsg({ t: 'packMode', on: true }, null); const weg = !pendingPhaseRestore; myPack = { fp: 'F', title: 'P', urls: [], scene: { title: 'P', localPack: true, packFp: 'F', videoUrl: 'blob:p', roles: [{ id: 1, name: 'A' }], lines: [] } };
+      handleMsg({ t: 'packScene', fp: 'F', title: 'P', roles: [{ id: 1, name: 'A' }] }, null); show('scr-wait'); handleMsg({ t: 'mix', data: [], showId: 'S9' }, null); return [weg, scene.title, screen_(), window.mixe].join(); };
+    window.raus = () => { leaveRoom(); return !!pendingPhaseRestore; };`);
+  const finale = { t: 'matchEnd', id: 'E1', list: [], rounds: 2 };
+  assert.equal(g.zurueck('scr-final', 2, { outcome: finale }), false); assert.equal(g.screen_(), 'scr-final'); assert.equal(g.da(), 'scr-final,0,5');
+  assert.equal(g.zurueck('scr-playback', 2, { mix: [], ratingOpen: true }), true); g.say(finale); assert.equal(g.screen_(), 'scr-final'); assert.equal(g.da(), 'scr-final,0,5');
+  assert.equal(g.zurueck('scr-playback', 2, { mix: [], ratingOpen: true }), true); g.say({ t: 'matchLobby' }); assert.equal(g.da(), 'scr-lobby,0,5');
+  assert.equal(g.zurueck('scr-playback', 2, { mix: [], ratingOpen: true }), true); assert.equal(g.da(), 'scr-playback,1,5', 'nothing happened in between: back to the premiere');
+  g.zurueck('scr-lobby', null); g.say({ t: 'go', rid: 6 }); assert.equal(g.screen_(), 'scr-wait'); assert.equal(g.da(), 'scr-wait,0,6', 'watching');
+  g.zurueck('scr-lobby', 2); g.say({ t: 'go', rid: 6 }); assert.equal(g.screen_(), 'scr-lobby', 'does not record without a film'); assert.equal(g.da(), 'scr-record,0,6');
+  g.zurueck('scr-lobby', 1); assert.equal(g.pack(), 'true,P,scr-playback,1');
+  assert.equal(g.zurueck('scr-playback', 2, { mix: [] }), true); assert.equal(g.raus(), false, 'left the room meanwhile');
+});
+test('host: nothing counts before a valid "hello"', t => {
+  const h = app(t, ROOM + `window.go_ = hallo => { room(3); logicalHostKey = 'k-p1'; show('scr-lobby'); conns.clear(); const on = {}, c = { peer: 'p1', open: true, on: (e, f) => { on[e] = f; }, send() {}, close() { this.open = false; } };
+      setupHostConn(c); on.open(); if (hallo) on.data({ t: 'hello', key: hallo, name: 'Name1' }); on.data({ t: 'hostCmd', cmd: 'kick', pid: 'p2' }); const kick = players.length; on.data({ t: 'bye' }); return [kick, players.length].join(); };`);
+  assert.equal(h.go_(), '3,3'); assert.equal(h.go_('fremd'), '3,3'); assert.equal(h.go_('k-p1'), '2,1');
+});
+test('host: whoever left and comes back is known to everybody under the new address', t => {
+  const h = app(t, ROOM + `window.go_ = () => { room(3, { mode: 'duell' }); show('scr-playback'); duelInfo = { aId: 'p1', bId: 'p0', roleId: 1, names: {} }; matchLeute.set('k-p1', { id: 'p1', out: false }); players = players.filter(p => p.id !== 'p1'); window.sent = [];
+      handleMsg({ t: 'hello', key: 'k-p1', name: 'Name1' }, { peer: 'neu', open: true, send() {}, close() {} }); const m = window.sent.find(x => x.t === 'playerBack') || {}; return [duelInfo.aId, m.alt, m.neu, m.name].join(); };`);
+  assert.equal(h.go_(), 'neu,p1,neu,Name1');
+});
+test('scene titles in English say "Part", not "Teil"', t => {
+  const w = app(t, `window.go_ = l => { setLang(l); return sceneTitleDisplay('Code Geass episode 1 — Teil 1/3 (24 Rollen)'); };`);
+  assert.equal(w.go_('en'), 'Code Geass episode 1 — Part 1/3 (24 roles)'); assert.equal(w.go_('de'), 'Code Geass episode 1 — Teil 1/3 (24 Rollen)');
+});
+test('the host closes the room during the premiere: watching goes on, but the code is forgotten', async t => {
+  const w = app(t, ROOM + `window.go_ = phase => { room(2, { isHost: false, me: 'p1' }); show(phase); mixItems = [{}]; dropPeer = renderPremState = () => {}; rememberRoom('12345'); handleMsg({ t: 'kicked', closed: true }, null); return [screen_(), sessionStorage.getItem('ss_raum')].join(); };`);
+  assert.equal(w.go_('scr-playback'), 'scr-playback,'); assert.equal(w.go_('scr-lobby'), 'scr-start,');
 });

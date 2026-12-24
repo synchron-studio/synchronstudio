@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { Character, TimelineClip } from '../types';
 import { applySmartQuotes, getSmartFilenameForCharacter } from '../utils/ini';
-import { toggleSpeaker } from '../utils/clipHelpers';
+import { NO_LINE_PICTURE, toggleSpeaker } from '../utils/clipHelpers';
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
 
 interface ClipInspectorProps {
@@ -159,6 +159,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({
     onUpdateClip(selectedClip.id, {
       dubCharacters: updated,
       imageFilename: autoImage,
+      ...(primaryCharName === selectedClip.dubCharacters[0] ? {} : NO_LINE_PICTURE),   // andere Figur: nicht das Bild der alten behalten
       filename: updatedFilename,
     });
   };

@@ -5,7 +5,7 @@
    Modus B: Realtime (eigene Videos ohne Timings)
    ═══════════════════════════════════════════════════════════════ */
 
-const APP_VERSION = "9.37.0";
+const APP_VERSION = "9.37.1";
 
 // Letzte Fehler & Warnungen für „🐞 Problem melden“ mitschreiben — bleibt nur im Speicher
 // dieses Browsers, verschickt wird nichts automatisch.
@@ -278,12 +278,13 @@ let logicalHostKey = null;
 let hostConn = null;
 const conns = new Map();
 let players = [];                 // [{id,name,role,ready,done,total}]
-function iAmLogicalHost() { return !!(logicalHostKey && logicalHostKey === myKey); }
+function iAmLogicalHost() { return !!(logicalHostKey && (logicalHostKey === myKey || logicalHostKey === schluesselAbdruck(myKey))); }
 function applyLogicalHostLabels() {
+  const lead = [logicalHostKey, schluesselAbdruck(logicalHostKey)];
   players.forEach(p => {
     if (!p) return;
     const base = stripHostTag(p.name);
-    p.name = (logicalHostKey && p.key === logicalHostKey) ? withHostTag(base) : base;
+    p.name = (logicalHostKey && lead.includes(p.key)) ? withHostTag(base) : base;
   });
 }
 
@@ -298,6 +299,51 @@ try { myKey = sessionStorage.getItem("ss_key") || localStorage.getItem("ss_key")
 if (!myKey) {
   myKey = newKey();
   try { localStorage.setItem("ss_key", myKey); } catch {}
+}
+/** SHA-256 als Hex-Text, sofort (crypto.subtle antwortet erst verzögert). */
+function sha256(text) {
+  const k = [], h = [], rot = (x, n) => x >>> n | x << 32 - n, bruch = x => (x - Math.floor(x)) * 4294967296 | 0;
+  for (let p = 2; k.length < 64; p++) {
+    let prim = true;
+    for (let i = 2; i * i <= p; i++) if (p % i === 0) { prim = false; break; }
+    if (!prim) continue;
+    if (h.length < 8) h.push(bruch(Math.sqrt(p)));
+    k.push(bruch(Math.cbrt(p)));
+  }
+  const b = new TextEncoder().encode(text), m = new Uint8Array((b.length + 8 >> 6) + 1 << 6), v = new DataView(m.buffer);
+  m.set(b); m[b.length] = 128; v.setUint32(m.length - 4, b.length * 8);
+  for (let o = 0; o < m.length; o += 64) {
+    const w = [];
+    let [a, b1, c, d, e, f, g, z] = h;
+    for (let i = 0; i < 64; i++) {
+      const x = w[i - 15], y = w[i - 2];
+      w[i] = i < 16 ? v.getInt32(o + i * 4)
+        : (rot(y, 17) ^ rot(y, 19) ^ y >>> 10) + w[i - 7] + (rot(x, 7) ^ rot(x, 18) ^ x >>> 3) + w[i - 16] | 0;
+      const t1 = z + (rot(e, 6) ^ rot(e, 11) ^ rot(e, 25)) + (e & f ^ ~e & g) + k[i] + w[i] | 0;
+      const t2 = (rot(a, 2) ^ rot(a, 13) ^ rot(a, 22)) + (a & b1 ^ a & c ^ b1 & c) | 0;
+      z = g; g = f; f = e; e = d + t1 | 0; d = c; c = b1; b1 = a; a = t1 + t2 | 0;
+    }
+    [a, b1, c, d, e, f, g, z].forEach((x, i) => { h[i] = h[i] + x | 0; });
+  }
+  return h.map(x => (x >>> 0).toString(16).padStart(8, "0")).join("");
+}
+// Der Schlüssel ist ein Geheimnis zwischen Spieler und Raum-Besitzer. Früher ging er mit jedem Spielstand an ALLE:
+// Wer ihn mitlas, konnte sich als ein anderer ausgeben — auch als Host. Die anderen bekommen deshalb nur einen
+// Abdruck davon. Der bleibt immer gleich, lässt sich aber nicht zurückrechnen.
+const abdruecke = new Map();
+function schluesselAbdruck(key) {
+  if (!key) return key;
+  let a = abdruecke.get(key);
+  if (!a) abdruecke.set(key, a = "#" + sha256(key).slice(0, 32));
+  return a;
+}
+/** Die Spieler so, wie sie an die anderen gehen: statt der Schlüssel nur deren Abdruck. */
+function leuteFuerAlle() { return players.map(p => p && p.key ? { ...p, key: schluesselAbdruck(p.key) } : p); }
+/** Wer die Leitung hat, für diesen Empfänger: ein Abdruck. Nur wer selbst leitet, bekommt den eigenen Schlüssel —
+ *  ein Fenster, das noch mit der Version davor offen ist, erkennt sich sonst nicht wieder. */
+function leitungFuer(peerId) {
+  const p = logicalHostKey && players.find(x => x.key === logicalHostKey);
+  return p && p.id === peerId ? logicalHostKey : schluesselAbdruck(logicalHostKey);
 }
 let raumCode = null;              // aktueller Raum, für den Wiederverbindungs-Versuch
 let absichtlichWeg = false;       // per Knopf verlassen → nicht wieder reinversuchen
@@ -583,6 +629,11 @@ function revokeFetchedVideo() {
   fetchedVideoBlobUrl = null;
 }
 
+/** Rückkehr wartet noch auf das Video vom Host, aber der hat inzwischen die Szene gewechselt: nicht mehr warten.
+ *  Sonst wurde der nächste Mix nur dazugelegt, und man saß während der ganzen Premiere im Warteraum. */
+function rueckkehrVergessen() {
+  if (pendingPhaseRestore) { pendingPhaseRestore = null; wvBannerAus(); }
+}
 /** Szene-Video-Zustand leeren (CDN-Blob + Host-Upload), Lade-Flags zurück. */
 function clearSceneVideoState() {
   sceneChoiceToken++;
@@ -732,15 +783,18 @@ function beginSceneVideoLoad(src) {
     return;
   }
   if (/^blob:/i.test(src)) {
+    sceneVideoBusy = true;
     if (preview) preview.src = src;
     waitCanPlay(preview, 30000, signal).then(() => {
       if (token !== sceneVideoLoadToken) return;
+      sceneVideoBusy = false;
       reportLoadProgress(100, true);
       setBar("download-bar", 100);
       status("lobby-status", videoDaText());
       flushPendingStart();
     }).catch(e => {
       if (signal.aborted) return;
+      sceneVideoBusy = false;
       reportLoadProgress(0, false);
       loadFailure("lobby-status", () => retrySceneVideoLoad(src));
     });
@@ -1056,6 +1110,29 @@ document.body.insertAdjacentHTML("beforeend",
    </div>`);
 
 const PATCH_NOTES = [
+  { v: "9.37.1", items: [
+    "⚡ Die Lobby mit der Szenen-Auswahl öffnet am Handy gut doppelt so schnell, auch Filter und Favoriten reagieren flotter",
+    "🎙 Aufnahme: Der Startton landet nicht mehr mit im Take, Safari und Firefox hängen nicht mehr am ersten Mikro fest, wenn du ein Headset anschließt, und ohne Mikro-Freigabe kommst du trotzdem durch alle Zeilen",
+    "🔌 Verbindung kurz weg: Du verpasst die nächste Premiere nicht mehr, fliegst beim Nachbessern nicht mehr aus der Kabine, und nach der Bewertung bleibt der Raum nicht mehr stehen",
+    "🔄 Seite neu geladen: Passiert das mitten in der Kabine (am Handy geht das schnell), sind deine fertigen Takes nach dem Beitreten wieder da, und der Raumcode steht schon im Feld",
+    "🥊 Duell und Match: Ein Take, der etwas zu spät ankommt, zählt noch — und wer vor dem Ende geht, behält Namen und Punkte",
+    "🏆 Siegerehrung: Der Film läuft nicht mehr nochmal über dem Podest los, wenn jemand den Raum verlässt",
+    "📦 Eigene Packs: Gleichnamige Zeilen aus verschiedenen Unterordnern gehen nicht mehr verloren, und ein kaputter Hintergrundton wird gemeldet",
+    "✂️ Szenen-Editor: Ein neues Figurenbild kommt jetzt auch im fertigen Pack an, kopierte Zeilen behalten ihre Stimme, und die Vorschau redet auf der Startseite nicht mehr weiter",
+    "🔒 Sicherer: Deine geheime Kennung sieht nur noch der Raum-Besitzer — so kann sich niemand mehr als jemand anderes ausgeben",
+    "📱 Kleinigkeiten: „Nur Ton speichern“ braucht bei sehr langen Szenen am Handy viel weniger Speicher, nach einer abgebrochenen ersten Aufnahme steht wieder „Aufnehmen“ auf dem Knopf, und Cornelius Fudge hat endlich sein eigenes Bild"
+  ], itemsEn: [
+    "⚡ The lobby with the scene list opens more than twice as fast on phones, filters and favorites react quicker too",
+    "🎙 Recording: the start beep no longer ends up in your take, Safari and Firefox no longer stick to the first microphone when you plug in a headset, and without microphone access you can still get through all lines",
+    "🔌 Connection gone for a moment: you no longer miss the next premiere, no longer get thrown out of the booth while redoing a line, and the room no longer gets stuck after the rating",
+    "🔄 Page reloaded: if that happens in the middle of the booth (easy on a phone), your finished takes are back after joining again, and the room code is already filled in",
+    "🥊 Duel and match: a take that arrives a little late still counts — and if you leave before the end you keep your name and points",
+    "🏆 Winners’ ceremony: the film no longer starts again over the podium when somebody leaves the room",
+    "📦 Custom packs: lines with the same name in different subfolders no longer get lost, and a damaged backing track is reported",
+    "✂️ Scene editor: a new character picture now really ends up in the finished pack, copied lines keep their voice, and the preview no longer keeps talking on the home page",
+    "🔒 Safer: only the owner of the room sees your secret ID — nobody can pretend to be someone else any more",
+    "📱 Small things: “Save audio only” needs far less memory for very long scenes on phones, after a cancelled first take the button says “Record” again, and Cornelius Fudge finally has his own picture"
+  ]},
   { v: "9.37.0", items: [
     "🧹 Großputz: Das ganze Spiel Stück für Stück durchgeprüft und mehrere hundert Fehler behoben — auf Handy, Tablet und PC",
     "🔁 „Neue Runde (gleiche Szene)“ lässt sich wieder starten, und ein zweites Match oder Battle Royale im selben Raum fängt sauber von vorne an",
@@ -2372,8 +2449,10 @@ const PATCH_NOTES = [
   { v: "4.7", items: ["✂️ Frame-genaues Timing im Editor, Wellenform-Vorschau beim Line-Setzen", "🔁 Einzelne Lines nachträglich neu einsprechen (Redo), ohne die ganze Szene zu wiederholen"] }
 ];
 function renderPatchNotes() {
+  // Ältere Einträge gibt es nur auf Deutsch: im englischen Spiel einmal dazusagen
+  const abHier = getLang() === "en" ? PATCH_NOTES.find(g => !g.itemsEn) : null;
   $("patchnotes-body").innerHTML = PATCH_NOTES.map(g => `
-    <div>
+    <div>${g === abHier ? '<p class="sub" style="margin:0 0 10px">Some of the older notes are only available in German.</p>' : ""}
       <div style="font-family:var(--font-display);color:var(--amber);margin-bottom:6px">v${g.v}</div>
       <ul style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px">${(getLang() === "en" && g.itemsEn ? g.itemsEn : g.items).map(i => `<li>${i}</li>`).join("")}</ul>
     </div>`).join("");
@@ -2404,6 +2483,9 @@ try {
   const savedName = localStorage.getItem("ss_name");
   if (savedName) whenReady(() => { $("in-name").value = savedName; });
   const savedMic = JSON.parse(localStorage.getItem("ss_mic") || "null");
+  // Safari und Firefox: Bis 9.36.3 merkte sich das Spiel dort ungefragt das erste Mikro und überging später das Headset.
+  // own = selbst ausgesucht, alles andere gilt nicht als Wahl
+  if (savedMic && !savedMic.own && !/Chrome\//.test(navigator.userAgent)) savedMic.deviceId = null;
   if (savedMic) Object.assign(micSettings, savedMic);
 } catch {}
 function saveName() { try { localStorage.setItem("ss_name", myName); } catch {} }
@@ -2515,7 +2597,7 @@ const AVATAR_CHARS = [
   { img: "scenes/higurumatrial/tengen.png", label: "Tengen" },
   { img: "scenes/harrycedric/harry.png", label: "Harry" },
   { img: "scenes/harrycedric/dumbledore.png", label: "Dumbledore" },
-  { img: "scenes/harrycedric/molly.png", label: "Molly" },
+  { img: "scenes/harrycedric/molly.png", label: "Cornelius Fudge" },
   { img: "scenes/harrycedric/amos.png", label: "Amos Diggory" },
   { img: "scenes/todoflash/todo.png", label: "Todo" },
   { img: "scenes/todoflash/takada.png", label: "Takada" },
@@ -2851,7 +2933,7 @@ const AVATAR_CHARS = [
   { img: "scenes/big_bang_drive/isagi.png", label: "isagi · big bang drive" },
   { img: "scenes/big_bang_drive/raichi.png", label: "raichi · big bang drive" },
   { img: "scenes/big_bang_drive/igaguri.png", label: "igaguri · big bang drive" },
-  { img: "scenes/big_bang_drive/nanasae.png", label: "nanasae · big bang drive" },
+  { img: "scenes/big_bang_drive/nanasae.png", label: "Nanase · big bang drive" },
   { img: "scenes/big_bang_drive/ego.png", label: "ego · big bang drive" },
   { img: "scenes/laugh_jabber_zankas_aftermath_gachiakuta/jabber.png", label: "Jabber · LAUGH, Jabber & Zankas aftermath — Gachiakuta" },
   { img: "scenes/laugh_jabber_zankas_aftermath_gachiakuta/backing_vocals_for_jabber.png", label: "Backing vocals for Jabber · LAUGH, Jabber & Zankas aftermath — Gachiakuta" },
@@ -2985,9 +3067,9 @@ const AVATAR_CHARS = [
   { img: "scenes/attack_on_titan_declaration_of_war/eren.png", label: "Eren · Attack on Titan — Declaration of War" },
   { img: "scenes/attack_on_titan_declaration_of_war/falco.png", label: "Falco · Attack on Titan — Declaration of War" },
   { img: "scenes/attack_on_titan_declaration_of_war/reiner.png", label: "Reiner · Attack on Titan — Declaration of War" },
-  { img: "scenes/frieren_hoard_of_treasure/frierenthegoat.png", label: "frierenthegoat · Frieren — Hoard of Treasure" },
-  { img: "scenes/frieren_hoard_of_treasure/ferndisimo.png", label: "ferndisimo · Frieren — Hoard of Treasure" },
-  { img: "scenes/frieren_hoard_of_treasure/starkdaredhead.png", label: "starkdaredhead · Frieren — Hoard of Treasure" },
+  { img: "scenes/frieren_hoard_of_treasure/frierenthegoat.png", label: "Frieren · Frieren — Hoard of Treasure" },
+  { img: "scenes/frieren_hoard_of_treasure/ferndisimo.png", label: "Fern · Frieren — Hoard of Treasure" },
+  { img: "scenes/frieren_hoard_of_treasure/starkdaredhead.png", label: "Stark · Frieren — Hoard of Treasure" },
   { img: "scenes/a_silent_voice_amusement_park/miki.png", label: "Miki · A Silent Voice — Amusement Park" },
   { img: "scenes/a_silent_voice_amusement_park/tomohiro.png", label: "Tomohiro · A Silent Voice — Amusement Park" },
   { img: "scenes/a_silent_voice_amusement_park/shoya.png", label: "Shoya · A Silent Voice — Amusement Park" },
@@ -3344,6 +3426,14 @@ function avatarSeries(c) {
 }
 // Suche verzeiht Umlaute, Akzente und Abkürzungen („thaddaeus“, „cafe“, „jjk“)
 const AVATAR_ALIAS = { "Jujutsu Kaisen": "jjk", "My Hero Academia": "mha bnha", "Attack on Titan": "aot snk", "Marvel": "spiderman spider-man", "Freunde": "friends", "Sonstige": "other" };
+// Ein paar Figuren stehen mit deutschem Namen in der Liste — im englischen Spiel übersetzt anzeigen
+const AVATAR_EN = [[/^Café-Chef/, "Café owner"], [/^Lebkuchenmann/, "Gingerbread Man"], [/^Wach(e|mann)\b/, "Guard"], [/^Gast\b/, "Guest"], [/^Fliegender Holländer/, "Flying Dutchman"],
+  [/^Mutter\b/, "Mother"], [/^Vater\b/, "Father"], [/^Sohn\b/, "Son"], [/^Kind\b/, "Kid"], [/^Hakuji's Vater/, "Hakuji's father"], [/^Erzähler\b/, "Narrator"], [/^Anrufer \(Telefon\)/, "Caller (phone)"],
+  [/^Anderer Typ/, "Other guy"], [/^Geist\b/, "Ghost"], [/^Kandidat\b/, "Contestant"], [/^Verkäufer\b/, "Salesman"], [/^Zauberspiegel/, "Magic Mirror"], [/^Grüner Guy/, "Green Guy"], [/^Larry der Hummer/, "Larry the Lobster"],
+  [/^Thadd(äus|eus)/, "Squidward"], [/\(Blasen\)/, "(Bubbles)"], [/\(Toji-Kampf\)/, "(Toji fight)"], [/\(Geisterpiraten\)/, "(Ghost pirates)"], [/\(Zerhacker\)/, "(Slasher)"], [/\(Sprechanlage\)/, "(intercom)"],
+  [/\(Roboter\)/, "(robot)"], [/\(ganzer Kampf\)/, "(full fight)"], [/\bTeil (\d)/, "Part $1"], [/\(Deutsch\)/, "(German)"]];
+const avatarEn = label => AVATAR_EN.reduce((s, [de, en]) => s.replace(de, en), label);
+const avatarName = c => { const n = getLang() === "en" ? avatarEn(c.label) : c.label; return n[0].toUpperCase() + n.slice(1); };
 const plainText = s => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 const searchText = s => plainText(s) + " " + plainText(s.replace(/ä/gi, "ae").replace(/ö/gi, "oe").replace(/ü/gi, "ue").replace(/ß/g, "ss"));
 const avatarSeriesLabel = (name) => name === "Sonstige" ? tt("Other", "Sonstige") : name === "Freunde" ? tt("Friends", "Freunde") : name;
@@ -3407,11 +3497,11 @@ function renderAvatarList() {
     const name = avatarSeriesLabel(g.name);
     // Gesucht wird immer in allen Serien
     const chars = words.length ? g.chars.filter(c => {
-      c.search ||= searchText([c.label, g.name, (c.img.split("/")[1] || "").replace(/_/g, " "), AVATAR_ALIAS[g.name] || ""].join(" "));
+      c.search ||= searchText([c.label, avatarEn(c.label), g.name, (c.img.split("/")[1] || "").replace(/_/g, " "), AVATAR_ALIAS[g.name] || ""].join(" "));
       return words.every(w => c.search.includes(w));
     }) : g.chars;
     // Bilder erst laden, wenn sie in Sichtweite kommen (mehrere hundert Dateien)
-    if (chars.length) html += section(name, chars.map(c => btn("char", c.img, ` data-bg="${esc(c.img)}" title="${esc(c.label)}" aria-label="${esc(c.label)}"`, "")).join(""));
+    if (chars.length) html += section(name, chars.map(c => btn("char", c.img, ` data-bg="${esc(c.img)}" title="${esc(avatarName(c))}" aria-label="${esc(avatarName(c))}"`, "")).join(""));
   }
   list.innerHTML = html || `<p class="small">${esc(tt("Nothing found.", "Nichts gefunden."))}</p>`;
   list.scrollTop = 0;
@@ -3526,7 +3616,7 @@ function micNeeded() {
     || (MIC_ANDROID && !!document.querySelector("#scr-booth.active, #scr-record.active"));
 }
 function parkMic() {
-  if (!micStream || recording || recBusy || !(IS_IOS || (MIC_ANDROID && !micNeeded()))) return;   // iPhone: ein zu Ende gehender Mikro-Test schaltete sonst der nächsten Aufnahme das Mikro ab
+  if (!micStream || recording || recBusy || rtMicHold || !(IS_IOS || (MIC_ANDROID && !micNeeded()))) return;   // iPhone: ein zu Ende gehender Mikro-Test schaltete sonst der nächsten Aufnahme das Mikro ab
   micStream.getTracks().forEach(t => t.stop());
   micStream = null;
   micParked = true;
@@ -3550,10 +3640,11 @@ let micFehler = "", micLiveId = null;   // micLiveId: was gerade aufnimmt — ge
 const micWish = () => JSON.stringify([micSettings.deviceId || null, !!micSettings.ns, !!micSettings.ec, !!micSettings.agc]);
 function buildMic() {
   if (!micRun) {
-    const run = micRun = { wish: micWish(), promise: null };
-    run.promise = buildMicNow().finally(() => { if (micRun === run) micRun = null; });
+    const run = micRun = { wish: micWish(), gen: micGen, promise: null };
+    run.promise = buildMicNow(run).finally(() => { if (micRun === run) micRun = null; });
     return run.promise;
   }
+  micRun.gen = micGen;   // Raum gewechselt, während der Browser noch fragt: „Erlauben“ gilt dann für den neuen Raum
   if (!micRunNext && micRun.wish === micWish()) return micRun.promise;   // genau das läuft schon
   if (!micRunNext) micRunNext = micRun.promise.then(() => { micRunNext = null; return buildMic(); });
   return micRunNext;
@@ -3564,8 +3655,7 @@ function releaseMic() {
   if (micStream) { try { micStream.getTracks().forEach(t => t.stop()); } catch {} micStream = null; }
   pegelAus(); setAudioMode("playback");
 }
-async function buildMicNow() {
-  const gen = micGen;
+async function buildMicNow(run) {
   const quiet = micParked && localMicState === "ready";   // nur zurückgeholt — nicht jedes Mal allen melden
   if (!quiet) reportMicState("pending");
   try {
@@ -3573,7 +3663,7 @@ async function buildMicNow() {
     if (micStream) micStream.getTracks().forEach(t => t.stop());
     micStream = null;
     const acquired = await getMicStream(micSettings.deviceId || micLiveId);
-    if (gen !== micGen) {   // inzwischen den Raum verlassen
+    if (run.gen !== micGen) {   // inzwischen den Raum verlassen
       acquired.getTracks().forEach(t => t.stop());
       setAudioMode("playback");
       reportMicState("unknown");
@@ -3695,7 +3785,7 @@ function pegelAus() {
   vuPeak = 0; updateVuMeter(0);
   [...micDots, $("gate-lamp"), $("booth-gate-lamp")].forEach(el => setBgIfChanged(el, "#3a3a46"));
 }
-let gateRAF = null, gateSlowT = null;
+let gateRAF = null, gateSlowT = null, gateLaut = 0, gateLautT = 0;   // gateLaut: so laut war die Stimme in den letzten Sekunden
 const micDots = document.getElementsByClassName("mic-live-dot");   // eigene Karte steht in Lobby, Kabine und Warteraum
 function setBgIfChanged(el, bg) {
   if (el && el.__bg !== bg) { el.style.background = bg; el.__bg = bg; }
@@ -3722,7 +3812,11 @@ function startGateLoop() {
     for (const dot of micDots) setBgIfChanged(dot, rms > 0.02 ? "var(--ok)" : "#3a3a46");
     updateVuMeter(rms);
 
-    const thr = micSettings.gate * 0.02 / (micSettings.gain || 1);   // unterste Schwelle von applyGateToBuffer (dort nach dem Regler „Lautstärke“)
+    // Schwelle wie in applyGateToBuffer (dort nach dem Regler „Lautstärke“): Sie richtet sich nach der Stimme. Vorher blieb
+    // das Lämpchen bei lauterem Rauschen grün, obwohl das Gate es in der fertigen Aufnahme leiser macht
+    const laut = micSettings.gain || 1;
+    gateLaut = Math.max(rms * laut, gateLaut * Math.pow(0.5, (now - gateLautT) / 6000)); gateLautT = now;
+    const thr = micSettings.gate * Math.min(0.14, Math.max(0.02, gateLaut * 0.35)) / laut;
     if (thr <= 0) {
       if (!gateOpen) { micGateNode.gain.setTargetAtTime(1, audioCtx.currentTime, 0.01); gateOpen = true; }
       setBgIfChanged($("gate-lamp"), "var(--ok)");
@@ -4303,7 +4397,7 @@ async function initMicAnzeige(ok) {
   $("mic-gain").value = micSettings.gain; $("mic-gain-val").textContent = Math.round(micSettings.gain * 100) + "%";
   $("mic-gate").value = micSettings.gate; $("mic-gate-val").textContent = micSettings.gate <= 0 ? tt("Off", "Aus") : Math.round(micSettings.gate * 100) + "%";
   if (document.querySelector("#scr-mic.active")) startVizOn("mic-viz");
-  $("btn-mic-done").disabled = false;
+  $("btn-mic-done").disabled = micTestBusy;   // Filter mitten in der Test-Aufnahme umgestellt: erst fertig testen
   status("mic-status", tt("Speak into the mic — bars should move. Then do a test record!", "Sprich rein — die Bars sollen ausschlagen. Dann Test aufnehmen!"));
 }
 // Test-Aufnahme (3 s) — gemeinsam für Mikro-Setup und Lobby. Sperre gegen Doppelklick:
@@ -4323,7 +4417,8 @@ async function runMicTest(statusId, playback, role = { effect: "none" }) {
     status(statusId, tt("🎤 Speak for 3 seconds …", "🎤 Sprich jetzt 3 Sekunden …"));
     const rec = takeRecorder();
     const stopped = new Promise(res => { rec.onstop = res; });
-    rec.start(); SFX.rec();
+    SFX.rec(); await new Promise(r => setTimeout(r, 150));   // Startton nicht mit aufnehmen
+    rec.start();
     await new Promise(r => setTimeout(r, 3000));
     try { if (rec.state !== "inactive") rec.stop(); } catch {}
     SFX.stop();
@@ -4375,6 +4470,7 @@ $("mic-device").onchange = e => {
   const id = e.target.value;
   if (!id) return;
   micSettings.deviceId = usableMicId(id) ? id : null;   // „Standard“ gewählt = keine feste Wahl mehr
+  micSettings.own = !!micSettings.deviceId;
   micLiveId = null;
   micNeu();
 };
@@ -4638,6 +4734,7 @@ $("btn-create").onclick = () => {
     logicalHostKey = myKey;
     absichtlichWeg = false;
     hostHandoffActive = false;
+    rememberRoom(null);
     raumCode = randCode();
     startHostPeer(0, false);
   });
@@ -4796,6 +4893,7 @@ function gastBeitreten(code, wiederkehr, attempt, preferBroker) {
       clearJoinFailTimers();
       if (iceWatchTimer) { clearInterval(iceWatchTimer); iceWatchTimer = null; }
       warSchonDrin = true;
+      rememberRoom(code);
       try { myConn.dataChannel.addEventListener("message", () => { letztesZeichen = Date.now(); }); } catch {}   // auch Teile einer großen Nachricht sind ein Lebenszeichen
       activeBrokerIdx = roomBrokerIdx = brokerIdx;
       // Handoff-Disconnect vorbei — ab hier bei Abbruch wieder normal nachfassen
@@ -5087,7 +5185,9 @@ show = function(id) {
   if (id !== "scr-lobby") stopLobbyPreview();
   // Siegerehrung: Wiederholung stoppen, aber ein laufendes Video-Speichern nicht abbrechen
   if (id === "scr-final" && $("dl-progress")?.style.display === "none") { stopPremPlayback(); if (premPaused) { premPaused = false; if (ctxAsleep()) getCtx(); } }
+  else if (id === "scr-final" && premNodes) premNodes.hearGain.gain.value = 0;   // speichert noch: hier stumm, die Datei behält ihren Ton
   updateLobbyMusic();
+  if (id === "scr-playback") takeSafe.clear();   // beim Host angekommen
   if (id === "scr-wait") renderRedoPanel("redo-panel-wait");   // wer diesmal nur zuschaut, sah hier noch seine Zeilen der letzten Runde und konnte damit fremde überschreiben
   if (id === "scr-lobby") syncHostUi();   // außerhalb der Lobby aufgerufen blendet es die Host-Karten aus: Der Raum-Besitzer bekam sie danach nie zurück
   if (id === "scr-lobby" || id === "scr-wait") { startTipRotation(); renderSettingsView(); } else clearInterval(tipTimer);
@@ -5768,7 +5868,7 @@ const duelVotes = {};         // Host: voterId -> "a" | "b"
 // ═════════════════════════════════════════════════════════════
 // RAUM VERLASSEN — sauberer Reset ohne Seiten-Reload
 // ═════════════════════════════════════════════════════════════
-function leaveRoom(statusMsg) {
+function leaveRoom(statusMsg, elsewhere) {
   pendingConfirm = null; $("leave-confirm-overlay").style.display = "none";   // eine offene Rückfrage gehört zum alten Raum
   closeLibraryPreview();
   // Bewusst gegangen: kein Wiederverbinden versuchen, und der Host soll den Platz
@@ -5787,6 +5887,7 @@ function leaveRoom(statusMsg) {
   try { if (lineRec && lineRec.state === "recording") lineRec.stop(); } catch {}
   clearInterval(recTimer); clearInterval(cbTimer);
   premSyncGen++; playNodes.forEach(n => { try { n.stop(); } catch {} }); playNodes = [];
+  releasePremWakeLock();   // sonst blieb der Bildschirm des Handys danach für immer an
   stopGateLoop();
   stopLobbyViz();
   clearTimeout(stateBroadcastTimer); stateBroadcastTimer = null;
@@ -5804,6 +5905,8 @@ function leaveRoom(statusMsg) {
   localVideoBuf = null; clearSceneVideoState();
   takes = {}; myLines = []; curLine = 0; outtakes = []; mixItems = []; collected.clear(); collectedOuttakes.clear();
   meineAbgaben = [];   // sonst würden Takes aus diesem Raum beim nächsten Raum nachgereicht
+  if (!elsewhere) takeSafe.clear();   // das andere Fenster macht mit diesen Takes weiter
+  rememberRoom(null);
   resetArena();
   match = { mode: "free", rounds: 3, round: 1, totals: {}, autoRoulette: true, buddyGivers: {} };
   myBuddyUsed = false; matchLeute.clear();
@@ -5828,6 +5931,7 @@ function roomClosedByHost() {
   // Premiere ist schon da? Dann niemanden rauswerfen: ansehen und speichern geht auch ohne Raum.
   if (aktuellePhase() === "scr-playback" && mixItems.length) {
     absichtlichWeg = true;
+    rememberRoom(null);
     cancelConnectAttempts();
     dropPeer();
     if (isRatingCardOpen() && !roundOutcome) $("rate-card").style.display = "none";   // ein Ergebnis kommt nicht mehr
@@ -6048,6 +6152,21 @@ if (invitedCode) whenReady(() => {
   if (btn) btn.classList.add("primary");
 });
 
+// Seite neu geladen (am Handy passiert das auch von selbst): Der Raum steht noch, also steht auch sein Code schon wieder da.
+// Der Einladungs-Link von damals wird mitgemerkt: Steht jetzt ein anderer in der Adresse, zählt die neue Einladung
+function rememberRoom(code) { try { if (code) sessionStorage.setItem("ss_raum", code + "|" + (invitedCode || "")); else sessionStorage.removeItem("ss_raum"); } catch {} }
+whenReady(() => {
+  let code = "", link = "";
+  try { [code, link] = (sessionStorage.getItem("ss_raum") || "").split("|"); } catch {}
+  if (!isRoomCode(code) || code === invitedCode || (invitedCode && invitedCode !== link)) return;
+  const field = $("in-code"), note = $("invite-note");
+  field.value = code;
+  note.textContent = tt("🔌 You were just in room ", "🔌 Du warst gerade in Raum ") + code + tt(" — hit Join to get back in.", " — mit „Beitreten“ bist du wieder drin.");
+  note.style.display = "";
+  $("btn-join").classList.add("primary");
+  field.addEventListener("input", () => { if (!invitedCode) note.style.display = "none"; }, { once: true });
+});
+
 function enterLobby(code) {
   $("lobby-code").textContent = code;
   syncCodeVisibility();
@@ -6087,10 +6206,17 @@ function leitungTot(conn) {
 function setupHostConn(conn) {
   // Sofort merken — sonst verpasst broadcastState den ersten hello (open kommt manchmal zu spät)
   const owner = peer;
-  const track = () => { if (conn && conn.peer && owner === peer) conns.set(conn.peer, conn); };
+  const track = () => {
+    if (!conn || !conn.peer || owner !== peer) return;
+    // Die Adresse gehört schon einem Mitspieler, dessen Leitung noch steht: erst „hello“ (mit seiner Kennung) entscheidet, wer sie bekommt
+    const alt = conns.get(conn.peer);
+    if (alt && alt !== conn && alt.open && players.some(p => p.id === conn.peer)) return;
+    conns.set(conn.peer, conn);
+  };
   track();
   conn.on("open", () => { track(); leitungTot(conn); });
-  conn.on("data", (msg) => { if (owner === peer) handleMsg(msg, conn); });
+  // Ohne „hello“ zählt nichts: Sonst konnte eine fremde Leitung unter der Adresse eines Mitspielers für ihn kicken oder gehen
+  conn.on("data", (msg) => { if (owner === peer && (conn.istDrin || msg?.t === "hello")) handleMsg(msg, conn); });
   conn.on("close", () => {
     if (!isHost) return;   // Raum inzwischen verlassen
     // Hat dieselbe Peer-ID schon eine neue Verbindung? Dann nur die alte vergessen —
@@ -6179,6 +6305,9 @@ function endgueltigWeg(p) {
   if (!p || !players.includes(p)) return;
   const wasLogical = !!(p.key && logicalHostKey && p.key === logicalHostKey);
   if (p.key) { clearTimeout(rueckkehrTimer.get(p.key)); rueckkehrTimer.delete(p.key); }
+  // Seine Sterne dieser Runde werden noch gezählt: Name und Platz im Match schon jetzt merken, nicht erst bei der Auswertung
+  (match.names ||= {})[p.id] = nameOf(p.id);
+  if (p.key) matchLeute.set(p.key, { id: p.id, out: !!p.eliminated });
   players = players.filter(x => x !== p);
   conns.delete(p.id);
   broadcast({ t: "playerLeft", name: p.name });
@@ -6308,14 +6437,12 @@ function commitLogicalHost(newKey, newName) {
   const seinPack = packMode && packPeers[players.find(p => p.key === newKey)?.id];
   if (seinPack && seinPack.fp && seinPack.fp !== packRefFp) { packRefFp = seinPack.fp; applyPackSceneIfReady(); broadcastPackState(); }   // sonst stand der neue Host als „anderes Pack!“ da
   applyLogicalHostLabels();
-  const payload = {
+  broadcast({
     t: "hostHandoff",
-    newKey,
     newName: stripHostTag(newName || ""),
-    oldKey: prev,
+    oldKey: schluesselAbdruck(prev),
     code: raumCode
-  };
-  broadcast(payload);
+  }, id => ({ newKey: leitungFuer(id) }));
   broadcastState();
   syncHostUi();
   const neu = stripHostTag(newName || "?");
@@ -6374,7 +6501,7 @@ async function handleHostCmd(msg, sender) {
     case "loadScene": {
       const s = (msg.sceneId && sceneList.find(x => x.id === msg.sceneId))
         || (msg.sceneIdx != null ? sceneList[msg.sceneIdx] : null);
-      if (!s) break;
+      if (!s) { loadSceneList(); sceneFailed("lobby-status"); break; }   // steht hier nicht in der Liste (nicht geladen oder ältere Fassung)
       if (!await prepareSceneSelection(s, "lobby-status", () => isHost && players.includes(sender) && sender.key === logicalHostKey)) break;
       if (packMode) setPackMode(false);
       resetForNewRound();
@@ -6402,7 +6529,7 @@ async function handleHostCmd(msg, sender) {
     case "duelStart": {
       if (!msg.sceneId || msg.roleId == null || !msg.aId || !msg.bId) break;
       const s = sceneList.find(x => x.id === msg.sceneId);
-      if (!s) break;
+      if (!s) { loadSceneList(); sceneFailed("duel-setup-status"); break; }
       if (!await prepareSceneSelection(s, "duel-setup-status", () => isHost && players.includes(sender) && sender.key === logicalHostKey)) break;
       if (!startDuel(s, msg.roleId | 0, msg.aId, msg.bId)) try { conns.get(sender.id)?.send({ t: "duelFail" }); } catch {}
       break;
@@ -6505,7 +6632,7 @@ function onHostHandoffMsg(msg) {
   syncHostUi();
   renderPlayers();
   renderRoles();
-  if (msg.newKey === myKey) {
+  if (iAmLogicalHost()) {
     showToast(tt("👑 You’re the host now!", "👑 Du bist jetzt Host!"), "join");
     SFX.ok();
     if (aktuellePhase() === "scr-lobby") {
@@ -6576,10 +6703,10 @@ function aktuellePhase() {
   // Mikro-Einstellungen (🎚) liegen nur darüber: Die Runde läuft auf dem Bildschirm weiter, von dem man kam
   return aktiv === "scr-mic" && micReturnScreen !== "scr-start" ? micReturnScreen : aktiv;
 }
-function broadcast(msg) {
-  conns.forEach(c => {
+function broadcast(msg, je) {   // je(peerId): Felder, die nur für diesen Empfänger gelten
+  conns.forEach((c, id) => {
     if (!c.open) return;
-    try { c.send(msg); } catch (error) { console.warn("Broadcast failed for one peer:", msg && msg.t, error); }
+    try { c.send(je ? { ...msg, ...je(id) } : msg); } catch (error) { console.warn("Broadcast failed for one peer:", msg && msg.t, error); }
   });
 }
 let stateBroadcastTimer = null;
@@ -6593,7 +6720,8 @@ function flushStateBroadcast() {
   // einen verlorenen „again“ und flogen mitten in der Aufnahme aus der Kabine.
   const _phase = rundenPhase();
   if (match.mode === "team" && _phase === "scr-lobby" && ensureTeams()) { renderPlayers(); }
-  broadcast({ t: "state", now: Date.now(), players, logicalHostKey, premiereLocked: !!premiereLocked, premPaused: premPaused || premPauseAndere, hostPhase: _phase, stuck: roundStuck });
+  broadcast({ t: "state", now: Date.now(), players: leuteFuerAlle(), premiereLocked: !!premiereLocked, premPaused: premPaused || premPauseAndere, hostPhase: _phase, stuck: roundStuck },
+    id => ({ logicalHostKey: leitungFuer(id) }));
   checkStartable();
   checkAllDone();
   if (isHost) renderPremState();
@@ -6667,7 +6795,7 @@ function rundenPhase() {
 }
 let aufnahmeRollen = "";   // Rollen, für die die laufende Aufnahme gestartet wurde
 /** Host → Wiederkehrer/Nachzügler: der komplette Stand der laufenden Runde. */
-function restoreMsg(role, extra, hello) {
+function restoreMsg(role, extra, hello, peerId) {
   const sameShow = !!showId && !!hello && hello.showId === showId;
   const mix = sameShow ? null : finalTracksData;
   return {
@@ -6675,7 +6803,7 @@ function restoreMsg(role, extra, hello) {
     // Szene-Metadaten IMMER mitschicken (auch bei eigenem Video) — sonst crasht loadMix
     scene: scene || null,
     // players direkt mitschicken — nach Host-Wechsel sonst oft leere Liste beim Ex-Host
-    players, logicalHostKey,
+    players: leuteFuerAlle(), logicalHostKey: leitungFuer(peerId),
     hatVideoUebertragung: !!(scene && localVideoBuf) && !hatEigenesVideo(hello),
     keepReceivedVideo: hatEigenesVideo(hello),
     match: matchPayload(),
@@ -6703,6 +6831,9 @@ function resumeShow(msg) {
   } else if (window.__duelRunSequence && versusUi && iAmLogicalHost()) $("btn-duel-play-start").style.display = "";   // Startbefehl ging mit der Leitung verloren: Knopf wieder zeigen
   if (msg.outcome) applyOutcome(msg.outcome);
   else if (myLastVote) sendHost(myLastVote);
+  // „▶ Weiter“ versteckt sich beim Drücken: Kam das nicht mehr an, hatte niemand im Raum mehr einen Knopf. Wer die Host-Rolle verlor, hatte einen toten
+  if (roundOutcome?.t === "rateResult" && isRatingCardOpen()) $("btn-next-round").style.display = iAmLogicalHost() ? "" : "none";
+  if (myPremLocalReady && !versusUi) sendHost({ t: "premReady" });   // „fertig geladen“ kam vielleicht nicht mehr an — der Host wartete sonst 45 s
   showToast(tt("🔌 Back in — just keep going!", "🔌 Wieder drin — mach einfach weiter!"), "join");
   SFX.ok();
 }
@@ -6711,8 +6842,9 @@ function resumeShow(msg) {
 function applyOutcome(msg, force) {
   const bekannt = !!roundOutcome && !!msg.id && roundOutcome.id === msg.id;
   roundOutcome = msg;
+  if (pendingPhaseRestore) pendingPhaseRestore.outcome = msg;   // hier lädt noch das Video: danach zeigen, statt nochmal abstimmen zu lassen
   if (bekannt && !force) return;   // nach einer kurzen Trennung nochmal geschickt, wird hier schon gezeigt
-  if (msg.t === "matchEnd") { showFinal(msg.list, msg.rounds, msg.championName, msg.championId); return; }
+  if (msg.t === "matchEnd") { rueckkehrVergessen(); showFinal(msg.list, msg.rounds, msg.championName, msg.championId); return; }
   if (msg.t === "rateResult") { if (isRatingCardOpen()) showRateResult(msg.results, msg.eliminatedName); return; }
   if (aktuellePhase() !== "scr-duel-vote") return;
   if (msg.t === "duelResult") showDuelResult(msg.result);
@@ -6745,6 +6877,7 @@ function matchPayload() {
  */
 function sendRoomStateTo(conn) {
   conn.send(settingsMsg());
+  if (!scene) conn.send({ t: "sceneReset" });   // kommt mit der alten Szene auf dem Bildschirm zurück
   if (teamInfo) conn.send({ t: "teamInfo", teamInfo, laufend: true });
   conn.send({ t: "drawState", drawBoard, drawEpoch, full: true });
 }
@@ -6779,20 +6912,23 @@ function applyPhaseRestore(msg) {
   if (msg.scene?.localPack && !localPackScene(msg.scene)) {
     // Seite neu geladen / spät dazugekommen: erst das Pack nochmal ablegen, danach geht es hier weiter
     askForPack(msg.scene.packFp);
+    if (msg.rid !== rundenNr) { outtakes = []; updateOuttakesBtn(); }   // Versprecher der alten Runde — die richtigen kommen gleich nach
     pendingPhaseRestore = Object.assign({}, msg, { forceRestore: true, needsPack: true });
     return;
   }
   if (msg.rid != null && msg.rid !== rundenNr) { msg.neueRunde = true; rundenNr = msg.rid; meineAbgaben = []; }   // inzwischen neu gestartet: die alten Takes zählen nicht mehr
   if (msg.sameShow && msg.showId === showId && gleicheSzene(msg.scene)) { resumeShow(msg); return; }
   // Inzwischen andere Szene? VOR dem Ersetzen vergleichen, danach wäre es immer „dieselbe“ — und der Rückkehrer blieb auf den alten Zeilen sitzen
-  if (msg.scene && !gleicheSzene(msg.scene)) { msg.neueSzene = true; meineAbgaben = []; }
+  const andererFilm = !!msg.scene && !gleicheSzene(msg.scene);
+  if (andererFilm) { msg.neueSzene = true; meineAbgaben = []; }
   const selbeSzene = !!msg.scene && !msg.neueSzene && !msg.neueRunde;
   // Nur kurz weg gewesen, die eigene Aufnahme läuft noch: Szene, Video und Bildschirm nicht anfassen —
   // sonst galt die Aufnahme am Ende als veraltet und der Host wartete ewig auf sie
+  // (Wer gerade eine Zeile nachbessert, hat längst abgegeben — auch der bleibt in der Kabine)
   if (["scr-booth", "scr-record"].includes(aktuellePhase()) && ["scr-booth", "scr-wait", "scr-record"].includes(msg.phase)
-      && !msg.takesDone && !msg.hatVideoUebertragung && !msg.neueRunde && myVideoReady && gleicheSzene(msg.scene)) {
+      && (!msg.takesDone || redoMode !== null) && !msg.hatVideoUebertragung && !msg.neueRunde && myVideoReady && gleicheSzene(msg.scene)) {
     seedLocalPlayer(msg.role);
-    if (myRoles().join() === aufnahmeRollen) {
+    if (redoMode !== null || myRoles().join() === aufnahmeRollen) {
       pendingPhaseRestore = null; wvBannerAus();
       reportLoadProgress(100, true);
       showToast(tt("🔌 Back in — just keep going!", "🔌 Wieder drin — mach einfach weiter!"), "join"); SFX.ok();
@@ -6803,7 +6939,11 @@ function applyPhaseRestore(msg) {
   // Premiere hier noch als gestartet (die nächste lief dann allein los), und eine offene Nachbesserung beendete die neue Aufnahme
   const wo = aktuellePhase(), imWarteraumDavor = ["scr-mic", "scr-avatar", "scr-start"].includes(wo);
   if ((msg.neueRunde || msg.neueSzene || !msg.phase || msg.phase === "scr-lobby" || msg.phase === "scr-start") && !imWarteraumDavor
-      && (wo !== "scr-lobby" || premiereLocked || redoMode !== null)) resetForNewRound();
+      && (wo !== "scr-lobby" || premiereLocked || redoMode !== null)) {
+    const topf = msg.needsPack ? outtakes : [];   // kamen schon, während hier noch aufs Pack gewartet wurde
+    resetForNewRound();
+    if (topf.length) { outtakes = topf; updateOuttakesBtn(); }
+  }
   if (msg.teamInfo) teamInfo = msg.teamInfo;   // kam schon vorher („teamInfo“), das Aufräumen eben hat es wieder gelöscht — ohne ging die Aufnahme als normale Spur raus
   if (msg.scene) {
     msg.scene = localPackScene(msg.scene) || msg.scene;
@@ -6813,10 +6953,12 @@ function applyPhaseRestore(msg) {
     // Lädt genau dieses Video noch, läuft der Download weiter statt wieder bei 0 % anzufangen
     const laedtNoch = sceneVideoBusy && scene?.videoUrl && scene.videoUrl === msg.scene.videoUrl;
     scene = msg.scene;
-    if (!sameVideo && !msg.hatVideoUebertragung && !msg.keepReceivedVideo) { revokeFetchedVideo(); videoBlobUrl = null; }
+    // Der alte Film muss auch aus den Playern: Er lief sonst unter dem neuen Titel weiter, bis der neue da war — und kam
+    // der neue erst vom Host, nahm man sogar zum alten auf. (Wer in der Kabine gerade nachbessert, braucht ihn dort weiter.)
+    if (!sameVideo && !laedtNoch && !msg.keepReceivedVideo && (andererFilm || (!msg.hatVideoUebertragung && redoMode === null))) clearSceneVideoState();
     if (laedtNoch) { $("scene-card").style.display = ""; renderSceneTitle(); renderRoles(); reportLoadProgress(myLoadPct, false); }
     else showScene(sceneVideoSrc());
-  }
+  } else if (msg.scene === null && scene) handleMsg({ t: "sceneReset" });   // Der Host hat die Szene inzwischen weggelegt: hier stand sie sonst weiter mit freien Rollen
   seedLocalPlayer(msg.role);
 
   const meine = aktuellePhase();
@@ -6833,7 +6975,7 @@ function applyPhaseRestore(msg) {
   }
 
   // Eigenes Video kommt noch per Chunks — danach hier weitermachen
-  if (msg.hatVideoUebertragung && !videoBlobUrl) {
+  if (msg.hatVideoUebertragung && !videoBlobUrl && msg.phase !== "scr-final") {
     pendingPhaseRestore = Object.assign({}, msg, { forceRestore: true });
     wvBanner(tt("🔌 Getting the video from the host …", "🔌 Hole Video vom Host …"));
     return;
@@ -6919,17 +7061,20 @@ function handleMsg(msg, conn) {
   switch (msg.t) {
     // — Host ← Gast —
     case "hello": {
+      const samePeer = players.find(p => p.id === conn.peer);
+      // Fremde Verbindung unter der Adresse eines Mitspielers (die sieht jeder im Raum): ohne dessen Kennung kein Zutritt
+      if (samePeer?.key && String(msg.key || "").slice(0, 80) !== samePeer.key) { try { conn.close(); } catch {} break; }
+      conn.istDrin = true;
       // Verbindung sofort in conns — sonst verpasst broadcast den Neuankömmling
       if (conn && conn.peer) conns.set(conn.peer, conn);
       const pushRoster = () => {
         try {
           if (conn && conn.open) {
-            conn.send({ t: "state", now: Date.now(), players, logicalHostKey, premiereLocked: !!premiereLocked, premPaused: premPaused || premPauseAndere });
+            conn.send({ t: "state", now: Date.now(), players: leuteFuerAlle(), logicalHostKey: leitungFuer(conn.peer), premiereLocked: !!premiereLocked, premPaused: premPaused || premPauseAndere });
           }
         } catch {}
       };
       hostWiederDa();
-      const samePeer = players.find(p => p.id === conn.peer);
       if (samePeer) {
         // Gleiche Peer-ID kommt nach einem Abbruch zurück → wieder als online zählen
         if (samePeer.offline) {
@@ -6963,7 +7108,6 @@ function handleMsg(msg, conn) {
         applyLogicalHostLabels();
         idUmschreiben(alteId, conn.peer);
         players = players.filter(p => p === rueck || !p.key || p.key !== msg.key);
-        broadcastArenaState();
         const oldC = conns.get(alteId);
         if (oldC && oldC !== conn) {
           // Läuft das Spiel dort noch (zweites Fenster), muss es Bescheid wissen — sonst holen sich beide den Platz ewig zurück
@@ -6975,7 +7119,7 @@ function handleMsg(msg, conn) {
         broadcast({ t: "playerBack", name: rueck.name, alt: alteId, neu: conn.peer });
         sendRoomStateTo(conn);
         const gegeben = match.buddyGivers && match.buddyGivers[conn.peer], jetzt = allRatings.get(conn.peer);
-        const wieder = restoreMsg(rueck.role, { takesDone: takesSchonAbgegeben(rueck), buddyUsed: !!gegeben && !(jetzt && jetzt.buddy) }, msg);
+        const wieder = restoreMsg(rueck.role, { takesDone: takesSchonAbgegeben(rueck), buddyUsed: !!gegeben && !(jetzt && jetzt.buddy) }, msg, conn.peer);
         if (wieder.mix) { rueck.prem = false; rueck.premPct = 0; }   // lädt die Premiere jetzt neu
         conn.send(wieder);
         if (scene && localVideoBuf && !wieder.sameShow && !hatEigenesVideo(msg)) sendLocalVideo(conn);
@@ -6986,6 +7130,7 @@ function handleMsg(msg, conn) {
         showToast("🔌 " + rueck.name + tt(" is back!", " ist wieder da!"), "join");
         SFX.ok();
         broadcastState();
+        broadcastArenaState();   // erst jetzt kennen alle seine neue Adresse — vorher stand dort bis zum nächsten Zug „?“
         syncForceMixBtn();
         break;
       }
@@ -6996,7 +7141,9 @@ function handleMsg(msg, conn) {
       players.push({ timesSpectated: Math.max(0, ...players.map(p => p.timesSpectated || 0)), micState: ["ready","blocked","error","pending"].includes(msg.micState)?msg.micState:"unknown", id: conn.peer, key: typeof msg.key === "string" ? msg.key.slice(0, 80) : null, name: roomName(msg.name), avatar: cleanAvatar(msg.avatar), accessory: cleanAccessory(msg.accessory), role: null, ready: false, done: 0, total: 0, loadPct: 0, videoReady: false });
       const frueher = matchLeute.get(typeof msg.key === "string" ? msg.key.slice(0, 80) : null);
       if (frueher) {   // war in diesem Match schon dabei
-        idUmschreiben(frueher.id, conn.peer);
+        const alteId = frueher.id;   // idUmschreiben ändert auch frueher.id
+        idUmschreiben(alteId, conn.peer);
+        broadcast({ t: "playerBack", name: players[players.length - 1].name, alt: alteId, neu: conn.peer });
         if (match.mode === "elimination" && frueher.out) players[players.length - 1].eliminated = true;
       }
       applyLogicalHostLabels();
@@ -7180,6 +7327,7 @@ function handleMsg(msg, conn) {
       break;
     case "scene": {
       if (msg.scene?.localPack && !localPackScene(msg.scene)) { askForPack(msg.scene.packFp); break; }
+      rueckkehrVergessen();
       scene = localPackScene(msg.scene) || msg.scene; clearSceneVideoState(); clearSceneCaches();
       // Alte „Video fertig“-Flags der Vorrunde sonst bleiben hängen
       players.forEach(p => { p.loadPct = 0; p.videoReady = false; p.ready = false; p.done = 0; p.total = 0; });
@@ -7202,7 +7350,7 @@ function handleMsg(msg, conn) {
       break;
     case "kicked":
       if (msg.closed) roomClosedByHost();
-      else if (msg.elsewhere) leaveRoom(tt("You are now playing in another window — this one left the room.", "Du spielst jetzt in einem anderen Fenster weiter — dieses hier hat den Raum verlassen."));
+      else if (msg.elsewhere) leaveRoom(tt("You are now playing in another window — this one left the room.", "Du spielst jetzt in einem anderen Fenster weiter — dieses hier hat den Raum verlassen."), true);
       else leaveRoom(tt("You were kicked from the room by the host.", "Du wurdest vom Host aus dem Raum gekickt."));
       break;
     case "newKey":
@@ -7233,6 +7381,7 @@ function handleMsg(msg, conn) {
       if (iAmLogicalHost()) syncHostUi();
       break;
     case "sceneReset": {
+      rueckkehrVergessen();
       scene = null; clearSceneVideoState(); clearSceneCaches();
       const phRs = aktuellePhase();
       if (phRs !== "scr-lobby" && phRs !== "scr-start" && phRs !== "scr-mic" && phRs !== "scr-avatar") {
@@ -7258,7 +7407,8 @@ function handleMsg(msg, conn) {
     case "packScene": adoptPackScene(msg); break;
     case "duelSetupInfo": duelInfo = msg.duelInfo; break;
     case "sceneFail":
-      if (["lobby-status", "duel-setup-status", "team-setup-status"].includes(msg.id)) status(msg.id, tt("Scene could not load. Please try again.", "Szene konnte nicht geladen werden. Bitte erneut versuchen."), true);
+      if (["lobby-status", "duel-setup-status", "team-setup-status"].includes(msg.id)) status(msg.id, msg.why === "teams" ? teamsLeerText() : sceneFailText(), true);
+      checkStartable();   // „Match starten“ wieder freigeben
       break;
     case "duelFail": status("duel-setup-status", duelStartFailText(), true); SFX.err(); break;
     case "teamInfo":
@@ -7303,7 +7453,13 @@ function handleMsg(msg, conn) {
     case "videoMeta": startVideoReceive(msg); break;
     case "videoChunk": receiveVideoChunk(msg.buf, msg.transferId, msg.offset); break;
     case "goLines": rundenNr = msg.rid || 0; queueOrStartBooth(); break;
-    case "go": rundenNr = msg.rid || 0; queueOrStartRealtime(); break;
+    case "go":
+      rundenNr = msg.rid || 0;
+      if (pendingPhaseRestore) {   // das eigene Video vom Host kommt noch: danach in DIESE Runde einsteigen, nicht in den Stand von vorhin
+        Object.assign(pendingPhaseRestore, { phase: "scr-record", rid: rundenNr, role: myRole(), takesDone: false });
+        if (myRole() != null) break;
+      }
+      queueOrStartRealtime(); break;
     case "mix":
       // Eigenes Video noch unterwegs (Zuschauer, große Datei)? Erst fertig empfangen — sonst stand hier für immer „Laden fehlgeschlagen“
       if (pendingPhaseRestore || rxBuf) {
@@ -7376,7 +7532,8 @@ function sceneTitleDisplay(title) {
   }
   return t
     .replace(/\((\d+)\s*Rollen\)/gi, "($1 roles)")
-    .replace(/\((\d+)\s*Rolle\)/gi, "($1 role)");
+    .replace(/\((\d+)\s*Rolle\)/gi, "($1 role)")
+    .replace(/\bTeil (?=\d)/g, "Part ");
 }
 function roleCountLabel(n) {
   if (getLang() === "de") return n + (n === 1 ? " Rolle" : " Rollen");
@@ -7453,15 +7610,20 @@ async function ensureSceneLines(s) {
     return null;
   }
 }
+const sceneFailText = () => tt("Scene could not load. Please try again.", "Szene konnte nicht geladen werden. Bitte erneut versuchen.");
+const teamsLeerText = () => tt("Each team needs at least one player!", "Jedes Team braucht mindestens einen Spieler!");
+function sceneFailed(statusId, msg = sceneFailText(), why) {
+  status(statusId, msg, true);
+  // Host weitergegeben: Die Meldung stand nur hier beim Raum-Besitzer, wer geklickt hatte, sah gar nichts
+  const lh = isHost && !iAmLogicalHost() ? players.find(p => p.key === logicalHostKey) : null;
+  if (lh) try { conns.get(lh.id)?.send({ t: "sceneFail", id: statusId, why }); } catch {}
+}
 async function prepareSceneSelection(s, statusId, allowed) {
   const token = ++sceneChoiceToken;
   const loaded = await ensureSceneLines(s);
   if (token !== sceneChoiceToken || !allowed()) return false;
   if (!loaded) {
-    status(statusId, tt("Scene could not load. Please try again.", "Szene konnte nicht geladen werden. Bitte erneut versuchen."), true);
-    // Host weitergegeben: Die Meldung stand nur hier beim Raum-Besitzer, wer geklickt hatte, sah gar nichts
-    const lh = isHost && !iAmLogicalHost() ? players.find(p => p.key === logicalHostKey) : null;
-    if (lh) try { conns.get(lh.id)?.send({ t: "sceneFail", id: statusId }); } catch {}
+    if (statusId) sceneFailed(statusId);
     return false;
   }
   return true;
@@ -7922,7 +8084,7 @@ function profileFavoriteScene() {
   for (const [id, c] of Object.entries(counts)) if ((c | 0) > n) { best = id; n = c | 0; }
   if (!best) return null;
   const known = sceneList.find(s => s.id === best);
-  const title = known ? sceneTitleDisplay(known.title) : (achData.stats.sceneTitles[best] || best);
+  const title = sceneTitleDisplay(known ? known.title : achData.stats.sceneTitles[best] || best);
   return { title, n };
 }
 function renderProfile() {
@@ -7941,7 +8103,7 @@ function renderProfile() {
       ${tile("🎬", st.rounds, tt("Rounds played", "Runden gespielt"))}
       ${tile("🎙", st.takes, tt("Lines recorded", "Zeilen aufgenommen"))}
       ${tile("🗂", st.scenes.length, tt("Different scenes", "Verschiedene Szenen"))}
-      ${tile("⭐", avg == null ? "–" : avg.toFixed(1), tt("Average stars", "Sterne-Schnitt"), st.starN ? st.starN + tt(" ratings", " Bewertungen") : tt("no rating yet", "noch keine Bewertung"))}
+      ${tile("⭐", avg == null ? "–" : avg.toFixed(1), tt("Average stars", "Sterne-Schnitt"), st.starN ? st.starN + (st.starN === 1 ? tt(" rating", " Bewertung") : tt(" ratings", " Bewertungen")) : tt("no rating yet", "noch keine Bewertung"))}
       ${tile("🏆", st.bestVoice, tt("Best voice actor", "Bester Sprecher"))}
       ${tile("👑", st.matchWins, tt("Matches won", "Matches gewonnen"))}
       ${tile("🥊", st.duelWins, tt("Duels won", "Duelle gewonnen"))}
@@ -9162,6 +9324,7 @@ function startVideoReceive(msg) {
   }
   clearSceneVideoState(); clearSceneCaches();
   scene = msg.scene; rxSize = msg.size; rxOff = 0;
+  if (!gleicheSzene(pendingPhaseRestore?.scene)) rueckkehrVergessen();
   try { rxBuf = new Uint8Array(rxSize); }
   catch { status("lobby-status", tt("This video is too large for this device.", "Das Video ist zu groß für dieses Gerät."), true); return; }
   rxTransferId = msg.transferId ?? null; rxVideoId = msg.videoId || null;
@@ -9236,7 +9399,7 @@ function playerCard(p) {
   const rs = rolesOfPlayer(p);
   const role = rs.length && scene ? rs.map(x => scene.roles.find(r => r.id === x)?.name || "?").join(" + ") : null;
   const done = zahl(p.done), total = zahl(p.total);
-  const prog = total > 0 ? `<div class="pbar"><i style="width:${Math.min(100, Math.round(done / total * 100))}%"></i></div><span class="tag">${done}/${total} Lines</span>` : "";
+  const prog = total > 0 ? `<div class="pbar"><i style="width:${Math.min(100, Math.round(done / total * 100))}%"></i></div><span class="tag">${done}/${total} ${tt("lines", "Zeilen")}</span>` : "";
   let loadHtml = "";
   if (scene && scene.videoUrl) {
     if (!p.videoReady) {
@@ -9244,7 +9407,8 @@ function playerCard(p) {
       loadHtml = `<div class="pbar load"><i style="width:${pct}%"></i></div>`;
     }
   }
-  const micDot = p.id === myId ? `<span class="mic-live-dot" title="${esc(tt("Your mic — lights up when sound is coming in", "Dein Mikro — leuchtet, wenn gerade Ton ankommt"))}" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#3a3a46;margin-left:6px"></span>` : "";
+  // Handy: Außerhalb der Kabine ist das Mikro absichtlich zu — der Punkt könnte dort nie leuchten
+  const micDot = p.id === myId && (micStream || !(IS_IOS || MIC_ANDROID)) ? `<span class="mic-live-dot" title="${esc(tt("Your mic — lights up when sound is coming in", "Dein Mikro — leuchtet, wenn gerade Ton ankommt"))}" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#3a3a46;margin-left:6px"></span>` : "";
   // Wer rausgeflogen ist, behält seinen Platz — das muss man sehen, damit niemand denkt
   // die Runde hängt. Mit Restzeit, bis der Platz freigegeben wird.
   const wegTag = p.offline
@@ -9342,7 +9506,7 @@ function renderRoles() {
     // z.B. drei Leute eine Szene mit vier Rollen. Besetzte Rollen bleiben gesperrt.
     const zusatz = mine && meineRollen[0] !== r.id;
     return `<button class="rolebtn ${mine ? "mine" : owner ? "taken" : ""}" data-r="${esc(r.id)}" ${owner && !mine ? "disabled" : ""}>
-      <span>${zusatz ? "➕ " : ""}${esc(r.name)}${lc != null ? ` <span class="meta">· ${lc} Lines</span>` : ""}</span>
+      <span>${zusatz ? "➕ " : ""}${esc(r.name)}${lc != null ? ` <span class="meta">· ${lc} ${lc === 1 ? tt("line", "Zeile") : tt("lines", "Zeilen")}</span>` : ""}</span>
       <span class="meta">${owner ? esc(owner.name) + (mine && meineRollen.length > 1 ? tt(" (also others)", " (spricht mehrere)") : "") : tt("free — tap to add", "frei — antippen zum Dazunehmen")} · Pan ${r.pan > 0 ? "R" : r.pan < 0 ? "L" : tt("Center", "Mitte")} · ${esc(effectLabel(r.effect))}</span>
     </button>`;
   }).join("");
@@ -9610,7 +9774,7 @@ $("btn-ready").onclick = async () => {
     return status("lobby-status", free ? tt("Pick a role first! (Or watch without a role 🍿)", "Erst eine Rolle aussuchen! (Oder ohne Rolle einfach zuschauen 🍿)") : tt("All roles taken — you're a spectator and still see the premiere! 🍿", "Alle Rollen sind weg — du bist Zuschauer und siehst die Premiere trotzdem! 🍿"), !free ? false : true), free && SFX.err();
   }
   if (!isHost && !videoBlobUrl && !scene?.videoUrl) return status("lobby-status", tt("Video still loading …", "Video lädt noch …"), true);
-  if (scene?.videoUrl && !myVideoReady) {
+  if (!myVideoReady) {
     // Download war gescheitert: nochmal laden — die Meldung hier überschrieb sonst den Knopf „Erneut laden“
     if (!sceneVideoBusy) return retrySceneVideoLoad(sceneVideoSrc());
     return status("lobby-status", tt("Video still loading (", "Video lädt noch (") + myLoadPct + tt("%) — wait until it finishes, then “I'm ready”.", "%) — warte bis es bei dir fertig ist, dann „Bin bereit“."), true), SFX.err();
@@ -9744,7 +9908,7 @@ async function rollScene() {
   if (!darf()) return false;                      // Raum verlassen oder Modus gewechselt
   clearRoomScene();
   broadcast({ t: "sceneReset" }); broadcastSettings(); broadcastState(); checkStartable();
-  status("lobby-status", tt("📡 No scene could be loaded — check your connection and try again.", "📡 Es ließ sich keine Szene laden — Verbindung prüfen und nochmal versuchen."), true); SFX.err();
+  sceneFailed("lobby-status", tt("📡 No scene could be loaded — check your connection and try again.", "📡 Es ließ sich keine Szene laden — Verbindung prüfen und nochmal versuchen.")); SFX.err();
   return false;
 }
 async function rollOneScene(darf) {
@@ -9757,7 +9921,7 @@ async function rollOneScene(darf) {
   }
   const s = scenePool.pop();
   if (!s) return false;
-  if (!await prepareSceneSelection(s, "lobby-status", darf)) return false;
+  if (!await prepareSceneSelection(s, "", darf)) return false;   // still: Gemeldet wird erst, wenn alle Versuche scheitern
   scene = JSON.parse(JSON.stringify(s));
   scene.blind = $("blind-mode") ? $("blind-mode").checked : false;
   clearSceneVideoState();
@@ -9813,6 +9977,7 @@ $("btn-start").onclick = async () => {
     if (!isHost) {
       sendHost({ t: "hostCmd", cmd: "pickRandom" });
       $("btn-start").disabled = true;
+      $("start-hint").textContent = tt("🎲 Picking a random scene …", "🎲 Szene wird ausgewürfelt …");
       return;
     }
     // Match-Kickoff: Zufalls-Szene laden, dann warten auf Bereit
@@ -10017,9 +10182,9 @@ function parseIniish(txt) {
 
 /** Fingerabdruck über Dateinamen + Größen. Bewusst NICHT über die Rohbytes des ZIPs:
  *  wer denselben Ordner neu zippt, bekommt andere Bytes, aber dasselbe Pack. */
-async function packFingerprint(files) {
+async function packFingerprint(files, zusatz = "") {
   const list = [...files.keys()].map(n => n.split("/").pop().toLowerCase() + ":" + (files.get(n).size ?? files.get(n).length))
-    .sort().join("|");
+    .sort().join("|") + zusatz;
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(list));
   return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("").slice(0, 16);
 }
@@ -10086,8 +10251,31 @@ async function buildSceneFromPack(files, packName) {
   if ([...files.keys()].some(n => n.toLowerCase() === "scene.json")) return buildSceneFromEditorZip(files, packName);
   const urls = [];
   const kurz = new Map();   // Dateiname ohne Ordner, klein geschrieben -> Inhalt (oberster Ordner gewinnt)
-  const norm = (n) => String(n).split("/").pop().toLowerCase().normalize("NFC");
-  [...files.keys()].sort((a, b) => b.split("/").length - a.split("/").length).forEach(k => kurz.set(norm(k), files.get(k)));
+  const voll = new Map();   // dasselbe mit Ordner
+  const orte = new Map();   // Name der Zeile -> wo sie steht: Anna/01.ini und Chris/01.ini sind zwei Zeilen
+  const daten = new Map();  // Zeilen-Datei -> Zeiten und Sprecher
+  const klein = (n) => String(n).toLowerCase().normalize("NFC");
+  const norm = (n) => klein(String(n).split("/").pop());
+  const tiefe = (n) => n.split("/").length;
+  const ohne = (n) => klein(n).replace(/\.(txt|ini)$/, "");
+  // Eine Figur redet nicht zweimal gleichzeitig: gleicher Dateiname, gleiche Sprecher, gleiche Zeit = dieselbe Zeile (Ordner „Kopie“, de/ neben en/)
+  const dieselbe = (a, b) => a.wer.join("|").toLowerCase() === b.wer.join("|").toLowerCase() && a.ts.some(t => b.ts.some(u => Math.abs(t - u) < 0.5));
+  for (const k of [...files.keys()].sort((a, b) => tiefe(b) - tiefe(a))) {
+    const n = norm(k), name = ohne(n);
+    kurz.set(n, files.get(k)); voll.set(klein(k), files.get(k));
+    // Metadaten stehen je nach Pack in .txt ODER .ini (der Szenen-Editor schreibt .ini) —
+    // vorher wurden nur .txt gelesen und Editor-Packs meldeten „keine brauchbaren Zeilen“.
+    if (name === n || name.startsWith("_") || /readme/.test(name)) continue;
+    const meta = parseIniish(packText(await packBytes(files.get(k))));
+    const ts = (Array.isArray(meta.dub_timestamps) ? meta.dub_timestamps : [meta.dub_timestamps]).map(parseFloat).filter(isFinite);
+    const wer = (Array.isArray(meta.dub_characters) ? meta.dub_characters : [meta.dub_characters]).map(w => String(w ?? "").trim()).filter(Boolean);
+    if (!wer.length || !ts.length) continue;   // nur Text: keine Zeile, verdeckt also auch keine
+    daten.set(k, { meta, ts, wer });
+    const da = orte.get(name);
+    if (!da || tiefe(da[0]) !== tiefe(k)) { orte.set(name, [k]); continue; }   // alt/01.ini neben 01.ini ist nur eine alte Fassung
+    const i = da.findIndex(p => ohne(p) === ohne(k) || dieselbe(daten.get(p), daten.get(k)));
+    if (i < 0) da.push(k); else if (ohne(da[i]) !== ohne(k)) da[i] = k;   // als .txt UND .ini: eine genügt
+  }
   const blobFor = (bytes, mime) => { const u = URL.createObjectURL(new Blob([bytes], { type: mime })); urls.push(u); return u; };
 
   // ── Video + Backing-Track ──
@@ -10103,22 +10291,19 @@ async function buildSceneFromPack(files, packName) {
   const videoUrl = blobFor(kurz.get(videoName), PACK_VIDEO[packExt(videoName)]);
 
   // ── Zeilen einsammeln ──
-  const zeilen = [], gesehen = new Set();
-  for (const [n, inhalt] of kurz) {
-    // Metadaten stehen je nach Pack in .txt ODER .ini (der Szenen-Editor schreibt .ini) —
-    // vorher wurden nur .txt gelesen und Editor-Packs meldeten „keine brauchbaren Zeilen“.
-    if (!/\.(txt|ini)$/.test(n) || n.startsWith("_") || /readme/.test(n)) continue;
-    const basis = n.replace(/\.(txt|ini)$/, "");
-    if (gesehen.has(basis)) continue;      // dieselbe Zeile als .txt UND .ini
-    const meta = parseIniish(packText(await packBytes(inhalt)));
-    const ts = (Array.isArray(meta.dub_timestamps) ? meta.dub_timestamps : [meta.dub_timestamps]).map(parseFloat).filter(isFinite);
-    const wer = (Array.isArray(meta.dub_characters) ? meta.dub_characters : [meta.dub_characters]).map(w => String(w ?? "").trim()).filter(Boolean);
-    if (!wer.length || !ts.length) continue;
-    gesehen.add(basis);
-    const ae = Object.keys(PACK_AUDIO).find(e => kurz.has(basis + "." + e));
-    const ie = Object.keys(PACK_IMAGE).find(e => kurz.has(basis + "." + e));
-    const bildName = meta.image && kurz.has(norm(meta.image)) ? norm(meta.image) : ie ? basis + "." + ie : null;
-    const z = { basis, wer, text: saeubereBildunterschrift(meta.caption) || "…", de: saeubereBildunterschrift(meta.caption_de), bildName, audio: ae ? kurz.get(basis + "." + ae) : null };
+  // Was Fassungen bis 9.37.0 gelesen hätten: Ist es etwas anderes, darf das Pack für sie nicht als dasselbe gelten
+  const gelesen = new Map([...daten].map(([k, d]) => [files.get(k), d])), frueher = new Map();
+  for (const [n, inhalt] of kurz) if (gelesen.has(inhalt) && !frueher.has(ohne(n))) frueher.set(ohne(n), gelesen.get(inhalt));
+  const anders = (a, b) => !a || JSON.stringify([a.ts, a.wer]) !== JSON.stringify([b.ts, b.wer]);
+  const zeilen = [];
+  for (const [name, pfade] of orte) for (const pfad of pfade) {
+    const { meta, ts, wer } = daten.get(pfad), basis = ohne(pfad);
+    // Ton und Bild aus demselben Ordner; aus einem anderen nur, wenn es die Zeile kein zweites Mal gibt
+    const ordner = basis.slice(0, basis.length - name.length);
+    const datei = (n) => voll.get(ordner + n) || (pfade.length === 1 ? kurz.get(n) : null);
+    const ae = Object.keys(PACK_AUDIO).find(e => datei(name + "." + e));
+    const bildName = [meta.image && norm(meta.image), ...Object.keys(PACK_IMAGE).map(e => name + "." + e)].find(n => n && (datei(n) || n === norm(meta.image) && kurz.get(n)));
+    const z = { name, basis, wer, neu: pfade.length > 1 || anders(frueher.get(name), daten.get(pfad)), text: saeubereBildunterschrift(meta.caption) || "…", de: saeubereBildunterschrift(meta.caption_de), bildName, bild: bildName && (datei(bildName) || kurz.get(bildName)), audio: ae ? datei(name + "." + ae) : null };
     z.dur = z.audio ? await packAudioDuration(z.audio) : null;
     z.origUrl = z.audio ? blobFor(z.audio, PACK_AUDIO[ae]) : null;
     // Mehrere Zeitangaben = derselbe Satz kommt mehrmals vor → jede Stelle wird eine eigene Zeile
@@ -10126,7 +10311,8 @@ async function buildSceneFromPack(files, packName) {
   }
   if (!zeilen.length) throw new PackError(tt("No usable lines found in the pack.", "Im Pack wurden keine brauchbaren Zeilen gefunden."));
   // Ohne localeCompare: die Reihenfolge muss auf jedem Gerät gleich sein, egal welche Sprache eingestellt ist
-  zeilen.sort((a, b) => a.t - b.t || (a.basis < b.basis ? -1 : a.basis > b.basis ? 1 : 0));
+  const vor = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+  zeilen.sort((a, b) => a.t - b.t || vor(a.name, b.name) || vor(a.basis, b.basis));
 
   // ── Rollen: Reihenfolge des ersten Auftretens, damit sie bei allen gleich ist ──
   // Achtung: manche Packs schreiben denselben Namen mal "Chris", mal "chris", mal
@@ -10156,7 +10342,7 @@ async function buildSceneFromPack(files, packName) {
   // ── Avatare: Zu Beginn der ersten Zeile ist die Figur oft noch nicht im Bild → das Bild der längsten Zeile, in der sie allein spricht ──
   const avatars = {};
   zeilen.filter(z => z.bildName).sort((p, q) => (p.wer.length - q.wer.length) || ((q.dur || 0) - (p.dur || 0)))
-    .forEach(z => { const id = idFuer(z.wer[0]); if (!avatars[id]) avatars[id] = blobFor(kurz.get(z.bildName), PACK_IMAGE[packExt(z.bildName)] || "image/png"); });
+    .forEach(z => { const id = idFuer(z.wer[0]); if (!avatars[id]) avatars[id] = blobFor(z.bild, PACK_IMAGE[packExt(z.bildName)] || "image/png"); });
   // Sonst <name>_avatar.png/.jpg/.webp (so legt der Szenen-Editor die Charakterbilder ab)
   roles.forEach(r => {
     if (avatars[r.id]) return;
@@ -10191,7 +10377,7 @@ async function buildSceneFromPack(files, packName) {
       videoUrl, avatars, roles, lines,
       localPack: true
     },
-    urls,
+    urls, neueZeilen: zeilen.some(z => z.neu),
     media: {
       video: kurz.get(videoName), backing: backingName ? kurz.get(backingName) : null,
       // Original-Zeilen, die dieser Browser nicht lesen kann (z. B. OGG auf älteren iPhones)
@@ -10427,9 +10613,9 @@ function clearPack(on) {
   Object.keys(packPeers).forEach(k => delete packPeers[k]);
   packStatus("", "");
   if (!on) status("lobby-status", "");
-  if (pendingPhaseRestore?.needsPack) pendingPhaseRestore = null;
+  rueckkehrVergessen();
   if (scene?.localPack) {
-    scene = null; clearSceneVideoState();
+    scene = null; clearSceneVideoState(); resetRoles();   // sonst hieß es am Start-Knopf „Video lädt noch: 0%“
     if ($("scene-card")) $("scene-card").style.display = "none";
   }
 }
@@ -10510,9 +10696,10 @@ async function onPackFile(file) {
     if (aktuellePhase() !== "scr-lobby") { packStatus("", ""); return; }   // das Spiel ist inzwischen losgegangen
     releasePack(); job = packJob;             // erst jetzt zählt das neue
     announceMyPack();
-    const fp = await packFingerprint(files);
-    const { scene: sc, urls: u, media } = await buildSceneFromPack(files, file.name);
+    const { scene: sc, urls: u, media, neueZeilen } = await buildSceneFromPack(files, file.name);
     urls = u;
+    // Gleichnamige Zeilen kennt erst diese Fassung: Wer die alte Seite noch offen hat, soll „anderes Pack“ sehen statt mit falschen Rollen zu spielen
+    const fp = await packFingerprint(files, neueZeilen ? "|2" : "");
     if (weg()) return;
     let hinweis = "";
     // Fertige Szenen aus unserem Editor laufen direkt; alles andere erst passend machen
@@ -10540,6 +10727,7 @@ async function onPackFile(file) {
       if (!media.backing && !media.keepAudio) hinweis = fertig.ton
         ? tt("ℹ No _backing_track in the pack — using the video’s own sound, muted while someone speaks.", "ℹ Kein _backing_track im Pack — es läuft der Ton des Videos, stumm während gesprochen wird.")
         : tt("⚠ No _backing_track in the pack — the scene will play silent.", "⚠ Kein _backing_track im Pack — die Szene läuft ohne Hintergrundton.");
+      else if (!media.keepAudio && !fertig.ton) hinweis = tt("⚠ The _backing_track in the pack is damaged — the scene will play silent.", "⚠ Der _backing_track im Pack ist kaputt — die Szene läuft ohne Hintergrundton.");
     }
     if (weg()) return;
     stopPackEngine();
@@ -10548,7 +10736,8 @@ async function onPackFile(file) {
     urls = [];
     packPct = 0;
     packStatus(tt("✅ Pack loaded: ", "✅ Pack geladen: ") + sceneTitleDisplay(sc.title) + " — " +
-      sc.lines.length + tt(" lines, ", " Zeilen, ") + roleCountLabel(sc.roles.length), "ok");
+      sc.lines.length + tt(" lines, ", " Zeilen, ") + roleCountLabel(sc.roles.length)
+      + tt(". Don’t delete the ZIP until you’re done playing.", ". Die ZIP bitte erst nach dem Spielen löschen."), "ok");   // ein Teil davon wird erst beim Spielen gelesen
     if (hinweis) packStatus(hinweis, "warn", true);
     if (mehrere > 1) packStatus(tt("ℹ This ZIP contains several scenes — the first one was loaded.", "ℹ In dieser ZIP stecken mehrere Szenen — geladen wurde die erste."), "warn", true);
   } catch (e) {
@@ -10619,6 +10808,7 @@ function adoptPackScene(msg) {
     reportLoadProgress(myLoadPct, myVideoReady);   // der Host hat seine Häkchen evtl. gerade zurückgesetzt
     return;
   }
+  rueckkehrVergessen();
   scene = mein;
   clearSceneVideoState();
   clearSceneCaches();
@@ -11025,6 +11215,57 @@ function schliesseFenster() {
   closeTutorial(); closeProfile(); closeAchievements();
   $("patchnotes-overlay").style.display = "none";
 }
+// ── Fertige Takes der laufenden Runde auch auf dem Gerät ablegen ─────────────
+// Handys laden die Seite manchmal von selbst neu: das iPhone beim Runterziehen am oberen Rand (ohne Rückfrage, WebKit 275947),
+// alle, wenn nach einem App-Wechsel der Speicher knapp war. Wer danach wieder beitritt, macht bei der nächsten Zeile weiter.
+// Nur für Gäste: Lädt der Host neu, ist der Raum ohnehin zu.
+const takeSafe = (() => {
+  const saved = new Map();   // Zeile → schon abgelegter Take
+  let db = null, queue = Promise.resolve();
+  const open = () => db ||= new Promise((res, rej) => {
+    const q = indexedDB.open("ss_takes", 1);
+    q.onupgradeneeded = () => q.result.createObjectStore("takes");
+    q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error);
+  });
+  // Eins nach dem anderen. Geht es nicht (privates Fenster, Speicher voll), läuft alles weiter wie ohne Sicherung
+  const run = fn => queue = queue.then(open).then(d => new Promise((res, rej) => {
+    const tx = d.transaction("takes", "readwrite"), out = fn(tx.objectStore("takes"));
+    tx.oncomplete = () => res(out); tx.onerror = tx.onabort = () => rej(tx.error);
+  })).catch(e => { console.warn("Take-Sicherung:", e); db = null; saved.clear(); return null; });   // iPhone: Verbindung nach dem App-Wechsel weg → beim nächsten Mal neu öffnen
+  const each = fn => s => { const q = s.openCursor(); q.onsuccess = () => { const c = q.result; if (c) { fn(c, ...c.key); c.continue(); } }; };
+  const what = () => [szenenKennung(), aufnahmeRollen, match.mode].join("|");
+  return {
+    save() {
+      const rid = rundenNr, fresh = Object.entries(takes).filter(([i, b]) => saved.get(i) !== b);
+      if (isHost || !rid || redoMode !== null || !Object.keys(takes).length) return;
+      const info = { what: what(), sets: [myEffectOverrides, myEffectAmounts, myLineGains, myLinePans, myLineShifts].map(o => ({ ...o })) };
+      fresh.forEach(([i, b]) => saved.set(i, b));
+      run(s => { fresh.forEach(([i, b]) => s.put(b, [rid, myKey, +i])); s.put(info, [rid, myKey, -1]); });
+    },
+    /** Takes dieser Runde oder null. Räumt dabei die von früheren Runden weg. */
+    async load() {
+      saved.clear();
+      const rid = rundenNr, w = what(), got = { takes: {}, info: null };
+      const ok = await run(each((c, r, key, i) => {
+        if (r !== rid && (key === myKey || Date.now() - r > 432e5)) c.delete();
+        else if (r === rid && key === myKey) { if (i < 0) got.info = c.value; else got.takes[i] = c.value; }
+      }));
+      return ok !== null && !isHost && rid && got.info && got.info.what === w ? got : null;
+    },
+    clear() { saved.clear(); if (db) run(each((c, r, key) => { if (key === myKey) c.delete(); })); },
+  };
+})();
+async function restoreTakes() {
+  const lines = myLines, old = await takeSafe.load();
+  if (!old || myLines !== lines || curLine || recording || recBusy || redoMode !== null || Object.keys(takes).length || aktuellePhase() !== "scr-booth") return;
+  lines.forEach(l => { if (old.takes[l.idx]) takes[l.idx] = old.takes[l.idx]; });
+  if (!Object.keys(takes).length) return;
+  [myEffectOverrides, myEffectAmounts, myLineGains, myLinePans, myLineShifts].forEach((o, i) => Object.assign(o, old.info.sets[i]));
+  const next = lines.findIndex(l => !takes[l.idx]);
+  curLine = next < 0 ? lines.length - 1 : next;
+  sendProgress(); renderLine();
+  showToast(tt("🎙 Your takes are still here!", "🎙 Deine fertigen Takes sind noch da!"), "join");
+}
 function startBooth() {
   schliesseFenster();
   premiereLocked = false; pendingPremGo = false; redoMode = null;
@@ -11073,6 +11314,7 @@ function startBooth() {
   startVizOn("viz");
   openBoothTool(null);
   renderLine();
+  restoreTakes();
 }
 
 let boothVideoRetry = null;   // Kabinen-Video ging nicht: der Aufnahme-Knopf versucht es nochmal
@@ -11110,6 +11352,7 @@ function lineSecondaryText(l) {
 
 function renderLine() {
   const l = myLines[curLine];
+  takeSafe.save();   // auch Übersprungenes und die Regler der letzten Zeile
   stopBoothSound();
   if (!l) return finishBooth();
   currentRefPeaks = null; liveVoicePeaks = null; liveVoiceIdx = -1;   // gehören zur vorigen Line
@@ -11433,6 +11676,9 @@ $("btn-line-rec").onclick = async () => {
     lineRec = takeRecorder();
     const takeSignal = sceneAudioController.signal;
     lineRec.onstop = buf => onLineRecorded(buf, l, takeSignal, run);
+    SFX.rec();   // vor dem Aufnehmen und ausklingen lassen: Über Lautsprecher waren Startton und „Los“ sonst mit im Take
+    await new Promise(r => setTimeout(r, 150));
+    checkCancel();
     await playMedia(v);
     // KEIN Event-Warten mehr (Race!): pollen, bis das Video wirklich läuft
     await new Promise((res, rej) => {
@@ -11451,7 +11697,6 @@ $("btn-line-rec").onclick = async () => {
     // Cue parallel zum Mic starten (nur Wiedergabe, nicht in der Aufnahme)
     startRecCue(l);
     startDualViz("viz", l, recMax);
-    SFX.rec();
     $("btn-line-rec").textContent = tt("⏹ Stop", "⏹ Stopp");
     $("btn-line-rec").classList.add("recording");
     recStartT = performance.now();
@@ -11468,6 +11713,7 @@ $("btn-line-rec").onclick = async () => {
     if (cancelled()) return;
     console.error("Rec-Start fehlgeschlagen:", e);
     forceRecReset();
+    if (e?.name === "MicError") $("btn-line-skip").style.display = "";   // Zeile ohne Originalstimme: Ohne Mikro kam man dort sonst nicht mehr weiter
     status("booth-status", e?.name === "MicError" ? micFehler : tt("⚠ Record start stuck — press again!", "⚠ Aufnahme-Start hakte — nochmal drücken!"), true);
   }
 };
@@ -11593,10 +11839,12 @@ function stopLineRec() {
     try { lineRec.stop(); } catch {}
   }
   setAbortBtn(false);
-  $("btn-line-rec").textContent = tt("⏺ Again", "⏺ Nochmal");
+  // Abgebrochen, und für die Zeile gibt es noch keinen Take: Dann ist es weiter die erste Aufnahme, kein „Nochmal“
+  $("btn-line-rec").textContent = recAbortOuttake && !hatTake(myLines[curLine]) ? t("booth.rec") : tt("⏺ Again", "⏺ Nochmal");
   $("btn-line-rec").classList.remove("recording");
   SFX.stop();
 }
+function hatTake(l) { return !!(l && takes[l.idx] && takes[l.idx] !== "SKIP"); }
 
 async function onLineRecorded(buf, l, signal, run) {
   const wasAbort = recAbortOuttake;
@@ -11623,7 +11871,8 @@ async function onLineRecorded(buf, l, signal, run) {
           uid: outtakeUid()
         });
         updateOuttakesBtn();
-        status("booth-status", tt("Outtake saved — previous take stays. Again or continue.", "Outtake gespeichert — alter Take bleibt. Nochmal oder weiter."));
+        status("booth-status", hatTake(l) ? tt("Outtake saved — previous take stays. Again or continue.", "Outtake gespeichert — alter Take bleibt. Nochmal oder weiter.")
+          : tt("Outtake saved — ready for the next try.", "Outtake gespeichert — bereit für den nächsten Versuch."));
       } catch (e) { console.warn("Outtake abort:", e); }
     } else {
       status("booth-status", tt("Cancelled (too short for an outtake).", "Abgebrochen (zu kurz für Outtake)."));
@@ -11654,6 +11903,7 @@ async function onLineRecorded(buf, l, signal, run) {
     delete myLineShifts[l.idx];   // neuer Take, neues Timing
     syncLineShiftUI(l);
     boothTakeBuffer(l).catch(() => {});   // schon mal aufbereiten, damit „Anhören“ sofort startet
+    takeSafe.save();
     achOnTake();
     $("btn-line-play").disabled = false;
     $("btn-line-next").disabled = false;
@@ -12036,8 +12286,10 @@ $("btn-line-prev").onclick = () => {
   curLine--; renderLine(); SFX.click();
 };
 // Der Knopf bleibt unter dem Finger liegen: Ein nervöser Doppel-Tipp übersprang sonst gleich zwei Zeilen
-let letzterZeilenTipp = 0;
-const doppelTipp = () => { const jetzt = performance.now(), zuSchnell = jetzt - letzterZeilenTipp < 350; if (!zuSchnell) letzterZeilenTipp = jetzt; return zuSchnell || !myLines[curLine]; };
+let letzterZeilenTipp = -1e9;
+const doppelTipp = () => { const jetzt = performance.now(), zuSchnell = jetzt - letzterZeilenTipp < 350;
+  if (!zuSchnell) { letzterZeilenTipp = jetzt; recStopT = -1e9; }   // wer weiterblättert, tippt nicht doppelt auf „Stopp“: Aufnehmen geht sofort wieder
+  return zuSchnell || !myLines[curLine]; };
 $("btn-line-next").onclick = () => {
   if (doppelTipp()) return;
   noteFxUsed(myLines[curLine]);
@@ -12144,6 +12396,7 @@ function onOuttakesPool(msg) {
 /** Host: Outtakes eines Spielers im gemeinsamen Pool ersetzen und an alle schicken. */
 function ingestOuttakesFromPlayer(fromId, playerName, ots) {
   if (!Array.isArray(ots) || !ots.length) return;
+  ots = ots.slice(0, OUTTAKE_MAX);
   const name = outtakeOwner(fromId) || playerName || "?";
   const keep = outtakes.filter(o => o && o.name !== name && !ots.some(n => n && n.uid && n.uid === o.uid));
   const incoming = ots.map(o => {
@@ -12208,7 +12461,7 @@ function attachPans(items, panByIdx) {
   }
   return items;
 }
-const nurItems = v => Array.isArray(v) ? v.filter(i => i && typeof i === "object" && i.buf) : [];
+const nurItems = v => Array.isArray(v) ? v.slice(0, 1000).filter(i => i && typeof i === "object" && i.buf) : [];   // mehr Zeilen hat keine Szene
 function attachTrackMeta(items, msg) {
   return attachPans(attachBoosts(items, msg && msg.boostByIdx), msg && msg.panByIdx);
 }
@@ -12329,10 +12582,13 @@ let rtRecorder = null;
 
 async function startRealtime() {
   schliesseFenster();
+  dailyRound = null;   // eigenes Video: zählt nicht als Szene des Tages, auch wenn die davor nicht fertig wurde
+  $("duel-waiting-note").style.display = "none";
   premiereLocked = false; pendingPremGo = false; redoMode = null;
   rememberPlayedScene();
   const signal = sceneAudioController.signal, selectedScene = scene;
-  const stale = () => signal.aborted || selectedScene !== scene;
+  // Startet der Host die Premiere ohne mich (Mikro-Frage noch offen, Countdown), beginnt dahinter keine Aufnahme mehr
+  const stale = () => signal.aborted || selectedScene !== scene || aktuellePhase() !== "scr-record";
   stopLobbyPreview();
   const rid = myRole();
   if (rid == null) {                       // Zuschauer — wie im Line-Booth, sonst stürzt die Seite ab
@@ -12381,6 +12637,8 @@ async function startRealtime() {
     });
   };
   v.currentTime = 0;
+  await new Promise(r => setTimeout(r, 250));   // das „Los“ vom Countdown ausklingen lassen
+  if (stale()) return;
   await playMedia(v);
   if (stale()) return;
   rtRecorder.start();
@@ -13107,6 +13365,8 @@ function updateRateProgress() {
 $("btn-rate-force").onclick = () => { if (confirm(tt("Really continue without the missing votes?", "Wirklich ohne die fehlenden Stimmen weiter?"))) { if (isHost) finishRating(); else sendHost({ t: "hostCmd", cmd: "rateForce" }); } };
 let ratingDone = false;
 const matchLeute = new Map();   // Host: Spieler-Schlüssel → { id, out }. Wer im Match geht und wiederkommt, behält Punkte und „raus“
+/** Wer schon gegangen ist, behält seinen Namen in Ergebnis und Podest (sonst stand dort „?“). */
+const matchName = pid => players.some(p => p.id === pid) ? nameOf(pid) : match.names?.[pid] || "?";
 // Wer fliegt im Battle Royale raus?
 // Früher wurde nur ausgewertet, wer in DIESER Runde Sterne bekommen hat. Blieben davon
 // weniger als zwei übrig (z. B. weil ein Sprecher offline war oder der Host ohne die
@@ -13157,7 +13417,7 @@ function finishRating(ohneWertung) {
     const buddies = buddyCounts[pid] || 0;
     return {
       id: pid,
-      name: nameOf(pid),
+      name: matchName(pid),
       avg: avgStars + buddies * BUDDY_BONUS,
       avgStars,
       buddies,
@@ -13225,15 +13485,14 @@ async function advanceMatch() {
       if (!await pickRandomScene()) return;
       status("lobby-status", matchRundeText() + tt(": new scene & roles! Everyone hit “I’m ready”.", ": neue Szene & Rollen! Alle „Bin bereit“."));
       checkStartable();
-      broadcast({ t: "nextRound", round: match.round, players, scene });
+      broadcast({ t: "nextRound", round: match.round, players: leuteFuerAlle(), scene });
       return;
     }
-    broadcast({ t: "nextRound", round: match.round, players });
+    broadcast({ t: "nextRound", round: match.round, players: leuteFuerAlle() });
     startNewRound();
   } else {
     const list = Object.entries(match.totals)
-      // Wer schon gegangen ist, behält seinen Namen auf dem Podest (sonst stand dort „?“)
-      .map(([pid, sum]) => ({ id: pid, name: players.some(p => p.id === pid) ? nameOf(pid) : (match.names && match.names[pid]) || "?", sum }));
+      .map(([pid, sum]) => ({ id: pid, name: matchName(pid), sum }));
     const champion = match.mode === "elimination" ? players.find(p => !p.eliminated) : null;
     // Der Letzte im Rennen gehört aufs Podest, auch wenn er nie Sterne bekommen hat
     if (champion && !list.some(e => e.id === champion.id)) list.push({ id: champion.id, name: champion.name, sum: 0 });
@@ -13404,6 +13663,7 @@ function stopFinalShow() {
 }
 function showFinal(list, rounds, championName, championId) {
   stopFinalShow(); abortOuttakes();
+  exitCinemaMode();   // wer noch im Film saß, sah nur dessen stehendes Bild über dem Podest
   achHold = [];   // „Erfolg freigeschaltet: Champion“ erst nach der Enthüllung zeigen
   try { achOnFinal(list, championName, championId); } catch (e) { console.warn("Erfolge:", e); }
   // Sonst werden Fanfare und Applaus erst geholt, wenn sie schon klingen sollen — im Handynetz kamen sie zu spät
@@ -13606,6 +13866,7 @@ $("btn-back-lobby").onclick = () => {
   backToLobby();
 };
 function backToLobby(keepMatch) {
+  rueckkehrVergessen();
   stopPremPlayback(); invalidatePremCache(); abortOuttakes();
   premPaused = premPauseAndere = false; if (ctxAsleep()) getCtx();   // Pause der Wiederholung nicht in die nächste Runde mitnehmen (weckt den Ton wieder)
   exitCinemaMode();
@@ -13717,11 +13978,11 @@ function updateOuttakesBtn() {
     }
   }
   if (hint) {
-    hint.textContent = outtakesCacheReady()
-      ? outtakes.length + tt(" bloopers · ready to save now", " Bloopers · Sofort speichern bereit")
+    hint.textContent = outtakes.length + (outtakes.length === 1 ? tt(" blooper · ", " Blooper · ") : tt(" bloopers · ", " Bloopers · ")) + (outtakesCacheReady()
+      ? tt("ready to save now", "Sofort speichern bereit")
       : (outtakesCachePending || outtakesQuietJob)
-        ? outtakes.length + tt(" bloopers · cutting in background …", " Bloopers · wird im Hintergrund geschnitten …")
-        : outtakes.length + tt(" bloopers · saving cuts briefly in background", " Bloopers · Speichern schneidet kurz im Hintergrund");
+        ? tt("cutting in background …", "wird im Hintergrund geschnitten …")
+        : tt("saving cuts briefly in background", "Speichern schneidet kurz im Hintergrund"));
   }
   if (ovDl) {
     ovDl.style.display = "";
@@ -14336,6 +14597,7 @@ async function playOuttakesReel(opts) {
     if (outtakesSaveWhenReady && !saveFile) outtakesSaveWhenReady = false;
 
     const usable = !skipped && !wasHidden && cutGen === outtakesCutGen;
+    if (fileRec && !chunks.length && !outtakeAbort && usable) canCut = false;   // lief, lieferte aber nichts: nicht endlos von vorn
     if (fileRec && chunks.length && !outtakeAbort && usable) {
       let blob = new Blob(chunks, { type: mime.split(";")[0] });
       // Echte Aufnahme-Länge in Echtzeit (exportRate ist immer 1 beim Mitschnitt)
@@ -14628,7 +14890,9 @@ const TP_PHRASES_DE = ["synchronstudio läuft heiß", "wer klickt der spricht", 
 const TP_PHRASES_EN = ["synchronstudio running hot", "clickers gonna speak", "mic on brain off", "premiere in three two one", "nailed it first take", "headphones on let's go", "gate open voice out", "timed right on the lips"];
 function tpPhrases() { return getLang() === "de" ? TP_PHRASES_DE : TP_PHRASES_EN; }
 let tpPhrase = "", tpStartT = 0, tpDone = false;
+let tpSelbst = -1e9;   // wann hier zuletzt jemand auf Start gedrückt hat
 $("btn-tp-start").onclick = () => {
+  tpSelbst = performance.now();
   if (isHost) mgHostStart("tp");
   else sendHost({ t: "mg", k: "tpStart" });
 };
@@ -14652,7 +14916,8 @@ function tpRun(phrase) {
   inp.value = ""; inp.disabled = false;
   inp.onpaste = inp.ondrop = e => e.preventDefault();   // abtippen, nicht einfügen
   // Wer gerade etwas anderes spielt, soll weder Fokus (F/J!) noch Scrollposition verlieren
-  if (!BG.running && !cbActive && !rxWaiting && !drawing) inp.focus();
+  const mitten = [ttt, dice].some(g => g.p.length === 2 && g.winner == null && g.p.includes(myId)) || rps.p.includes(myId) && Object.keys(rps.picks).length > 0;
+  if (performance.now() - tpSelbst < 3000 || !BG.running && !cbActive && !rxWaiting && !drawing && !mitten) inp.focus();
   inp.oninput = () => {
     if (tpDone) return;
     if (tpPlain(inp.value) === tpPlain(tpPhrase)) {
@@ -14741,13 +15006,14 @@ const collected = new Map();   // role → items
 
 // ── Redo starten: springt für GENAU eine Line zurück in die Booth-Aufnahme ──
 function redoLine(lineIdx, fromScreen, tool) {
-  if (premiereLocked) return;
+  if (premiereLocked || !scene?.lines?.[lineIdx]?.chars.some(c => myRoles().includes(c))) return;   // schaut diesmal nur zu: nicht die Stimme eines anderen ersetzen
   let idxInMyLines = myLines.findIndex(l => l.idx === lineIdx);
   if (idxInMyLines < 0) {   // Seite neu geladen: die eigene Liste ist leer, die Lines stehen aber im Panel
     const meine = myRoles();
     myLines = scene.lines.map((l, i) => ({ ...l, idx: i })).filter(l => l.chars.some(c => meine.includes(c)));
     idxInMyLines = myLines.findIndex(l => l.idx === lineIdx);
     if (idxInMyLines < 0) return;
+    if (match.chaos) myLines.forEach(l => { myEffectOverrides[l.idx] ||= chaosEffectFor(l.idx); });   // auch die Chaos-Effekte sind nach dem Neuladen weg
   }
   redoMode = lineIdx;
   redoReturnScreen = fromScreen;
@@ -14873,10 +15139,13 @@ function newDuelInfo(roleId, aId, bId) {
 }
 function duelName(id) { return players.some(p => p.id === id) ? nameOf(id) : (duelInfo && duelInfo.names && duelInfo.names[id]) || "?"; }
 function collectDuelSubmit(playerId, items) {
-  if (!isHost || !duelInfo || versusShow || (playerId !== duelInfo.aId && playerId !== duelInfo.bId)) return;
+  if (!isHost || !duelInfo || (playerId !== duelInfo.aId && playerId !== duelInfo.bId)) return;
+  // Ohne ihn gebaut (war länger weg), aber noch nicht gestartet: nachträglich dazunehmen, statt die Aufnahme wegzuwerfen
+  const nachtrag = !!versusShow;
+  if (nachtrag && (versusShow.started || duelSubs[playerId])) return;
   duelSubs[playerId] = Array.isArray(items) ? items : [];
   if (!duelFirstSubAt) duelFirstSubAt = Date.now();
-  maybeFinishDuel();
+  if (nachtrag) assembleDuelMixes(); else maybeFinishDuel();
 }
 function maybeFinishDuel(force) {
   if (!isHost || !duelInfo || versusShow || match.mode !== "duell") return;
@@ -14963,7 +15232,7 @@ function setVersusUi(on) {
   if (!on) return;
   // „X/Y geladen“ und der Premieren-Start gelten hier nicht
   $("prem-status").textContent = "";
-  for (const id of ["btn-prem-start", "btn-prem-autobal", "btn-prem-pause", "prem-bar", "prem-bar-label", "prem-load-wrap"]) {
+  for (const id of ["btn-prem-start", "btn-prem-autobal", "btn-prem-pause", "prem-bar", "prem-bar-label", "prem-load-wrap", "prem-orig-panel"]) {
     const b = $(id); if (b) b.style.display = "none";
   }
   clearLoadReassure("prem");
@@ -15027,6 +15296,7 @@ async function loadDuelSequence(dataA, dataB, info, erneut) {
   const runSequence = async () => {
     if (sequenceStarted || stale()) return;
     sequenceStarted = true;
+    schliesseFenster();   // Patch Notes o. Ä. aus dem Warteraum: Film und Abstimmung liefen sonst dahinter
     $("btn-duel-play-start").style.display = "none";
     if (stale()) return;
     await playOnce(itemsA, "Take 1: " + (isTeam ? teamIcon("a") + " " + teamLabel("a") + " (" + teamNames("a", info.a) + ")" : duelName(info.aId)));
@@ -15205,7 +15475,6 @@ function duelBackToLobby() {
   Object.keys(duelVotes).forEach(k => delete duelVotes[k]);
   broadcast({ t: "again" });
   resetForNewRound();   // hält auch eine noch ladende oder laufende Doppel-Vorführung an
-  status("duel-setup-status", ""); status("team-setup-status", "");
   status("lobby-status", tt("🏠 Back in the lobby!", "🏠 Zurück in der Lobby!"));
 }
 
@@ -15321,25 +15590,22 @@ async function startTeamBattle(sceneId) {
   if (!isHost || match.mode !== "team") return;
   ensureTeams();
   const a = teamMembers("a").filter(p => !p.offline), b = teamMembers("b").filter(p => !p.offline);
-  if (!a.length || !b.length) {
-    status("team-setup-status", tt("Each team needs at least one player!", "Jedes Team braucht mindestens einen Spieler!"), true);
-    SFX.err();
-    return;
-  }
+  if (!a.length || !b.length) { sceneFailed("team-setup-status", teamsLeerText(), "teams"); SFX.err(); return; }
   const hasLines = s => (s.lines && s.lines.length) || (s.lineCount > 0);
   let s = sceneId ? sceneList.find(x => x.id === sceneId) : null;
+  if (!s && sceneId) { loadSceneList(); sceneFailed("team-setup-status"); return; }   // vorher startete einfach irgendeine andere Szene
   if (!s) {
     const pool = sceneList.filter(x => hasLines(x) && x.id !== "testplace");
     s = pool[Math.floor(Math.random() * pool.length)];
   }
-  if (!s) { status("team-setup-status", tt("No scenes loaded yet — one moment …", "Noch keine Szenen geladen — einen Moment …"), true); return; }
+  if (!s) { loadSceneList(); sceneFailed("team-setup-status", tt("No scenes loaded yet — one moment …", "Noch keine Szenen geladen — einen Moment …")); return; }
   status("team-setup-status", tt("⚔ Loading scene …", "⚔ Szene wird geladen …"));
   if (!await prepareSceneSelection(s, "team-setup-status", () => isHost && match.mode === "team")) return;
   if (!["a", "b"].every(t => teamMembers(t).some(p => !p.offline))) {   // inzwischen jemand gegangen?
-    status("team-setup-status", tt("Each team needs at least one player!", "Jedes Team braucht mindestens einen Spieler!"), true); SFX.err();
+    sceneFailed("team-setup-status", teamsLeerText(), "teams"); SFX.err();
     return;
   }
-  if (!s.lines || !s.lines.length) { status("team-setup-status", tt("This scene has no lines — pick another one.", "Diese Szene hat keine Zeilen — nimm eine andere."), true); return; }
+  if (!s.lines || !s.lines.length) { sceneFailed("team-setup-status", tt("This scene has no lines — pick another one.", "Diese Szene hat keine Zeilen — nimm eine andere.")); return; }
   scene = JSON.parse(JSON.stringify(s));
   scene.blind = false;
   clearSceneVideoState();
@@ -15565,7 +15831,7 @@ $("btn-team-shuffle") && ($("btn-team-shuffle").onclick = () => {
 $("btn-team-start") && ($("btn-team-start").onclick = () => {
   if (!iAmLogicalHost() || alreadyStarted()) return;
   const sceneId = $("team-scene-select").value || null;
-  if (!["a", "b"].every(t => teamMembers(t).some(p => !p.offline))) { status("team-setup-status", tt("Each team needs at least one player!", "Jedes Team braucht mindestens einen Spieler!"), true); SFX.err(); return; }
+  if (!["a", "b"].every(t => teamMembers(t).some(p => !p.offline))) { status("team-setup-status", teamsLeerText(), true); SFX.err(); return; }
   if (!isHost) {
     sendHost({ t: "hostCmd", cmd: "teamStart", sceneId });
     status("team-setup-status", tt("⚔ Starting the team battle …", "⚔ Team-Battle wird gestartet …"));
@@ -15576,6 +15842,7 @@ $("btn-team-start") && ($("btn-team-start").onclick = () => {
 
 let lateMixTimer = null;
 function collectTracks(role, items, ots, fromId) {
+  if (Array.isArray(ots)) ots = ots.slice(0, OUTTAKE_MAX);
   if (finalTracksData) {   // die anderen haben schon ohne diese Spur angefangen
     if (ots && ots.length && fromId != null) ingestOuttakesFromPlayer(fromId, nameOf(fromId), ots);
     if (premiereLocked || role == null || !items || !items.length) return;
@@ -15942,7 +16209,7 @@ async function loadMix(data, metaMsg) {
     stopPremPlayback();   // Film (oder Start) des alten Mixes beenden
     show("scr-playback");
   }
-  setVersusUi(false);
+  setVersusUi(false); $("redo-panel-prem").innerHTML = "";   // kommt nach dem Laden wieder: Hier standen noch die Zeilen der letzten Runde, und läuft die Premiere schon, führte der Knopf ins Leere
   ["btn-replay", "btn-download-audio", "btn-download"].forEach(id => { $(id).disabled = true; });   // Freigabe der letzten Premiere gilt nicht für den neuen Mix
   if (metaMsg && metaMsg.premPaused) premPauseWish = {};   // Rückkehr, während der Host pausiert: nach dem Laden stehen bleiben
   exitCinemaMode();
@@ -16846,7 +17113,7 @@ function onPremGoMsg(msg) {
 
 /** Gast: Host hat laut State schon Premiere an — mitziehen, falls premGo untergegangen ist. */
 function tryFollowHostPremiere(paused) {
-  if (isHost) return;
+  if (isHost || aktuellePhase() === "scr-final") return;   // beim Host gilt die Premiere bis zur Lobby als gestartet: Ging jemand, lief der Film hier über dem Podest nochmal los
   if (premiereLocked && aktuellePhase() === "scr-playback") {
     if (paused && !premPaused) onPremPauseMsg();
     else if (!paused && (premPaused || premPauseWish)) onPremResumeMsg();
@@ -17054,7 +17321,12 @@ async function exportAudioFast() {
     const fromMix = mixItems.length ? Math.max(...mixItems.map(i => i.startAt + (i.buffer?.duration || 0))) : 0;
     const fromVid = $("play-video")?.duration || 0;
     const lastEnd = Math.max(1, fromLines, fromMix, fromVid) + 1.5;
-    const offlineCtx = new OfflineCtor(2, Math.ceil(lastEnd * 44100), 44100);
+    // Lange Szenen brauchen beim Rechnen viel Speicher (24 Minuten über 1 GB) — am Handy schließt das System dann
+    // den Tab, und man ist aus dem Raum. Dort deshalb mit kleinerer Abtastrate; zu hören ist das kaum.
+    const takt = !IS_PHONE || lastEnd < 300 ? 44100 : lastEnd < 600 ? 32000 : 24000;
+    let offlineCtx;
+    try { offlineCtx = new OfflineCtor(2, Math.ceil(lastEnd * takt), takt); }
+    catch { offlineCtx = new OfflineCtor(2, Math.ceil(lastEnd * 44100), 44100); }   // älteres Safari kann nur ab 44100
 
     // Gleicher Aufbau wie die Premiere: Stimmen-/Video-/Gesamt-Regler, Kompressor, Limiter.
     // Vorher ignorierte der Ton-Export alle Regler (z. B. leiser gedrehte Musik).
@@ -17072,7 +17344,7 @@ async function exportAudioFast() {
 
     // Video-eigene Tonspur (Musik/SFX) nebenher holen. Die Stimmen kommen gleich hinein: Startet der Host
     // während des Ladens die nächste Runde, ist mixItems leer — früher fehlten dann alle Stimmen in der Datei
-    const musik = fetch(sceneVideoSrc()).then(r => r.arrayBuffer()).then(b => offlineCtx.decodeAudioData(b))
+    let musik = fetch(sceneVideoSrc()).then(r => r.arrayBuffer()).then(b => offlineCtx.decodeAudioData(b))
       .catch(e => { console.warn("Video-Ton nicht verfügbar für Offline-Export:", e); return null; });
 
     await prepareMixFxTrims();
@@ -17107,19 +17379,21 @@ async function exportAudioFast() {
       duckWins.push([when, when + len]);
     }
     scheduleDucking(duckG.gain, duckWins, 0);
-    const videoAudio = await musik;
-    if (videoAudio) {
-      const vSrc = offlineCtx.createBufferSource();
+    let videoAudio = await musik;
+    const mitMusik = !!videoAudio, vSrc = offlineCtx.createBufferSource();
+    if (mitMusik) {
       vSrc.buffer = videoAudio;
       vSrc.connect(duckG);
       vSrc.start(0);
     }
 
-    const rendered = await offlineCtx.startRendering();
+    let rendered = await offlineCtx.startRendering();
+    musik = videoAudio = null; try { vSrc.buffer = null; } catch {}   // vor dem Verpacken loslassen, sonst liegt alles doppelt im Speicher
     const blob = audioBufferToWav(rendered);
+    rendered = null;
     const wie = await saveBlob(blob, nameBase + "_ton.wav");
     if (wie === "abort") { status("play-status", tt("Save cancelled.", "Speichern abgebrochen.")); return; }
-    if (!videoAudio) return status("play-status", tt("⚠ Audio saved, but without the scene’s music and sounds — they couldn’t be loaded. Try again.", "⚠ Ton gespeichert, aber ohne Musik und Geräusche der Szene — sie ließen sich nicht laden. Bitte nochmal versuchen."), true);
+    if (!mitMusik) return status("play-status", tt("⚠ Audio saved, but without the scene’s music and sounds — they couldn’t be loaded. Try again.", "⚠ Ton gespeichert, aber ohne Musik und Geräusche der Szene — sie ließen sich nicht laden. Bitte nochmal versuchen."), true);
     status("play-status", tt("✅ Audio saved (WAV, instant)! Just drop it on the video track in CapCut/Premiere/AE.", "✅ Ton gespeichert (WAV, sofort)! Einfach auf die Videospur in CapCut/Premiere/AE ziehen."));
     SFX.done();
   } catch (e) {
@@ -17280,8 +17554,8 @@ function frameSource(v, opts) {
   const lockH = (opts && opts.lockH) || 0;
   const c = document.createElement("canvas");
   const gerade = n => n - n % 2;   // H.264 kennt nur gerade Bildmaße; bei nicht ganz quadratischen Bildpunkten meldet der Browser auch ungerade
-  c.width = lockW || gerade(v.videoWidth) || 1280;
-  c.height = lockH || gerade(v.videoHeight) || 720;
+  c.width = gerade(lockW) || gerade(v.videoWidth) || 1280;
+  c.height = gerade(lockH) || gerade(v.videoHeight) || 720;
   const g2 = c.getContext("2d", { alpha: false, desynchronized: true }) || c.getContext("2d");
   let laeuft = true, bilder = 0, rafId = null;
 
@@ -18751,6 +19025,7 @@ function stopPremPlayback() {
 }
 function resetForNewRound() {
   stopPremPlayback();
+  status("duel-setup-status", ""); status("team-setup-status", "");
   resetTeamRound();
   nextRoundArmed = false;
   // Die Video-Anzeige (loadPct/videoReady) bleibt stehen: bei derselben Szene ist das Video schon da und
@@ -18768,7 +19043,7 @@ function resetForNewRound() {
   resetPremPlayerGains();
   invalidatePremCache();
   clearSceneCaches();
-  if (pendingPhaseRestore) { pendingPhaseRestore = null; wvBannerAus(); }   // sonst blieb „Hole Video vom Host …“ für immer stehen
+  rueckkehrVergessen();   // sonst blieb „Hole Video vom Host …“ für immer stehen
   finalTracksData = null; premiereLocked = false; pendingPremGo = false; redoMode = null;
   pendingGoLines = false; pendingGoRealtime = false;   // ein altes Startsignal gilt nicht für die neue Runde
   // Booth-Anzeige und Vorhören nicht im Hintergrund weiterlaufen lassen

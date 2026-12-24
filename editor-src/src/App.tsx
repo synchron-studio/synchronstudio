@@ -37,6 +37,7 @@ import {
   saveActiveProjectLocally, 
   STORAGE_KEY_CURRENT,
   getActiveProjectFromStorage, 
+  getSavedProjectsList,
   deleteSavedProject,
   saveMediaFileToStorage,
   loadMediaFileFromStorage,
@@ -46,7 +47,7 @@ import {
   moveOldPictures,
   SavedProject
 } from './utils/projectStorage';
-import { isAutoImageName, toggleSpeaker } from './utils/clipHelpers';
+import { isAutoImageName, NO_LINE_PICTURE, toggleSpeaker } from './utils/clipHelpers';
 import { X } from 'lucide-react';
 
 export default function App() {
@@ -152,7 +153,6 @@ export default function App() {
   // Verzögert: beim Ziehen eines Clips ändert sich das Projekt bei jeder Mausbewegung —
   // jedes Mal alles in den localStorage zu schreiben ließ die Timeline ruckeln.
   const latestSaveRef = useRef<() => void>(() => {});
-  const lastSavedRef = useRef(0);
   const savedStateRef = useRef<unknown[]>([]);
   latestSaveRef.current = () => {
     if (view === 'home' || !sessionProjectLoaded) return;
@@ -172,8 +172,8 @@ export default function App() {
       backingTrackMedia?.url,
       duration,
       vocalsMedia?.name
-    ).updatedAt;
-    lastSavedRef.current = save();
+    );
+    save();
     // Bilder und Zeilen-Ton nach IndexedDB; erst wenn sie dort sicher liegen, aus dem kleinen localStorage nehmen
     saveProjectExtras(projectId, packInfo, characters, clips).then((stored) => { if (stored && savedStateRef.current === state) save(); });
   };
@@ -201,7 +201,7 @@ export default function App() {
       savedStateRef.current = [];   // nicht gespeichert: beim nächsten Anlass erneut versuchen
       if (saveWarnedRef.current) return;
       saveWarnedRef.current = true;
-      showAlert('Your browser storage is full — this project is NOT being saved any more. Export it now (“Export Draft” or “Export Scene”) and delete old projects on the home page.', 'Storage full');
+      showAlert('Your browser storage is full — this project is NOT being saved any more. Export it now with “Export Scene” and delete old projects on the home page.', 'Storage full');
     };
     window.addEventListener('ss-autosave', onSave);
     return () => window.removeEventListener('ss-autosave', onSave);
@@ -509,7 +509,7 @@ export default function App() {
         return; // Don't trigger shortcuts when typing in inputs
       }
       if (view !== 'editor' || e.ctrlKey || e.metaKey || e.altKey) return;   // z. B. Strg+S teilte sonst den Clip
-      if (document.querySelector('.fixed.inset-0.z-50, .fixed.inset-0.z-\\[60\\]')) return;   // ein Dialog ist offen
+      if (document.querySelector('.fixed.inset-0.z-50, .fixed.inset-0.z-\\[60\\], .fixed.inset-0.z-\\[70\\]')) return;   // ein Dialog ist offen
 
       if (e.code === 'Space') {
         e.preventDefault();
@@ -797,6 +797,7 @@ export default function App() {
   };
 
   const handleUpdateCharacter = (charId: string, updatedChar: Character, oldCharName: string) => {
+    const before = characters.find((c) => c.id === charId);
     setCharacters((prev) =>
       prev.map((c) => (c.id === charId ? updatedChar : c))
     );
@@ -833,6 +834,7 @@ export default function App() {
             if (
               c.imageFilename === `${oldClean}.png` ||
               c.imageFilename === `${oldClean}_avatar.png` ||
+              c.imageFilename === before?.avatarFilename ||
               c.imageFilename.includes(oldClean)
             ) {
               const oldExt = c.imageFilename.split('.').pop() || 'png';
@@ -865,6 +867,11 @@ export default function App() {
         })
       );
     }
+
+    // Neues Bild gewählt: die Zeilen dieser Figur zeigen es auch. Nicht bei „Upload Project Files“ (avatarFile) — dort wird nur Fehlendes nachgereicht.
+    if (!updatedChar.avatarFile && !isPlaceholderAvatar(updatedChar.avatarUrl) && updatedChar.avatarUrl !== before?.avatarUrl) {
+      setClips((prev) => prev.map((c) => (c.dubCharacters[0] === newNameTrim ? { ...c, ...NO_LINE_PICTURE, imageFilename: updatedChar.avatarFilename } : c)));
+    }
   };
 
   const handleRemoveCharacter = (id: string) => {
@@ -896,6 +903,7 @@ export default function App() {
         if (c.id === selectedClipId) {
           const updatedChars = toggleSpeaker(c.dubCharacters, charName, addToOthers);
           const speaker = characters.find((ch) => ch.name === updatedChars[0]);
+          const sameSpeaker = updatedChars[0] === c.dubCharacters[0];
             
           let updatedFilename = c.filename;
           const primaryChar = updatedChars[0];
@@ -908,7 +916,8 @@ export default function App() {
             dubCharacters: updatedChars,
             filename: updatedFilename,
             // wie im Clip Inspector — sonst blieb der Bildname der alten Figur und wurde später als fehlende Datei verlangt
-            imageFilename: speaker?.avatarFilename || c.imageFilename,
+            imageFilename: speaker?.avatarFilename || (sameSpeaker ? c.imageFilename : 'default.png'),
+            ...(sameSpeaker ? {} : NO_LINE_PICTURE),
             autoDetected: undefined,
           };
         }
@@ -1133,6 +1142,8 @@ export default function App() {
     const jsonStr = JSON.stringify(draftData, null, 2);
     const blob = new Blob([jsonStr], { type: 'application/json' });
     downloadBlob(blob, `${cleanTitle}.cvmmd`);
+    const voices = clips.filter((c) => c.audioBlob).length;
+    if (voices) showAlert(`The draft does NOT contain the voices of ${voices} line(s) — they came with the ZIP you opened. Keep that ZIP or use “Export Scene”, which includes them.`, 'Voices not included');
   };
 
   const handleDuplicateClip = (clipId: string) => {
@@ -1146,6 +1157,7 @@ export default function App() {
       newStart = Math.max(0, Number((duration - clipDuration).toFixed(3)));
     }
     const newEnd = Number(Math.min(duration, newStart + clipDuration).toFixed(3));
+    const shift = newStart - sourceClip.startTime;
     const firstChar = sourceClip.dubCharacters[0] || characters[0]?.name || 'person1';
     const newFilename = getSmartFilenameForCharacter(firstChar, clips);
 
@@ -1156,6 +1168,8 @@ export default function App() {
       startTime: newStart,
       endTime: newEnd,
       dubTimestamps: [newStart],
+      // der eigene Ton zieht mit um — sonst lag er woanders und die Kopie hatte nur Musik
+      ...(sourceClip.audioBlob ? { audioStart: (sourceClip.audioStart ?? sourceClip.startTime) + shift, audioEnd: (sourceClip.audioEnd ?? sourceClip.endTime) + shift } : {}),
       autoDetected: undefined,
     };
 
@@ -1610,7 +1624,7 @@ export default function App() {
         packInfo={packInfo}
         view={view}
         onGoHome={() => {
-          if (view !== 'home') { latestSaveRef.current(); setIsPlaying(false); setView('home'); return; }
+          if (view !== 'home') { latestSaveRef.current(); setIsPlaying(false); handleStopClipAudio(); setView('home'); return; }
           if (sessionProjectLoaded) { setView('editor'); return; }
           // Noch nichts geöffnet: das gespeicherte Projekt laden statt eines leeren
           const stored = getActiveProjectFromStorage();
@@ -1639,7 +1653,7 @@ export default function App() {
                   ? {
                       id: projectId,
                       title: packInfo.title,
-                      updatedAt: lastSavedRef.current || Date.now(),
+                      updatedAt: getSavedProjectsList().find((p) => p.id === projectId)?.updatedAt || 0,   // wann es wirklich geklappt hat, 0 = noch nie
                       packInfo,
                       characters,
                       clips,
@@ -1827,7 +1841,7 @@ export default function App() {
                   const isVocals = !!missingVocals && f === missingVocals;
                   const isPicture = /\.(png|jpe?g|webp|gif)$/i.test(f);   // „video_screenshot.png“ ist ein Bild
                   const isVideo = !isPicture && !isVocals && (/\.(mp4|m4v|ogv|webm|mov)$/i.test(f) || f.toLowerCase().includes('video'));
-                  const isAudio = isVocals || !isPicture && !isVideo && (/\.(wav|mp3|ogg)$/i.test(f) || f.toLowerCase().includes('track') || f.toLowerCase().includes('bgm'));
+                  const isAudio = isVocals || !isPicture && !isVideo && (/\.(wav|mp3|ogg|m4a)$/i.test(f) || f.toLowerCase().includes('track') || f.toLowerCase().includes('bgm'));
                   
                   // Display names mapped cleanly
                   let displayName = isVocals ? `${f} (Vocals Only)` : f;
@@ -1844,8 +1858,8 @@ export default function App() {
                     acceptTypes = '.mp4,.m4v,.mov,.webm,video/mp4,video/quicktime,video/webm';
                     requiredLabel = '.mp4, .mov or .webm video';
                   } else if (isAudio) {
-                    acceptTypes = '.wav,.mp3,.ogg,audio/wav,audio/mpeg,audio/ogg';
-                    requiredLabel = '.wav, .mp3, or .ogg audio';
+                    acceptTypes = '.wav,.mp3,.ogg,.m4a,audio/wav,audio/mpeg,audio/ogg,audio/mp4';
+                    requiredLabel = '.wav, .mp3, .ogg, or .m4a audio';
                   } else {
                     acceptTypes = '.png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp';
                     requiredLabel = '.png, .jpg, or .webp image';
@@ -1865,9 +1879,11 @@ export default function App() {
                           type="file"
                           className="hidden"
                           accept={acceptTypes}
-                          onChange={(e) => {
+                          onChange={async (e) => {
                             const file = e.target.files?.[0];
+                            e.target.value = '';   // dieselbe Datei erneut wählbar
                             if (!file) return;
+                            if (!isVideo && !isAudio && !(await isReadablePicture(file))) return;   // unlesbar: der Eintrag bleibt stehen
 
                             if (isVideo) {
                               setPendingAutoDetect({ kind: 'video', prev: videoMedia });
@@ -2022,8 +2038,8 @@ export default function App() {
         </div>
       )}
 
-      {customModal.isOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+      {customModal.isOpen && (   // über „Upload Project Files“ (z-60), sonst blieb die Meldung dahinter
+        <div className="fixed inset-0 z-[70] bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-zinc-900 border border-zinc-800 rounded-xl w-full max-w-md overflow-hidden shadow-2xl">
             <div className="bg-zinc-950 px-4 py-3 border-b border-zinc-800 flex items-center justify-between">
               <h3 className="text-xs font-bold text-amber-400 uppercase tracking-wide">{customModal.title}</h3>

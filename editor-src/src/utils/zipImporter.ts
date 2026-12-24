@@ -385,6 +385,8 @@ export async function importDraftZip(file: File): Promise<DraftState> {
           if (imgZipFile) {
             const blob = await imgZipFile.async('blob');
             clip.imageUrl = URL.createObjectURL(blob);
+          } else {
+            clip.imageFilename = clip.originalImageFilename = undefined;   // Szenen-ZIPs enthalten keine Zeilenbilder — nach dem Neuladen wurde sonst danach gefragt
           }
         }
       }
