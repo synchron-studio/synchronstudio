@@ -396,16 +396,20 @@ test('a slow duel guest retains an early start command and starts only once', as
 
 test('scene self-check loads lazy dialogue references and reports missing original audio', async t => {
   const w=app(t, `usingSceneIndex=true;sceneList=[{id:'lazy',title:'Lazy',roles:[],videoUrl:'scenes/video.mp4'}];`);
-  const requests=[];
+  let heads=[],list=200;
   w.fetch=async(url,opts)=>{
-    requests.push(url);
-    if(opts.method==='HEAD')return new Response('',{status:url.includes('missing.mp3')?404:200});
-    return new Response(JSON.stringify({id:'lazy',lines:[{t:0,end:1,chars:[1],orig:'scenes/missing.mp3'}]}));
+    if(opts.method==='HEAD'){heads.push(url);return new Response('');}
+    if(url.startsWith('https://api.github.com/'))return new Response(JSON.stringify(list===200?{truncated:false,tree:[{path:'scenes/video.mp4',size:9},{path:'scenes/da.mp3',size:9},{path:'scenes/leer.mp3',size:0},{path:'scenes/bild.png',size:9}]}:{message:'rate limit'}),{status:list});
+    return new Response(JSON.stringify({id:'lazy',avatars:{1:'scenes/bild.png'},lines:['da','leer','missing'].map((n,i)=>({t:i,end:i+1,chars:[1],orig:'scenes/'+n+'.mp3'}))}));
   };
-  await w.document.getElementById('btn-check-scenes').onclick();
-  assert.ok(requests.some(url=>url.includes('scenes/missing.mp3')));
-  assert.ok(w.document.getElementById('check-result').textContent.includes('missing.mp3'));
-  assert.equal(w.document.getElementById('btn-check-scenes').disabled,false);
+  const btn=w.document.getElementById('btn-check-scenes'),el=w.document.getElementById('check-result');
+  await btn.onclick();
+  // Stimmen und Bilder stehen in einer Liste: Tausende Einzelanfragen beantwortet das CDN mit 429
+  assert.equal(heads.length,1);assert.match(heads[0],/video\.mp4$/);
+  assert.match(el.textContent,/missing\.mp3/);assert.match(el.textContent,/leer\.mp3/);assert.doesNotMatch(el.textContent,/da\.mp3|bild\.png|video\.mp4|Only the videos/);
+  assert.equal(btn.disabled,false);
+  list=403;heads=[];await btn.onclick();
+  assert.equal(heads.length,1);assert.match(el.textContent,/All good.*Only the videos were checked/s);assert.equal(btn.disabled,false);
 });
 
 test('asset checks time out and accept a working raw fallback', async t => {

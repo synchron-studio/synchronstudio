@@ -5,7 +5,7 @@
    Modus B: Realtime (eigene Videos ohne Timings)
    ═══════════════════════════════════════════════════════════════ */
 
-const APP_VERSION = "9.37.1";
+const APP_VERSION = "9.37.2";
 
 // Letzte Fehler & Warnungen für „🐞 Problem melden“ mitschreiben — bleibt nur im Speicher
 // dieses Browsers, verschickt wird nichts automatisch.
@@ -1110,6 +1110,11 @@ document.body.insertAdjacentHTML("beforeend",
    </div>`);
 
 const PATCH_NOTES = [
+  { v: "9.37.2", items: [
+    "🔍 „Alle Szenen-Dateien prüfen“ dauert nur noch Sekunden. Vorher stellte der Knopf rund 7.000 Einzelanfragen, und die Datei-Server konnten dich danach stundenlang ausbremsen"
+  ], itemsEn: [
+    "🔍 “Check all scene files” now takes only seconds. The button used to send about 7,000 single requests, after which the file servers could slow you down for hours"
+  ]},
   { v: "9.37.1", items: [
     "⚡ Die Lobby mit der Szenen-Auswahl öffnet am Handy gut doppelt so schnell, auch Filter und Favoriten reagieren flotter",
     "🎙 Aufnahme: Der Startton landet nicht mehr mit im Take, Safari und Firefox hängen nicht mehr am ersten Mikro fest, wenn du ein Headset anschließt, und ohne Mikro-Freigabe kommst du trotzdem durch alle Zeilen",
@@ -8412,6 +8417,17 @@ function filesOfScene(s) {
   for (const l of (s.lines || [])) if (l.orig) out.push(assetUrl(l.orig));
   return [...new Set(out)];   // Duplikate raus, spart Anfragen
 }
+/** Alle Dateien des Projekts samt Größe, mit einer einzigen Anfrage. Vorher waren es rund 7.000: Schon nach gut 1.000 schnellen
+ *  Anfragen lehnte das CDN im Test Dateien ab (429, Sperre 10 bis 20 Stunden). null = GitHub gibt die Liste gerade nicht heraus */
+async function repoFiles() {
+  const gh = new AbortController(), timer = setTimeout(() => gh.abort(), 30000);
+  try {
+    const r = await fetch("https://api.github.com/repos/synchron-studio/synchronstudio/git/trees/main?recursive=1", { cache: "no-store", signal: gh.signal });
+    const list = await r.json();
+    return r.ok && !list.truncated ? new Map(list.tree.map(f => [f.path, f.size])) : null;
+  } catch { return null; }
+  finally { clearTimeout(timer); }
+}
 async function checkFileExists(url, timeoutMs = 15000) {
   const check = async source => {
     const controller = new AbortController();
@@ -8448,22 +8464,27 @@ $("btn-check-scenes") && ($("btn-check-scenes").onclick = async () => {
   status("check-status", tt("Loading dialogue references …", "Lade Dialogverweise …"));
   // Zweiter Anlauf: Wird während der Prüfung eine Szene geladen, bricht das auch diese Downloads ab
   const metadata = await runWithLimit(checkedScenes.map(s => async () => await ensureSceneLines(s) || await ensureSceneLines(s)), 3);
+  const online = useCdnAssets(), repo = online ? await repoFiles() : null;
   const jobs = [];
   checkedScenes.forEach((s, i) => {
-    if (!metadata[i]) jobs.push({sceneId:s.id, title:s.title, file:"scenedata/" + s.id + ".json", metadataFailed:true});
-    for (const f of filesOfScene(s)) jobs.push({ sceneId: s.id, title: s.title, file: f });
+    if (!metadata[i]) jobs.push({sceneId:s.id, title:s.title, file:"scenedata/" + s.id + ".json", ok:false});
+    for (const f of filesOfScene(s)) {
+      // Nur die Videos wirklich anklopfen (zu große lehnt das CDN ab), Stimmen und Bilder in der Liste nachschlagen
+      if (!online || /\.mp4$/i.test(f)) jobs.push({ sceneId: s.id, title: s.title, file: f });
+      else if (repo) jobs.push({ sceneId: s.id, title: s.title, file: f, ok: repo.get(f.replace(CDN_BASE, "")) > 0 });
+    }
   });
   if (!jobs.length) { status("check-status", tt("No scenes loaded.", "Keine Szenen geladen."), true); btn.disabled = false; $("check-bar").style.display = "none"; return; }
 
   let done = 0;
   const tasks = jobs.map(j => async () => {
-    const ok = !j.metadataFailed && await checkFileExists(j.file);
+    const ok = j.ok ?? await checkFileExists(j.file);
     done++;
     setBar("check-bar", Math.round(done / jobs.length * 100));
     status("check-status", tt("Checking … ", "Prüfe … ") + done + "/" + jobs.length);
     return { ...j, ok };
   });
-  const results = await runWithLimit(tasks, 8);   // max. 8 gleichzeitig, sonst überlastet's den Browser
+  const results = await runWithLimit(tasks, 4);
 
   // Fehlende Dateien nach Szene gruppieren
   const broken = results.filter(r => !r.ok);
@@ -8485,6 +8506,7 @@ $("btn-check-scenes") && ($("btn-check-scenes").onclick = async () => {
           ${info.files.map(f => `<div class="tag" style="color:var(--hot);text-transform:none;letter-spacing:0">✕ ${esc(f)}</div>`).join("")}
         </div>`).join("");
   }
+  if (online && !repo) el.innerHTML += `<p class="tag" style="text-transform:none;letter-spacing:0">${tt("Only the videos were checked: GitHub isn’t handing out the list of voices and pictures right now. Try again in an hour.", "Nur die Videos sind geprüft: GitHub gibt die Liste der Stimmen und Bilder gerade nicht heraus. Versuch es in einer Stunde nochmal.")}</p>`;
   btn.disabled = false;
 });
 
