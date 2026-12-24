@@ -1,14 +1,29 @@
 /* Small browser primitives shared by loading, recording and their regression tests. */
 const StudioReliability = (() => {
   const abortError = () => new DOMException("Cancelled", "AbortError");
+  const IPHONE = /iPhone|iPod/.test(globalThis.navigator?.userAgent || "");
+
+  // Pausen vor den Fortsetzungen: Ein Netzwechsel dauert ein paar Sekunden. Ohne Pause waren alle
+  // Versuche in Millisekunden verbraucht, während das Handy noch gar kein Netz hatte.
+  const RESUME_WAITS = [0, 1000, 2500, 5000, 8000];
+  const pause = (ms, signal) => new Promise(resolve => {
+    if (!ms || signal?.aborted) return resolve();
+    const done = () => { clearTimeout(timer); signal?.removeEventListener("abort", done); globalThis.removeEventListener?.("online", done); resolve(); };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener("abort", done, { once: true });
+    globalThis.addEventListener?.("online", done);   // Netz wieder da → sofort weiter
+  });
 
   // Lädt eine Datei mit Fortschritt. Reißt die Verbindung mittendrin ab (WLAN-Wackler, Handy
   // wechselt Funkzelle), geht es dank „Range“ an der Abbruchstelle weiter — vorher begann ein
-  // 70-MB-Video nach dem Abbruch wieder bei 0 %. Bis zu 3 Fortsetzungen, solange es vorangeht.
-  async function downloadBlob(url, { signal, onProgress, stallMs = 30000, type = "video/mp4", maxResumes = 3 } = {}) {
+  // 70-MB-Video nach dem Abbruch wieder bei 0 %. Aufgegeben wird erst, wenn mehrere Fortsetzungen
+  // hintereinander gar nichts mehr bringen.
+  async function downloadBlob(url, { signal, onProgress, stallMs = 30000, type = "video/mp4", resumeWaits = RESUME_WAITS } = {}) {
     if (signal?.aborted) throw abortError();
     const chunks = [];
-    let received = 0, size = 0, lastPct = -1, resumes = 0;
+    let received = 0, size = 0, lastPct = -1, resumes = 0, resumedAt = 0;
+    // Text (Szenen-Daten) kommt gepackt an: da passt die Byte-Zahl nicht zur Abbruchstelle → von vorn
+    const canRange = /^(video|audio)\//.test(type);
     const progress = pct => {
       if (pct !== lastPct) { lastPct = pct; onProgress?.(pct); }
     };
@@ -58,8 +73,17 @@ const StudioReliability = (() => {
         return new Blob(chunks, { type });
       } catch (error) {
         if (signal?.aborted) throw abortError();
-        const canResume = received > 0 && resumes < maxResumes && !error.http && error.message !== "Empty download";
-        if (canResume) { resumes++; continue; }
+        // Alles da, nur das Ende der Verbindung war unsauber
+        if (size && received === size && canRange) { progress(100); return new Blob(chunks, { type }); }
+        if (received > resumedAt) resumes = 0;   // seit dem letzten Mal ging es voran
+        const canResume = received > 0 && resumes < resumeWaits.length && !error.http && error.message !== "Empty download";
+        if (canResume) {
+          if (!canRange) { chunks.length = 0; received = 0; }
+          resumedAt = received;
+          await pause(resumeWaits[resumes++], signal);
+          if (signal?.aborted) throw abortError();
+          continue;
+        }
         if (stalled) throw new Error("Download stalled");
         throw error;
       } finally {
@@ -77,7 +101,7 @@ const StudioReliability = (() => {
       if (signal?.aborted) return reject(abortError());
       if (video.error) return reject(new Error("Video error " + video.error.code));
       if (video.readyState >= 3) { onProgress?.(100); return resolve(); }
-      let timer, poll;
+      let timer, poll, idle = 0;
       const finish = error => {
         clearTimeout(timer); clearInterval(poll);
         video.removeEventListener("canplay", ready);
@@ -93,6 +117,8 @@ const StudioReliability = (() => {
       timer = setTimeout(() => finish(new Error("Video loading timed out")), timeoutMs);
       poll = setInterval(() => {
         if (video.readyState >= 3) return ready();
+        // iPhone: ohne Fingertipp in den letzten 5 s hört Safari nach den Metadaten auf zu laden → load() bringt ihn weiter
+        if (IPHONE && video.paused && video.networkState === 1 && video.readyState > 0 && ++idle === 3) video.load();
         if (onProgress && video.duration > 0 && Number.isFinite(video.duration) && video.buffered.length) {
           onProgress(Math.min(99, Math.round(video.buffered.end(video.buffered.length - 1) / video.duration * 100)));
         }

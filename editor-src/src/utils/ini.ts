@@ -1,10 +1,15 @@
 import { PackInfo, TimelineClip } from '../types';
 
+/** Text für ein "…"-Feld: einzeilig, Anführungszeichen maskiert, kein \ direkt vor dem schließenden " */
+function iniValue(v: string): string {
+  return v.replace(/\r?\n/g, ' ').replace(/"/g, '\\"').replace(/\\+$/, '');
+}
+
 /**
  * Format string array as INI array string e.g. ["Woody","Buzz"]
  */
 export function formatIniArray(arr: string[]): string {
-  const items = arr.map(item => `"${item.replace(/"/g, '\\"')}"`).join(',');
+  const items = arr.map(item => `"${iniValue(item)}"`).join(',');
   return `[${items}]`;
 }
 
@@ -33,10 +38,10 @@ export function generatePackInfoIni(packInfo: PackInfo): string {
 
   return `[data]
 
-title="${title.replace(/"/g, '\\"')}"
-icon="${icon.replace(/"/g, '\\"')}"
+title="${iniValue(title)}"
+icon="${iniValue(icon)}"
 authors=${formatIniArray(authors)}
-readme="${readme.replace(/"/g, '\\"')}"
+readme="${iniValue(readme)}"
 preselected_dub_characters=${formatIniArray(preselected)}
 `;
 }
@@ -49,7 +54,12 @@ export function generateClipIni(clip: TimelineClip, disableDubTimestamps?: boole
   const image = clip.imageFilename || 'default.png';
   const characters = clip.dubCharacters.length > 0 ? clip.dubCharacters : ['Unknown'];
 
-  let content = `[data]\n\ncaption="${caption.replace(/"/g, '\\"')}"\nimage="${image.replace(/"/g, '\\"')}"\n`;
+  const captionDe = (clip.captionDe || '').replace(/\r?\n/g, ' ');
+
+  let content = `[data]\n\ncaption="${iniValue(caption)}"\n`;
+  // Fertige deutsche Fassung: Spiel und Import-Werkzeug lesen caption_de
+  if (captionDe && captionDe !== caption) content += `caption_de="${iniValue(captionDe)}"\n`;
+  content += `image="${iniValue(image)}"\n`;
   if (disableDubTimestamps) {
     content += `dub_timestamps=${formatIniNumberArray([Number(clip.startTime.toFixed(3))])}\n`;
   } else {
@@ -76,7 +86,15 @@ export function applySmartQuotes(str: string): string {
  */
 export function parseIniKeyValuePairs(iniText: string): Record<string, string> {
   const result: Record<string, string> = {};
-  const lines = iniText.split(/\r?\n/);
+  // Texte über mehrere Zeilen (key="… ⏎ …") zusammenziehen — wie parseIniish im Spiel
+  const lines: string[] = [];
+  let open = false;
+  for (const raw of iniText.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    if (open && !/^\s*[A-Za-z_]\w*\s*=\s*["[\d]/.test(raw)) lines[lines.length - 1] += ' ' + raw.trim();
+    else lines.push(raw);
+    const v = /^\s*[A-Za-z_]\w*\s*=\s*"(.*)$/.exec(lines[lines.length - 1]);
+    open = !!v && !/(^|[^\\])"\s*$/.test(v[1]);
+  }
   for (const line of lines) {
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith('[') || trimmed.startsWith(';') || trimmed.startsWith('#')) {
@@ -136,6 +154,7 @@ export function parseClipIni(iniText: string): Partial<TimelineClip> {
   const kv = parseIniKeyValuePairs(iniText);
   return {
     caption: kv['caption'] || '',
+    captionDe: kv['caption_de'] || undefined,
     imageFilename: kv['image'] || 'default.png',
     dubTimestamps: parseIniNumberArray(kv['dub_timestamps'] || '[]'),
     dubCharacters: parseIniArray(kv['dub_characters'] || '[]'),

@@ -61,7 +61,7 @@ export const captureFrameAtTime = (
         const ctx = canvas.getContext('2d');
         if (!ctx) return finish('');
         ctx.drawImage(offscreenVid, 0, 0, canvas.width, canvas.height);
-        finish(canvas.toDataURL('image/png'));
+        finish(canvas.toDataURL('image/jpeg', 0.85));   // als PNG füllten schon acht Standbilder den Projektspeicher; der Export macht ohnehin PNG daraus
       } catch (err) {
         console.error('Frame capture error:', err);
         finish('');

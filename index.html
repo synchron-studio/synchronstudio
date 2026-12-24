@@ -40,6 +40,7 @@
   /* min-height statt height: mit fester Höhe lief der Inhalt über den Body hinaus, der Abstand unten
      (padding-bottom) griff nie — auf Handys lag der Patch-Notes-Knopf dann über dem letzten Knopf der Seite */
   html{height:100%}
+  html.im-raum,html.im-raum body{overscroll-behavior-y:none}
   body{min-height:100%}
   body{
     background:var(--bg);
@@ -96,17 +97,21 @@
   @media (prefers-reduced-motion:reduce){.floaties{display:none}}
   /* Handy: weniger und ungefilterte Punkte. Profilbild-Seite (.still): Hintergrund steht still */
   body.phone .floaties span{filter:none}
+  body.phone .floaties.rest span{animation-play-state:paused}
   body.phone .floaties span:nth-child(n+7){display:none}
   body.still .floaties{display:none}
   body.phone .grain,body.still .grain,body.phone::after,body.still::after{animation:none}
-  .wrap{max-width:980px;margin:0 auto;padding:0 20px;position:relative;z-index:1}
+  body.phone .grain{inset:0;will-change:auto}
+  .wrap{max-width:980px;margin:0 auto;padding:0 max(20px,env(safe-area-inset-right,0px)) 0 max(20px,env(safe-area-inset-left,0px));position:relative;z-index:1}
 
   /* 🖼️ Feste Seitenpanels links & rechts — nur auf breiten Bildschirmen, damit nichts überlappt */
   .side-panel{position:fixed;top:100px;width:310px;z-index:2;display:none}
   .side-panel .card{margin:0}
-  .side-panel-left{left:max(20px, calc(50% - 490px - 330px))}
+  .side-panel-left{left:max(8px, calc(50% - 490px - 330px))}
   .side-panel-right{left:min(calc(100vw - 330px), calc(50% + 490px + 20px))}
-  @media (min-width:1560px){ .side-panel{display:block} }
+  @media (min-width:1600px){ .side-panel{display:block} }
+  /* Niedriges Fenster (1600x900, 150 % Zoom): der Start-Knopf der Beat-Booth lag unter dem Rand */
+  @media (max-height:890px){ .side-panel-left{bottom:0;padding-bottom:64px;overflow-y:auto;scrollbar-width:thin} }
   @media (prefers-reduced-motion:reduce){ .side-panel{display:none!important} }
 
   /* Kopfzeile als Rack-Blende: gebürstetes Metall, Rändelschrauben links & rechts */
@@ -215,6 +220,13 @@
     opacity:0 !important;pointer-events:none !important;
     max-height:0 !important;margin:0 !important;padding:0 !important;overflow:hidden !important;
     border:none !important;
+  }
+  #dl-progress[style*="none"] + #dl-progress-label{display:none}
+  /* Pause für alle bleibt im Kinosaal erreichbar — unten rechts, gegenüber der Mitspieler-Lautstärke */
+  body.cinema #btn-prem-pause{
+    position:fixed;right:max(10px, env(safe-area-inset-right, 0px));
+    bottom:max(72px, calc(env(safe-area-inset-bottom, 0px) + 56px));
+    z-index:90;width:auto;margin:0;padding:7px 12px;font-size:.78rem;opacity:.8;
   }
   body.cinema .prem-stage{
     opacity:1;pointer-events:auto;max-height:none !important;overflow:visible !important;
@@ -355,6 +367,24 @@
     }
     #prem-player-vol.ppv-dock.ppv-open{width:min(260px, calc(100vw - 16px))}
   }
+  /* ── Kino auf kleinen Bildschirmen ──
+     Ausgeblendete Knöpfe und Texte dürfen keinen Platz behalten (min-height schlägt max-height:0),
+     sonst rutscht der Film oben aus dem Bild. Unten bleibt Platz für die Lautstärke-Leiste. */
+  body.cinema #scr-playback > .card > *:not(.prem-stage):not(.cinema-persist){min-height:0 !important}
+  body.cinema #scr-playback{padding-bottom:72px}
+  #prem-player-vol.ppv-dock.ppv-open .ppv-list{overflow-y:auto;max-height:calc(100vh - 170px);max-height:calc(100dvh - 170px)}
+  /* Handy: „Pause für alle“ oben rechts — unten rechts läge sie auf der Mitspieler-Lautstärke oder den Emojis */
+  @media (max-width:700px),(max-height:420px){
+    body.cinema #btn-prem-pause{bottom:auto;top:max(10px, env(safe-area-inset-top, 0px));min-height:40px}
+  }
+  /* Handy quer: Mitspieler-Lautstärke als kleiner Knopf oben links, der Film bekommt die Höhe, die übrig ist */
+  @media (max-height:420px){
+    #prem-player-vol.ppv-dock{bottom:auto;top:max(10px, env(safe-area-inset-top, 0px))}
+    #prem-player-vol.ppv-dock:not(.ppv-open) .ppv-toggle span:first-child{width:1.5em;overflow:hidden;white-space:nowrap}
+    body.cinema #btn-prem-pause{max-width:max(110px,calc(50vw - (100vh - 140px) * 8 / 9 - 14px));padding:4px 10px;line-height:1.2}   /* neben dem Film; englische Beschriftung zweizeilig */
+    body.cinema .prem-screen{width:min(88vw,calc((100vh - 140px) * 16 / 9));width:min(88vw,calc((100dvh - 140px) * 16 / 9))}
+    body.cinema .prem-screen #play-video{max-height:calc(100vh - 140px);max-height:calc(100dvh - 140px)}
+  }
   /* Kinosaal-Leiste: fest am Viewport, über Filmkorn, gut sichtbar (auch Opera-Toolbar) */
   #cinema-vol{
     display:none;position:fixed;left:50%;
@@ -490,17 +520,17 @@
 
   /* Outtakes-Reel Overlay */
   .outtakes-overlay{
-    display:none;position:fixed;inset:0;z-index:70;background:rgba(0,0,0,.88);
-    align-items:center;justify-content:center;padding:20px;
+    display:none;position:fixed;inset:0;z-index:120;background:rgba(0,0,0,.88);
+    padding:20px;overflow-y:auto;overscroll-behavior:contain;
   }
   .outtakes-overlay.show{display:flex}
   .outtakes-card{
     max-width:560px;width:100%;background:#14141b;border:1px solid var(--line);
-    border-radius:14px;padding:18px 20px;box-shadow:0 20px 60px rgba(0,0,0,.6);
+    border-radius:14px;padding:18px 20px;box-shadow:0 20px 60px rgba(0,0,0,.6);margin:auto;
   }
   .outtakes-card video{width:100%;border-radius:10px;background:#000;margin:10px 0;display:block}
   .outtakes-video-wrap{position:relative;margin:10px 0;border-radius:10px;overflow:hidden;background:#000}
-  .outtakes-video-wrap video{width:100%;margin:0;border-radius:0;display:block}
+  .outtakes-video-wrap video{width:100%;max-height:min(52vh,420px);object-fit:contain;margin:0;border-radius:0;display:block}
   /* Übergang-Video nur Audio (kaputtes/grünes Bild ausblenden) — Bild = Canvas-Rauschen */
   .outtakes-video-wrap #outtakes-transition{
     position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;
@@ -606,11 +636,18 @@
     color:#fff5f2;border-color:#7d1f27;
     background:linear-gradient(180deg,#e63946,#a8202c);
     text-shadow:0 0 14px rgba(255,255,255,.65);
-    box-shadow:0 0 26px rgba(230,57,70,.55), inset 0 1px 0 rgba(255,255,255,.28);
-    animation:pulse 1.6s ease-in-out infinite;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.28);
   }
+  /* Das Leuchten liegt in zwei Ebenen, die nur ein- und ausblenden. Ein animierter box-shadow malte die ganze Kabine über jedes Bild neu. */
+  .onair::before,.onair::after{content:"";position:absolute;inset:-1px;border-radius:inherit;pointer-events:none;opacity:0;transition:opacity .3s}
+  .onair::before{box-shadow:0 0 26px rgba(230,57,70,.55)}
+  .onair::after{box-shadow:0 0 44px rgba(230,57,70,.85)}
+  .onair.live::before{opacity:1;will-change:opacity;animation:onairaus 1.6s ease-in-out infinite}
+  .onair.live::after{will-change:opacity;animation:onairan 1.6s ease-in-out infinite}
+  @keyframes onairaus{50%{opacity:0}}
+  @keyframes onairan{50%{opacity:1}}
   @keyframes pulse{50%{box-shadow:0 0 44px rgba(230,57,70,.85), inset 0 1px 0 rgba(255,255,255,.35)}}
-  @media (prefers-reduced-motion:reduce){.onair.live{animation:none}}
+  @media (prefers-reduced-motion:reduce){.onair.live::before,.onair.live::after{animation:none}}
 
   /* ✦ Signature: Überschriften sitzen auf Gaffer-Tape, wie in echten Studios auf jedes Gerät geklebt */
   h2{
@@ -703,7 +740,7 @@
   button{
     background:linear-gradient(180deg,#2a2a33,#1c1c23);
     border:1px solid var(--metal);border-radius:8px;
-    color:var(--text);padding:11px 18px;font:inherit;font-weight:600;cursor:pointer;
+    color:var(--text);padding:11px 18px;font:inherit;font-weight:600;cursor:pointer;touch-action:manipulation;
     letter-spacing:.01em;
     box-shadow:inset 0 1px 0 rgba(255,255,255,.09), 0 2px 0 #0d0d11, 0 4px 10px rgba(0,0,0,.4);
     transition:transform .07s, box-shadow .07s, border-color .15s, filter .15s;
@@ -763,9 +800,10 @@
   }
 
   .players{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px;margin-top:8px}
-  .player{background:#14141b;border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:3px;animation:cardin .35s ease both;transition:border-color .2s,transform .15s}
+  .player{background:#14141b;border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:3px;animation:playerin .35s ease backwards;transition:border-color .2s,transform .15s}
+  @keyframes playerin{from{opacity:0;transform:translateY(12px)}}   /* ohne „to“: sonst hält die Animation Deckkraft 1 fest, und Ausgeschiedene sehen aus wie alle */
   .player:hover{transform:translateY(-2px)}
-  .player .pname{font-weight:700}
+  .player .pname{font-weight:700;overflow-wrap:anywhere}
   .player .prole{font-size:.85rem;color:var(--amber)}
   .player .prole.empty{color:var(--muted);font-style:italic}
   .player.ready{border-color:var(--ok)}
@@ -775,7 +813,8 @@
   .player .pbar.load i{background:linear-gradient(90deg,var(--amber),var(--vu));box-shadow:none}
   .player .pload{font-family:var(--font-mono);font-size:.62rem;color:var(--amber);letter-spacing:.04em;margin-top:2px}
   .player .pload.done{color:var(--vu)}
-  .player-acts{flex-shrink:0;margin-left:auto;align-self:center;display:flex;flex-direction:column;gap:5px}
+  .player-acts{flex:1 0 100%;display:flex;gap:5px}
+  .player-acts button{flex:1 1 auto;white-space:nowrap}
   .kick-btn,.host-btn{
     padding:7px 10px;font-size:.65rem;
     font-family:var(--font-mono);letter-spacing:.08em;text-transform:uppercase;font-weight:700;
@@ -963,7 +1002,7 @@
   .ach-prog,.ach-when{font-family:var(--font-mono);font-size:.65rem;letter-spacing:.04em;color:var(--muted)}
   .ach-prog{margin-left:6px;color:var(--amber)}
   /* Anleitung */
-  .ss-modal .card.tut-card{max-width:500px;width:100%;text-align:center}
+  .ss-modal .card.tut-card{max-width:500px;width:100%;max-height:100%;overflow-y:auto;text-align:center}
   .tut-top{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px}
   .ss-modal .tut-skip{margin:0;min-height:40px;padding:8px 14px;font-weight:700;font-size:.92rem;
     border:2px solid var(--amber);color:var(--amber);background:rgba(240,168,48,.08)}
@@ -1046,10 +1085,15 @@
   .media-tap-overlay{position:fixed;inset:0;z-index:300;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.85);padding:20px}
   .media-tap-overlay .card{max-width:440px;color:var(--text)}
   .media-tap-overlay button{min-height:44px;margin:6px 8px 6px 0}
+  /* Notch und Home-Balken — die drei haben Inline-Stile, ohne !important wirkt das nie */
+  #btn-duel-back,#duel-result{scroll-margin-bottom:calc(70px + env(safe-area-inset-bottom,0px))}   /* über den beiden Eck-Knöpfen anhalten */
+  #leave-btn{bottom:calc(10px + env(safe-area-inset-bottom,0px)) !important;right:max(12px,env(safe-area-inset-right,0px)) !important}
+  #patchnotes-btn{bottom:calc(10px + env(safe-area-inset-bottom,0px)) !important;left:max(12px,env(safe-area-inset-left,0px)) !important}
+  #wv-banner{padding-top:calc(7px + env(safe-area-inset-top,0px)) !important}
   /* Handy: größere Trefferflächen, sichere Ränder, kein versehentliches Zoomen auf Knöpfen */
   @media(max-width:700px){
     body{padding-bottom:calc(90px + env(safe-area-inset-bottom,0px));font-size:16px}
-    .wrap{padding:0 12px}
+    .wrap{padding:0 max(12px,env(safe-area-inset-right,0px)) 0 max(12px,env(safe-area-inset-left,0px))}
     header{padding:14px 14px;margin:10px 0 16px;flex-wrap:wrap}
     .logo{font-size:1.45rem}
     button{min-height:44px;padding:12px 16px;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
@@ -1057,12 +1101,15 @@
     .lineplate{padding:8px 12px 9px}
     .lineplate .lcap{font-size:.95rem}
     .lineplate .lde{font-size:.8rem}
-    canvas.viz{height:160px;touch-action:none}
-    #leave-btn{bottom:calc(10px + env(safe-area-inset-bottom,0px));right:max(12px,env(safe-area-inset-right,0px))}
-    #patchnotes-btn{bottom:calc(10px + env(safe-area-inset-bottom,0px));left:max(12px,env(safe-area-inset-left,0px))}
-    #wv-banner{padding-top:calc(7px + env(safe-area-inset-top,0px))}
-    .card{padding:16px 14px}
+    canvas.viz{height:160px}
+    .card{padding:16px 14px;background-position:4px 4px,calc(100% - 14px) 4px,4px calc(100% - 14px),calc(100% - 14px) calc(100% - 14px),0 0,0 0}
+    #prem-vol-row{display:grid;grid-template-columns:auto 1fr}   /* Beschriftung und Regler bleiben nebeneinander */
     input[type=text],select{font-size:16px} /* verhindert Auto-Zoom in iOS Safari */
+  }
+  /* Handy quer und Tablet hoch: der dritte Regler rutschte allein in die nächste Zeile, weg von „Musik“ */
+  @media(min-width:701px) and (max-width:960px){
+    #prem-vol-row{display:grid;grid-template-columns:repeat(3,auto minmax(0,1fr))}
+    #prem-vol-row input{width:100%}
   }
 
   /* Touch-Geräte JEDER Breite (Tablets, Handys quer): die Handy-Regeln oben greifen erst unter 700 px —
@@ -1073,6 +1120,7 @@
     .rf-chip{min-height:40px}
     #patchnotes-btn{padding:10px 12px !important}  /* hat Inline-Stil */
     .starbtn{min-width:40px;min-height:40px}
+    .kick-btn,.host-btn,.ppv-btn,.ppv-toggle,button.avatarchip{min-height:40px}
     .pan-btn,#btn-fx-preview,#redo-panel-prem button,#redo-panel-wait button{min-height:40px}
     .ppv-btn{min-width:40px}
     #btn-cinema-glow{min-width:42px;min-height:42px}
@@ -1080,7 +1128,11 @@
     input[type=text],select,textarea{font-size:16px}
   }
   /* Ganz schmale Handys (iPhone SE): Raumcode + 👁 + 📋 passten nicht in eine Zeile, die Seite wackelte seitlich */
-  @media(max-width:380px){.roomcode-big{font-size:1.85rem;letter-spacing:.16em;padding-left:14px}}
+  @media(max-width:380px){
+    .roomcode-big{font-size:1.85rem;letter-spacing:.16em;padding-left:14px}
+    #patchnotes-btn{letter-spacing:0 !important;padding:10px 8px !important;font-size:.56rem !important}
+    #leave-btn{padding:8px 10px !important}
+  }
 
   .rectime{height:6px;background:#1c1c25;border-radius:99px;overflow:hidden;margin:10px 0 8px}
   .rectime i{display:block;height:100%;width:0;background:var(--grad)}
@@ -1164,6 +1216,11 @@
   #btn-fx-fav[aria-pressed=true]{color:var(--amber);border-color:#8a5a11}
   #booth-leave{display:none}
 
+  /* Tablet und schmale Fenster: wie am Handy — die festen Knöpfe lägen sonst auf „Anhören“ und „Weiter“ */
+  @media (max-width:1310px){
+    body.booth-on #patchnotes-btn,body.booth-on #leave-btn{display:none !important}
+    #booth-leave{display:block;margin:4px auto 0;color:var(--muted);font-size:.86rem}
+  }
   /* Handy: Video, Text und Welle oben, die drei großen Knöpfe kleben immer am unteren Rand.
      Vorher lag „Aufnehmen“ unter dem sichtbaren Bereich — beim Einsprechen fehlten Bild oder Knopf. */
   @media (max-width:700px), (max-height:500px) and (orientation:landscape){
@@ -1175,6 +1232,8 @@
     body.booth-on #btn-mic-settings{min-height:38px;padding:5px 12px}
     body.booth-on .onair{font-size:.8rem;padding:7px 11px;letter-spacing:.12em}
     body.booth-on #patchnotes-btn,body.booth-on #leave-btn{display:none !important}
+    /* Finale: „Patch Notes“ lag über „4.“ (quer) und halb über „Zurück zur Lobby“ (hochkant) */
+    body.final-on #patchnotes-btn{display:none !important}
     #booth-leave{display:block;margin:4px auto 0;color:var(--muted);font-size:.86rem}
     body.booth-on{padding-bottom:calc(20px + env(safe-area-inset-bottom,0px))}
 
@@ -1216,6 +1275,13 @@
     .fx-grid{display:grid;grid-template-columns:1fr 1fr;min-height:0}
     .fx-grid .fx-chip{width:100%;min-width:0}
   }
+  /* Ganz schmale Handys: die Tempo-Knöpfe ragten rechts aus dem Bild, „Anhören“ und „Schieben“ über den Knopfrand */
+  @media (max-width:380px){
+    .booth-line.speed{flex-wrap:wrap}
+    .booth-line.speed > .tag:first-child{flex-basis:100%}
+    .booth-tools b{font-size:.68rem}
+    .boothbtns button.big{font-size:.84rem;padding:8px 2px}
+  }
   /* Handy quer: wenig Höhe */
   @media (max-height:500px) and (orientation:landscape){
     #booth-video{max-height:38vh}
@@ -1243,14 +1309,14 @@
   .tttcell:not(:disabled):hover{border-color:var(--amber)}
 
   /* Avatar-Kreise auf den Spieler-Karten */
-  .player{flex-direction:row !important;align-items:center;gap:12px}
+  .player{flex-direction:row !important;flex-wrap:wrap;align-items:center;gap:12px}
   .pavatar{
     width:38px;height:38px;border-radius:50%;flex-shrink:0;
     display:flex;align-items:center;justify-content:center;
     font-family:var(--font-display);font-size:1rem;color:#0c0c10;
     box-shadow:0 0 0 2px rgba(255,255,255,.08);
   }
-  .pinfo{display:flex;flex-direction:column;gap:3px;min-width:0}
+  .pinfo{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1 1 0}
 
   /* Emoji-Reaktions-Buttons */
   .emojibtn{padding:6px 10px;font-size:1.1rem;background:#14141b}
@@ -1285,7 +1351,8 @@
     border-left:3px solid var(--violet);padding:6px 12px;
     transition:opacity .3s;min-height:1.3em;
   }
-  @media (prefers-reduced-motion:reduce){.flyemoji,.confetti-bit{animation:none;display:none}}
+  @media (prefers-reduced-motion:reduce){.confetti-bit{display:none}.flyemoji{animation:none;bottom:30%}
+    #btn-line-rec.recording,.player,.podium-champ.show,#podium-1.show .p-avatar-wrap,#podium-1.show .podium-pillar{animation:none!important}}
 
   /* 🌑 Blackout-Vorhang vor der episch inszenierten Podium-Enthüllung */
   .podium-blackout{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;z-index:40}
@@ -1312,14 +1379,15 @@
   .raterow.rated{border-color:rgba(240,168,48,.4);background:rgba(240,168,48,.04)}
   .rate-led{display:none}
   .rateinfo{display:flex;flex-direction:column;gap:3px;flex:1;min-width:0}
-  .ratename{font-weight:700;font-size:1rem;letter-spacing:.01em}
+  .ratename{font-weight:700;font-size:1rem;letter-spacing:.01em;overflow-wrap:anywhere}
+  #btn-vote-a b,#btn-vote-b b{max-width:100%;overflow-wrap:break-word}   /* 16 breite Zeichen ragten über die Karte */
   .starrow{display:flex;gap:4px;align-items:center}
   .starbtn{
     width:32px;height:32px;padding:0;margin:0;border:none;background:transparent;
-    font-size:1.45rem;line-height:1;cursor:pointer;color:#2e2e3a;
+    font-size:1.45rem;line-height:1;cursor:pointer;color:#5a5a6a;
     transition:color .12s, transform .12s, text-shadow .12s;
   }
-  .starbtn:hover{color:#5a5a6a;transform:scale(1.12)}
+  .starbtn:hover{color:#7a7a8c;transform:scale(1.12)}
   .starbtn.on{
     color:var(--amber);
     text-shadow:0 0 12px rgba(240,168,48,.55);
@@ -1327,10 +1395,13 @@
   .starbtn.on:hover{color:#f5c45a}
   .starbtn.pop{animation:starpop .3s ease}
   @keyframes starpop{0%{transform:scale(1)}45%{transform:scale(1.28)}100%{transform:scale(1)}}
+  #scene-card{scroll-margin-top:44px}   /* der eigene Ladebalken darüber verschwindet beim Hinscrollen — sonst ist der Titel weg */
+  @media(max-width:600px){.resultscore{text-align:right}.resultscore .tag{display:block}}
   .resultrow.winner{border-color:var(--amber);box-shadow:0 0 20px rgba(255,201,92,.3)}
   .resultscore{font-family:var(--font-display);color:var(--amber);font-size:1.1rem;white-space:nowrap}
   @media(max-width:600px){
     .raterow{flex-wrap:wrap;gap:10px}
+    .team-row .rateinfo{flex-basis:100%}   /* vier Bilder nebeneinander: Text in die nächste Zeile */
     .starrow{order:3;width:100%;justify-content:flex-start}
     .buddy-btn{margin-left:auto}
   }
@@ -1558,6 +1629,7 @@
   .podium-stage.rest .pillar-shine::after,.podium-stage.rest .podium-champ::after,.podium-stage.rest .podium-champ.show,.podium-stage.rest #podium-1 .p-name,
   body.phone .podium-champ.show,body.phone #podium-1 .p-name{animation:none!important}
   .podium-stage.rest #podium-1.show .podium-pillar{animation:pillarRise .85s cubic-bezier(.2,1.35,.35,1) forwards!important}
+  body.phone .podium-stage.rest #podium-1.show .p-avatar-wrap{animation-play-state:paused}
   body.phone .podium-beams .beam{filter:none}
   body.phone .podium-beams .beam:nth-child(n+3){display:none}
   .podium-slot .podium-pillar .pillar-shine{position:absolute;inset:0;overflow:hidden;border-radius:3px 3px 0 0;pointer-events:none}
@@ -1607,6 +1679,44 @@
     .podium-stage.shake,.podium-flash.go{animation:none}
   }
 
+  /* Scheinwerfer: Kegel beginnt oberhalb der Bühne (vorher schwebte eine harte Kante im Bild) und zielt per --aim auf den Platz */
+  .podium-stage .spotlight{top:-170px;height:calc(100% + 170px);transform-origin:50% 60%;
+    background:radial-gradient(ellipse 50% 100% at 50% 0,rgba(255,230,170,.5),rgba(255,210,120,.2) 55%,transparent 96%)}
+  .podium-stage .spotlight.settle-3{transform:translateX(var(--aim,118px)) rotate(5deg)}
+  .podium-stage .spotlight.settle-2{transform:translateX(var(--aim,-118px)) rotate(-5deg)}
+  .podium-stage .spotlight.settle-1{transform:translateX(var(--aim,0px)) scale(1.4)}
+  /* Gleichstand: gleicher Platz = gleich hohe Säule */
+  #podium-2[data-place="1"] .podium-pillar,#podium-3[data-place="1"] .podium-pillar{height:198px}
+  #podium-3[data-place="2"] .podium-pillar{height:142px}
+  #podium-2[data-place="1"] .p-name,#podium-3[data-place="1"] .p-name{max-width:100%}
+  /* … dann stehen auch die Namen auf einer Höhe: der mittlere darf nicht in die Nachbarn laufen */
+  #podium-2[data-place="1"] ~ #podium-1 .p-name{max-width:calc(100% + 12px)}
+  /* Mehrere Sieger mit langen Namen: umbrechen statt den zweiten abzuschneiden (bis 600px war das schon so) */
+  @media (min-width:601px){.podium-champ{white-space:normal;width:max-content;line-height:1.25}}
+  /* Handy quer: Bühne passt komplett ins Bild */
+  @media (max-height:480px) and (orientation:landscape){
+    .podium-stage{min-height:0;padding-top:12px;padding-bottom:10px}
+    .podium-stage .podium-wrap{margin-top:30px}
+    .podium-champ{font-size:.95rem;padding:3px 16px}
+    .podium-pillar{padding-top:8px}
+    #podium-1 .podium-pillar,#podium-2[data-place="1"] .podium-pillar,#podium-3[data-place="1"] .podium-pillar{height:72px}
+    #podium-2 .podium-pillar,#podium-3[data-place="2"] .podium-pillar{height:50px}
+    #podium-3 .podium-pillar{height:34px}
+    .podium-rank{font-size:1.2rem} #podium-1 .podium-rank{font-size:1.5rem}
+    .podium-slot{gap:3px;width:130px}
+    .podium-slot .p-avatar-wrap,.podium-slot .p-avatar-wrap .pavatar{width:44px;height:44px;font-size:1.05rem}
+    #podium-1 .p-avatar-wrap,#podium-1 .p-avatar-wrap .pavatar{width:52px;height:52px;font-size:1.25rem}
+    .podium-slot .p-name,#podium-1 .p-name{font-size:.92rem;line-height:1.2}
+    .podium-slot .p-score,#podium-1 .p-score{font-size:.95rem;line-height:1.2;margin-bottom:9px}
+    .podium-crown{font-size:1.6rem;top:-24px}
+    .podium-also{margin-top:6px;gap:10px} .podium-also-slot .p-name{max-width:11vw}
+    .podium-also-slot{padding:3px 12px 3px 6px}
+    .podium-also-slot .p-avatar-wrap,.podium-also-slot .p-avatar-wrap .pavatar{width:30px;height:30px;font-size:.8rem}
+  }
+  @media (prefers-reduced-motion:reduce){
+    #podium-1.show .podium-pillar,#podium-1.show .p-avatar-wrap,.podium-champ.show,.podium-slot.pop{animation:none}
+  }
+
   .finalrow{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:12px;
     background:#14141b;border:1px solid var(--line);border-radius:10px;padding:10px 16px;font-size:.9rem}
   .finalrow .fname{color:var(--text)}
@@ -1623,6 +1733,8 @@
   .avatarbtn.chosen{border-color:var(--amber);box-shadow:0 0 16px rgba(255,201,92,.4)}
   .avatarbtn-img{color:transparent}
   #avatar-search{width:100%;margin-bottom:10px}
+  /* Die Bilder scrollen in sich — sonst lagen Accessoires und „Weiter“ am Handy 17 Bildschirme tiefer */
+  #avatar-list{max-height:max(260px,min(56vh,560px));overflow-y:auto;margin-top:4px;padding:2px}
   .avatar-chips{display:flex;flex-wrap:wrap;gap:6px;max-height:164px;overflow-y:auto;padding:2px}
   .avatarchip{padding:7px 11px;border-radius:999px;font-size:.8rem;line-height:1.2;min-height:0;background:#14141b;border:1px solid var(--line);color:var(--text);letter-spacing:0;text-transform:none}
   .avatarchip small{color:var(--muted);margin-left:3px}
@@ -1633,6 +1745,7 @@
 
   /* Schwierigkeitsgrad-Tag */
   .difftag{font-family:var(--font-mono);font-size:.7rem;font-weight:700;padding:2px 9px;border-radius:99px;vertical-align:middle;letter-spacing:.03em}
+  h2 .difftag{background:#1c1c23;white-space:nowrap}   /* auf dem hellen Klebeband war Gelb nicht lesbar */
   .diff-easy{background:rgba(61,214,140,.15);color:var(--ok)}
   .diff-medium{background:rgba(255,201,92,.15);color:var(--amber)}
   .diff-zungenbrecher{background:rgba(255,77,85,.15);color:var(--hot)}
@@ -1658,7 +1771,7 @@
   <header>
     <div class="logo"><em>Synchron</em>studio<span data-i18n="logo.tag">private dubbing game</span></div>
     <div class="row" style="gap:10px;align-items:center">
-      <div class="lang-switch" id="lang-switch" role="group" aria-label="Language">
+      <div class="lang-switch" id="lang-switch" role="group" data-i18n-aria="aria.lang" aria-label="Language">
         <button type="button" id="btn-lang-en" class="on" aria-pressed="true">EN</button>
         <button type="button" id="btn-lang-de" aria-pressed="false">DE</button>
       </div>
@@ -1771,6 +1884,7 @@
       <button class="primary" id="btn-copy-link" style="margin-top:10px" data-i18n="lobby.link">🔗 Copy invite link</button>
       <p class="sub" data-i18n="lobby.link.sub">Send the link only to friends — there’s no public lobby browser. Anyone with the code can join.</p>
       <div class="players" id="player-list"></div>
+      <p class="sub" id="settings-view" style="margin-top:12px"></p>
       <div class="row" style="margin-top:14px;gap:6px" id="emoji-bar">
         <span class="tag" style="margin-right:4px" data-i18n="lobby.react">React:</span>
         <button class="emojibtn" data-e="👍">👍</button>
@@ -1926,7 +2040,6 @@
 
     <div class="card" id="scene-card" style="display:none">
       <h2 id="scene-title">Scene</h2>
-      <p class="sub" id="settings-view"></p>
       <video id="preview" playsinline preload="auto" controls></video>
       <div class="bar" id="download-bar" style="display:none"><i></i></div>
       <p class="load-reassure" id="lobby-load-reassure" data-i18n="scard.reassure">⏳ Not stuck — just taking a bit longer…</p>
@@ -1955,7 +2068,7 @@
       <div class="booth-head">
         <div class="booth-role"><img id="booth-avatar" alt="" style="display:none"><div><span class="tag" data-i18n="booth.role">Your role</span><div class="rname" id="booth-rolename">—</div></div></div>
         <div class="booth-pos">
-          <button type="button" class="ghost" id="btn-line-prev" data-i18n-title="booth.prev" title="Previous line" aria-label="Previous line">⬅</button>
+          <button type="button" class="ghost" id="btn-line-prev" data-i18n-title="booth.prev" title="Previous line" data-i18n-aria="booth.prev" aria-label="Previous line">⬅</button>
           <div class="linecount" id="booth-count">1/1<small data-i18n="booth.line">Voiceline</small></div>
         </div>
       </div>
@@ -2008,7 +2121,7 @@
           <div class="fx-grid" id="fx-grid"></div>
           <div class="booth-line">
             <span class="tag" data-i18n="booth.fx.amt">Strength</span>
-            <input type="range" id="my-effect-amount" min="0" max="1" step="0.05" value="1" aria-label="Strength">
+            <input type="range" id="my-effect-amount" min="0" max="1" step="0.05" value="1" data-i18n-aria="aria.strength" aria-label="Strength">
             <span class="tag val" id="my-effect-amount-val">100%</span>
           </div>
           <div class="booth-line">
@@ -2026,7 +2139,7 @@
             <span class="tag" id="line-shift-val"></span>
             <button type="button" class="ghost" id="line-shift-reset" data-i18n="booth.shift.reset">↺ Reset</button>
             <button type="button" class="ghost" id="line-shift-back" data-i18n="booth.shift.back">◀ earlier</button>
-            <input type="range" id="line-shift-range" min="-1.5" max="1.5" step="0.01" value="0" aria-label="Shift take">
+            <input type="range" id="line-shift-range" min="-1.5" max="1.5" step="0.01" value="0" data-i18n-aria="aria.shift" aria-label="Shift take">
             <button type="button" class="ghost" id="line-shift-fwd" data-i18n="booth.shift.fwd">later ▶</button>
           </div>
         </div>
@@ -2045,13 +2158,13 @@
         <div class="booth-panel" id="tool-more" data-panel="more" hidden>
           <div class="booth-line">
             <span class="tag"><span data-i18n="booth.gate">Noise gate</span> <span id="booth-gate-lamp" data-i18n-title="mic.gate.lamp" title="green = gate open (you are audible)"></span></span>
-            <input type="range" id="booth-gate" min="0" max="1" step="0.05" value="0.5" aria-label="Noise gate">
+            <input type="range" id="booth-gate" min="0" max="1" step="0.05" value="0.5" data-i18n-aria="booth.gate" aria-label="Noise gate">
             <span class="tag val" id="booth-gate-val">50%</span>
           </div>
           <p class="booth-note" data-i18n="booth.gate.hint">Medium = keyboard/noise gone in pauses. Very high also ducks next to speech — too high can sound muffled.</p>
           <div class="booth-line">
             <span class="tag" data-i18n="booth.video">Video volume</span>
-            <input type="range" id="booth-vol" min="0" max="1" step="0.05" value="0.55" aria-label="Video">
+            <input type="range" id="booth-vol" min="0" max="1" step="0.05" value="0.55" data-i18n-aria="aria.video" aria-label="Video volume">
           </div>
           <div class="booth-line speed">
             <span class="tag" data-i18n="booth.speed">Practice tempo</span>
@@ -2074,7 +2187,7 @@
             </label>
             <div class="booth-line">
               <span class="tag" data-i18n="booth.cue.vol">Original volume</span>
-              <input type="range" id="rec-cue-vol" min="0" max="1" step="0.05" value="0.45" aria-label="Original volume">
+              <input type="range" id="rec-cue-vol" min="0" max="1" step="0.05" value="0.45" data-i18n-aria="aria.orig" aria-label="Original volume">
               <span class="tag val" id="rec-cue-vol-val">45%</span>
             </div>
           </div>
@@ -2102,9 +2215,9 @@
         <div id="team-vote-rows" style="display:grid;gap:10px"></div>
         <div class="row" style="gap:10px;margin-top:14px">
           <button class="primary" id="btn-team-vote-submit" disabled data-i18n="team.vote.submit">Submit rating</button>
-          <button class="ghost" id="btn-team-vote-force" style="display:none" data-i18n="team.vote.force">⏩ Evaluate now</button>
         </div>
       </div>
+      <button class="ghost" id="btn-team-vote-force" style="display:none;margin-top:14px" data-i18n="team.vote.force">⏩ Evaluate now</button>
       <div id="duel-result" style="display:grid;gap:10px;margin-top:10px"></div>
       <button class="primary big" id="btn-duel-back" style="display:none;margin-top:12px" data-i18n="duelvote.back">🏠 Back to lobby</button>
     </div>
@@ -2134,7 +2247,7 @@
       <h2 data-i18n="wait.cb">⚡ Waiting arena: Click battle</h2>
       <p class="sub" id="cb-info" data-i18n="wait.cb.info">10 seconds, one button — who clicks fastest? All waiting players join in.</p>
       <button class="primary big" id="btn-cb-start" data-i18n="wait.cb.start">⚡ Start battle</button>
-      <button class="big" id="cb-btn" style="display:none;width:100%;padding:34px;font-size:1.6rem;font-family:var(--font-display)" data-i18n="wait.cb.click">🔥 CLICK ME</button>
+      <button class="big" id="cb-btn" style="display:none;touch-action:none;-webkit-user-select:none;user-select:none;width:100%;padding:34px;font-size:1.6rem;font-family:var(--font-display)" data-i18n="wait.cb.click">🔥 CLICK ME</button>
       <div id="cb-result" style="margin-top:12px;display:grid;gap:4px"></div>
     </div>
     <div class="card">
@@ -2150,7 +2263,7 @@
       <button class="primary big" id="btn-tp-start" data-i18n="wait.tp.start">⌨️ Start round</button>
       <div id="tp-area" style="display:none">
         <p style="font-size:1.2rem;font-weight:700;margin:10px 0" id="tp-phrase"></p>
-        <input type="text" id="tp-input" data-i18n-placeholder="wait.tp.ph" placeholder="Type here …" style="width:100%" autocomplete="off">
+        <input type="text" id="tp-input" data-i18n-placeholder="wait.tp.ph" placeholder="Type here …" style="width:100%" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
       </div>
       <div id="tp-result" style="margin-top:12px;display:grid;gap:4px"></div>
     </div>
@@ -2272,7 +2385,7 @@
       </div>
       <button class="primary big" id="btn-prem-start" style="display:none" disabled data-i18n="prem.start">🎬 Start premiere for everyone</button>
       <button type="button" class="big" id="btn-prem-autobal" style="display:none" data-i18n="prem.autobal" aria-pressed="false">🎚 Auto-balance voices</button>
-      <button class="big" id="btn-prem-pause" style="display:none" data-i18n="prem.pause">⏸ Pause for everyone</button>
+      <button class="big cinema-persist" id="btn-prem-pause" style="display:none" data-i18n="prem.pause">⏸ Pause for everyone</button>
       <button class="primary big" id="btn-duel-play-start" style="display:none" data-i18n="prem.duel">🥊 Play both versions (host only)</button>
       <div class="prompter" id="play-prompter"></div>
       <div class="row" style="margin-top:12px;gap:14px" id="prem-vol-row">
@@ -2288,7 +2401,7 @@
       <div class="bar" id="dl-progress" style="display:none">
         <i id="dl-progress-bar" style="width:0%"></i>
       </div>
-      <p class="tag" id="dl-progress-label" style="display:none"></p>
+      <p class="tag" id="dl-progress-label"></p>
       <div class="outtakes-bar" id="outtakes-bar">
         <span class="ot-hint" id="outtakes-bar-hint" data-i18n="outtakes.hint">Blooper reel ready</span>
         <label class="ot-beep-tog" data-i18n-title="outtakes.beep.title" title="TV static between clips">
@@ -2475,10 +2588,10 @@
       <button class="primary" id="btn-ach-close" data-i18n="ach.close">Close</button>
     </div>
   </div>
-  <script src="i18n.js?v=9.36.3"></script>
-  <script src="fix-webm-duration.js?v=9.36.3"></script>
-  <script src="reliability.js?v=9.36.3"></script>
-  <script src="client.js?v=9.36.3"></script>
+  <script src="i18n.js?v=9.37.0"></script>
+  <script src="fix-webm-duration.js?v=9.37.0"></script>
+  <script src="reliability.js?v=9.37.0"></script>
+  <script src="client.js?v=9.37.0"></script>
   <!-- Besucherzähler (GoatCounter) — Stats: https://synchronstudio.goatcounter.com -->
   <script data-goatcounter="https://synchronstudio.goatcounter.com/count"
           async src="https://gc.zgo.at/count.js"></script>

@@ -7,7 +7,7 @@ import { isAutoImageName } from './clipHelpers';
 
 const IMAGE_RE = /\.(png|jpe?g|webp|gif)$/i;
 const AUDIO_TYPES: Record<string, string> = { wav: 'audio/wav', mp3: 'audio/mpeg', ogg: 'audio/ogg', m4a: 'audio/mp4', opus: 'audio/ogg' };
-const VIDEO_TYPES: Record<string, string> = { mp4: 'video/mp4', m4v: 'video/mp4', ogv: 'video/ogg', webm: 'video/webm', mov: 'video/quicktime' };
+const VIDEO_TYPES: Record<string, string> = { mp4: 'video/mp4', m4v: 'video/mp4', ogv: 'video/ogg', webm: 'video/webm', mov: 'video/quicktime', mkv: 'video/x-matroska' };
 
 function extOf(name: string): string {
   return (name.split('.').pop() || '').toLowerCase();
@@ -30,6 +30,35 @@ async function fileFromZip(entry: JSZip.JSZipObject, typeMap: Record<string, str
   return new File([blob], name, { type: typeMap[extOf(name)] || fallbackType });
 }
 
+/** Textdatei aus dem ZIP: auch UTF-16 und ANSI (Windows-Editor) — wie packText im Spiel */
+async function textFromZip(entry: JSZip.JSZipObject): Promise<string> {
+  const bytes = await entry.async('uint8array');
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes);
+  const t = new TextDecoder('utf-8').decode(bytes);
+  return t.includes('\ufffd') ? new TextDecoder('windows-1252').decode(bytes) : t;
+}
+
+/** Ordner statt Inhalt gezippt: alles eine Ebene hochholen (openPack im Spiel sucht auch in Unterordnern) */
+function stripFolder(src: JSZip): JSZip {
+  const all = Object.keys(src.files).filter((k) => !src.files[k].dir);
+  const names = all.filter((k) => !/(^|\/)(__MACOSX\/|\.DS_Store$|Thumbs\.db$|desktop\.ini$)/i.test(k));
+  const depth = (k: string) => k.split('/').length;
+  const mark = names.filter((k) => /(^|\/)(_draft_project\.json|scene\.json|_pack_info\.ini|dub_video\.\w+)$/i.test(k)).sort((a, b) => depth(a) - depth(b))[0];
+  const prefix = mark ? mark.slice(0, mark.lastIndexOf('/') + 1) : '';
+  if (!prefix && names.length === all.length) return src;
+  const out = new JSZip();
+  for (const k of names) {
+    if (!k.startsWith(prefix)) continue;
+    const f = src.files[k];
+    f.name = k.slice(prefix.length);
+    out.files[f.name] = f;
+  }
+  return out;
+}
+
+/** Derselbe Name? Groß/klein und Leerzeichen zählen nicht — Umlaute, 日本 und Иван schon. */
+const nameKey = (name: string) => name.normalize('NFC').trim().toLowerCase();
+
 export interface DraftState {
   packInfo: PackInfo;
   characters: Character[];
@@ -37,6 +66,7 @@ export interface DraftState {
   videoMedia?: MediaSource;
   backingTrackMedia?: MediaSource;
   missingFiles?: string[];
+  vocalsName?: string;   // „Vocals only“-Spur, die nach dem Öffnen eines Entwurfs neu gewählt werden muss
 }
 
 const PRESET_COLORS = [
@@ -115,6 +145,11 @@ export async function importDraftZip(file: File): Promise<DraftState> {
       };
     }
 
+    if (parsed.vocalsName) {
+      missingFiles.push(parsed.vocalsName);
+      draftState.vocalsName = parsed.vocalsName;
+    }
+
     // Also push character avatars and clip images? The user said "ask for all files that were not found"
     // Since it's a draft file, we can just say the main media files. Actually, let's include characters avatar paths too if they had one.
     if (parsed.characters) {
@@ -162,7 +197,7 @@ export async function importDraftZip(file: File): Promise<DraftState> {
     return draftState;
   }
 
-  const zip = await JSZip.loadAsync(file);
+  const zip = stripFolder(await JSZip.loadAsync(file));
 
   const draftFile = zip.file('_draft_project.json');
 
@@ -178,6 +213,14 @@ export async function importDraftZip(file: File): Promise<DraftState> {
 
   const draftText = await draftFile.async('string');
   const draftState = JSON.parse(draftText) as DraftState;
+  // Szenen-Export: dort steht, welches Bild zu welcher Rolle gehört
+  let scene: any = null;
+  try { const s = zip.file('scene.json'); if (s) scene = JSON.parse(await s.async('string')); } catch { /* ohne geht es auch */ }
+  const sceneAvatar = (name: string) => {
+    const role = (Array.isArray(scene?.roles) ? scene.roles : []).find((r: any) => r?.name === name);
+    const path = role ? scene?.avatars?.[String(role.id)] : null;
+    return typeof path === 'string' ? zip.file(path) : null;
+  };
 
   // 1. Re-hydrate Pack Info images
   if (draftState.packInfo) {
@@ -210,16 +253,18 @@ export async function importDraftZip(file: File): Promise<DraftState> {
 
   for (let i = 0; i < draftState.characters.length; i++) {
     const char = draftState.characters[i];
-    loadedCharKeys.add(cleanCharKey(char.name));
+    loadedCharKeys.add(nameKey(char.name));
 
     const safeName = char.name.toLowerCase().replace(/[^a-z0-9]+/g, '_');
     const ext = char.avatarFilename?.split('.').pop() || 'png';
     const charFilename = `${safeName}_avatar.${ext}`;
+
+    // Erst das Bild, das in der Projektdatei bzw. scene.json steht — „Müller“ und „Möller“ ergeben denselben Kurznamen
+    let charZipFile = (char.avatarFilename ? zip.file(char.avatarFilename) : null) || sceneAvatar(char.name) || (scene ? null : zip.file(charFilename));
     char.avatarFilename = charFilename;
+    const placeholderOnly = !!scene?.avatars && !sceneAvatar(char.name);   // Figur ohne Bild im Export: nichts Ähnliches raten
 
-    let charZipFile = zip.file(charFilename) || zip.file(char.avatarFilename || '');
-
-    if (!charZipFile) {
+    if (!charZipFile && !placeholderOnly) {
       const keyName = cleanCharKey(char.name);
       // Nur den Dateinamen vergleichen, nicht den Ordner — Szenen-Exporte legen die
       // Bilder unter scenes/<id>/ ab, und dort wurden sie vorher nie gefunden.
@@ -244,8 +289,8 @@ export async function importDraftZip(file: File): Promise<DraftState> {
     const preselected = draftState.packInfo?.preselectedDubCharacters || [];
     for (const name of preselected) {
       const key = cleanCharKey(name);
-      if (name && !loadedCharKeys.has(key)) {
-        loadedCharKeys.add(key);
+      if (name && !loadedCharKeys.has(nameKey(name))) {
+        loadedCharKeys.add(nameKey(name));
 
         let avatarFilename = `${key}.png`;
         let avatarUrl = '';
@@ -254,7 +299,7 @@ export async function importDraftZip(file: File): Promise<DraftState> {
           if (zip.files[k].dir) return false;
           const kLower = k.toLowerCase();
           return (
-            cleanCharKey(kLower).includes(key) &&
+            !!key && cleanCharKey(kLower).includes(key) &&
             (kLower.endsWith('.png') || kLower.endsWith('.jpg') || kLower.endsWith('.jpeg') || kLower.endsWith('.webp'))
           );
         });
@@ -291,7 +336,8 @@ export async function importDraftZip(file: File): Promise<DraftState> {
       }
     }
 
-    const zipImageKeys = Object.keys(zip.files).filter((k) => {
+    // Nur wenn die Projektdatei gar keine Figuren kennt — sonst wurden aus übrigen Bildern erfundene Figuren („Role2“)
+    const zipImageKeys = draftState.characters.length ? [] : Object.keys(zip.files).filter((k) => {
       if (zip.files[k].dir) return false;
       const lk = k.toLowerCase();
       if (knownNonCharImages.has(lk)) return false;
@@ -333,7 +379,8 @@ export async function importDraftZip(file: File): Promise<DraftState> {
           clip.audioEnd = clip.endTime;
         }
 
-        if (clip.imageFilename) {
+        // Vom Editor vergebene Bilder (Figurenbild) nicht festschreiben — sonst bleibt nach einem Sprecherwechsel das alte Gesicht
+        if (clip.imageFilename && !isAutoImageName(clip.imageFilename, clip, draftState.characters)) {
           const imgZipFile = zip.file(clip.imageFilename);
           if (imgZipFile) {
             const blob = await imgZipFile.async('blob');
@@ -373,7 +420,7 @@ export async function importDraftZip(file: File): Promise<DraftState> {
 }
 
 function findVideo(zip: JSZip): JSZip.JSZipObject | null {
-  const files = Object.values(zip.files).filter((f) => !f.dir && /\.(mp4|m4v|ogv|webm|mov)$/i.test(f.name));
+  const files = Object.values(zip.files).filter((f) => !f.dir && /\.(mp4|m4v|ogv|webm|mov|mkv)$/i.test(f.name));
   return zip.file('dub_video.mp4') || zip.file('dub_video.ogv') ||
     files.find((f) => /^scenes\/[^/]+\.mp4$/i.test(f.name)) ||
     files.find((f) => /_SOURCE\./i.test(f.name)) ||
@@ -387,7 +434,7 @@ function findBacking(zip: JSZip): JSZip.JSZipObject | null {
 
 /** Szenen-Export ohne Projektdatei (nur scene.json + Dateien) wieder öffnen. */
 async function parseSceneJsonZip(zip: JSZip, scene: any): Promise<DraftState> {
-  const roles: Array<{ id: number; name: string }> = Array.isArray(scene?.roles) ? scene.roles : [];
+  const roles: Array<{ id: number; name: string; pan?: number; effect?: string; gain?: number }> = Array.isArray(scene?.roles) ? scene.roles : [];
   const lines: any[] = Array.isArray(scene?.lines) ? scene.lines : [];
   const title = String(scene?.title || 'Imported Scene').replace(/\s*\(\d+\s*(Rollen|Rolle|roles|role)\)\s*$/i, '');
   const packInfo: PackInfo = {
@@ -412,6 +459,9 @@ async function parseSceneJsonZip(zip: JSZip, scene: any): Promise<DraftState> {
       avatarFilename: `${cleanCharKey(r.name) || 'role' + i}_avatar.png`,
       avatarUrl,
       color,
+      pan: typeof r.pan === 'number' ? r.pan : undefined,
+      effect: r.effect && r.effect !== 'none' ? r.effect : undefined,
+      gain: typeof r.gain === 'number' && r.gain !== 1 ? r.gain : undefined,
     });
   }
   const nameOfRole = (id: number) => roles.find((r) => r.id === id)?.name || roles[0]?.name || 'Voice';
@@ -421,7 +471,8 @@ async function parseSceneJsonZip(zip: JSZip, scene: any): Promise<DraftState> {
     const l = lines[i];
     const t = Number(l.t) || 0;
     const end = Math.max(t + 0.2, Number(l.end) || t + 2);
-    const who = Array.isArray(l.chars) && l.chars.length ? nameOfRole(l.chars[0]) : (l.who || nameOfRole(0));
+    const speakers: string[] = Array.isArray(l.chars) && l.chars.length ? [...new Set<string>(l.chars.map(nameOfRole))] : [l.who || nameOfRole(0)];
+    const who = speakers[0];
     const audioEntry = l.orig ? zip.file(l.orig) || zip.file(String(l.orig).replace(/^scenes\//, '')) : null;
     const clip: TimelineClip = {
       id: `clip_${i + 1}_${Date.now()}`,
@@ -429,9 +480,11 @@ async function parseSceneJsonZip(zip: JSZip, scene: any): Promise<DraftState> {
       startTime: Number(t.toFixed(3)),
       endTime: Number(end.toFixed(3)),
       dubTimestamps: [Number(t.toFixed(3))],
-      dubCharacters: [who],
+      dubCharacters: speakers,
       caption: String(l.text || ''),
       captionDe: l.de && l.de !== l.text ? String(l.de) : undefined,
+      effect: l.effect ? String(l.effect) : undefined,
+      origGain: typeof l.origGain === 'number' ? l.origGain : undefined,
       volume: 1,
     };
     if (audioEntry) {
@@ -468,7 +521,7 @@ async function parseStandardModpackZip(zip: JSZip, fileTitle: string): Promise<D
   };
 
   if (packInfoIniFile) {
-    const text = await packInfoIniFile.async('string');
+    const text = await textFromZip(packInfoIniFile);
     const parsed = parsePackInfoIni(text);
     packInfo = { ...packInfo, ...parsed };
   }
@@ -505,7 +558,7 @@ async function parseStandardModpackZip(zip: JSZip, fileTitle: string): Promise<D
     const iniFile = zip.file(iniFileName);
     if (!iniFile) continue;
 
-    const text = await iniFile.async('string');
+    const text = await textFromZip(iniFile);
     const parsedClip = parseClipIni(text);
     if (!parsedClip.dubCharacters?.length && !parsedClip.caption) continue;   // keine Clip-Datei
 
@@ -520,11 +573,8 @@ async function parseStandardModpackZip(zip: JSZip, fileTitle: string): Promise<D
       if (d > 0.1) clipDuration = d;
     }
 
-    const timestamp = parsedClip.dubTimestamps?.[0] ?? currentTimeTracker;
-    const startTime = timestamp;
-    const endTime = startTime + clipDuration;
-
-    currentTimeTracker = endTime + 0.5;
+    // Mehrere Zeitpunkte = dieselbe Zeile kommt mehrmals vor (so lesen es auch Spiel und Import-Werkzeug)
+    const stamps = parsedClip.dubTimestamps?.length ? [...new Set(parsedClip.dubTimestamps)] : [currentTimeTracker];
 
     // Custom clip image
     let imageUrl: string | undefined = undefined;
@@ -536,20 +586,25 @@ async function parseStandardModpackZip(zip: JSZip, fileTitle: string): Promise<D
       }
     }
 
-    clips.push({
-      id: `clip_${i + 1}_${baseName}`,
-      filename: baseName,
-      startTime: Number(startTime.toFixed(3)),
-      endTime: Number(endTime.toFixed(3)),
-      dubTimestamps: parsedClip.dubTimestamps || [startTime],
-      dubCharacters: parsedClip.dubCharacters || ['Unknown'],
-      caption: parsedClip.caption || '',
-      imageFilename: parsedClip.imageFilename,
-      imageUrl,
-      audioBlob,
-      audioStart: audioBlob ? Number(startTime.toFixed(3)) : undefined,
-      audioEnd: audioBlob ? Number(endTime.toFixed(3)) : undefined,
-      volume: 1,
+    stamps.forEach((startTime, k) => {
+      const endTime = startTime + clipDuration;
+      currentTimeTracker = endTime + 0.5;
+      clips.push({
+        id: `clip_${i + 1}_${k ? `${k + 1}_` : ''}${baseName}`,
+        filename: baseName,
+        startTime: Number(startTime.toFixed(3)),
+        endTime: Number(endTime.toFixed(3)),
+        dubTimestamps: [Number(startTime.toFixed(3))],
+        dubCharacters: parsedClip.dubCharacters || ['Unknown'],
+        caption: parsedClip.caption || '',
+        captionDe: parsedClip.captionDe,
+        imageFilename: parsedClip.imageFilename,
+        imageUrl,
+        audioBlob,
+        audioStart: audioBlob ? Number(startTime.toFixed(3)) : undefined,
+        audioEnd: audioBlob ? Number(endTime.toFixed(3)) : undefined,
+        volume: 1,
+      });
     });
   }
 
@@ -560,7 +615,7 @@ async function parseStandardModpackZip(zip: JSZip, fileTitle: string): Promise<D
   if (packInfo.preselectedDubCharacters) {
     for (const name of packInfo.preselectedDubCharacters) {
       if (!name) continue;
-      const key = cleanCharKey(name);
+      const key = nameKey(name);
       if (!charMap.has(key)) {
         charMap.set(key, { name });
       }
@@ -571,12 +626,18 @@ async function parseStandardModpackZip(zip: JSZip, fileTitle: string): Promise<D
   clips.forEach((c) => {
     c.dubCharacters.forEach((name) => {
       if (!name) return;
-      const key = cleanCharKey(name);
+      const key = nameKey(name);
       if (!charMap.has(key)) {
         charMap.set(key, { name });
       }
     });
+    // „chris“ und „CHRIS“ sind dieselbe Figur wie „Chris“ — überall gleich schreiben, sonst gehören die Zeilen zu niemandem
+    c.dubCharacters = [...new Set(c.dubCharacters.filter(Boolean).map((name) => charMap.get(nameKey(name))!.name))];
   });
+  const byFileName = (name: string) => {
+    const exact = charMap.get(nameKey(name)), key = cleanCharKey(name);
+    return exact || (key ? [...charMap.values()].find((v) => cleanCharKey(v.name) === key) : undefined);
+  };
 
   // C) Add from any leftover image files in the ZIP
   const knownNonCharImages = new Set<string>();
@@ -599,12 +660,11 @@ async function parseStandardModpackZip(zip: JSZip, fileTitle: string): Promise<D
 
   for (const imgKey of zipImageKeys) {
     const derivedName = formatCharNameFromFilename(imgKey);
-    const key = cleanCharKey(derivedName);
-    if (!charMap.has(key)) {
-      charMap.set(key, { name: derivedName, avatarFilename: imgKey });
+    const existing = byFileName(derivedName) || byFileName(derivedName.replace(/\s+avatar$/i, ''));
+    if (!existing) {
+      if (!clips.length) charMap.set(nameKey(derivedName), { name: derivedName, avatarFilename: imgKey });
     } else {
       // If character was already added by name, assign this avatar image if not already set
-      const existing = charMap.get(key)!;
       if (!existing.avatarFilename) {
         existing.avatarFilename = imgKey;
       }
@@ -615,13 +675,19 @@ async function parseStandardModpackZip(zip: JSZip, fileTitle: string): Promise<D
   const characters: Character[] = [];
   let charIndex = 0;
 
-  for (const [key, item] of charMap.entries()) {
-    let avatarFilename = item.avatarFilename || `${key}.png`;
+  for (const item of charMap.values()) {
+    const key = cleanCharKey(item.name);
+    let avatarFilename = item.avatarFilename || `${key || 'role' + charIndex}.png`;
     let avatarUrl = '';
 
     let matchingKey = avatarFilename && zip.file(avatarFilename) ? avatarFilename : undefined;
 
+    // Wie im Spiel: das Bild der ersten Zeile dieser Figur ist ihr Gesicht
     if (!matchingKey) {
+      const own = clips.find((c) => c.dubCharacters[0] === item.name && c.imageFilename && zip.file(c.imageFilename));
+      if (own) matchingKey = own.imageFilename;
+    }
+    if (!matchingKey && key) {
       matchingKey = Object.keys(zip.files).find((k) => {
         if (zip.files[k].dir) return false;
         const lk = k.toLowerCase();
@@ -641,7 +707,7 @@ async function parseStandardModpackZip(zip: JSZip, fileTitle: string): Promise<D
     }
 
     characters.push({
-      id: `char_${charIndex + 1}_${key}`,
+      id: `char_${charIndex + 1}_${key || 'role'}`,
       name: item.name,
       avatarFilename,
       avatarUrl,
@@ -649,6 +715,12 @@ async function parseStandardModpackZip(zip: JSZip, fileTitle: string): Promise<D
     });
 
     charIndex++;
+  }
+
+  // Zeigt eine Zeile nur das Bild ihrer Figur, das nicht an der Zeile festschreiben (sonst bleibt nach einem Sprecherwechsel das alte Gesicht)
+  for (const c of clips) {
+    const ch = characters.find((x) => x.name === c.dubCharacters[0]);
+    if (ch && c.imageFilename && ch.avatarFilename === c.imageFilename) { c.imageUrl = undefined; c.imageFilename = undefined; }
   }
 
   // 5. Video Media

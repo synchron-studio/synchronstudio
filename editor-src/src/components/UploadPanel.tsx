@@ -307,7 +307,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
               <img src={packInfo.iconUrl} alt="Icon" draggable={false} className="h-full object-contain" />
               <button
                 onClick={onRemovePackIcon}
-                className="absolute inset-0 bg-black/70 backdrop-blur-sm text-zinc-200 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-all"
+                className="absolute inset-0 bg-black/70 backdrop-blur-sm text-zinc-200 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:left-auto [@media(hover:none)]:w-10 [@media(hover:none)]:opacity-100 flex items-center justify-center transition-all"
               >
                 <Trash2 className="w-5 h-5 text-red-400" />
               </button>
@@ -354,7 +354,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
               <img src={packInfo.fillerImageUrl} alt="Filler" draggable={false} className="h-full object-contain" />
               <button
                 onClick={onRemoveFillerImage}
-                className="absolute inset-0 bg-black/70 backdrop-blur-sm text-zinc-200 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-all"
+                className="absolute inset-0 bg-black/70 backdrop-blur-sm text-zinc-200 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:left-auto [@media(hover:none)]:w-10 [@media(hover:none)]:opacity-100 flex items-center justify-center transition-all"
               >
                 <Trash2 className="w-5 h-5 text-red-400" />
               </button>

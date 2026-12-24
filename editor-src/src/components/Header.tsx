@@ -81,7 +81,8 @@ export const Header: React.FC<HeaderProps> = ({
           onClick={onGoHome}
         />
 
-        <div className="hidden sm:flex items-center border-l border-zinc-800 pl-3 gap-2 shrink-0">
+        {/* im Editor erst ab breiten Fenstern: auf Laptops blieb für den Szenentitel sonst nur ein Buchstabe Platz */}
+        <div className={`hidden ${view === 'home' ? 'sm:flex' : '2xl:flex'} items-center border-l border-zinc-800 pl-3 gap-2 shrink-0`}>
           <h1 className="text-sm font-bold text-zinc-100 flex items-center gap-2">
             Szenen-Editor
             <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/10 text-amber-400 font-sans border border-zinc-800">
@@ -94,7 +95,7 @@ export const Header: React.FC<HeaderProps> = ({
       {/* Editable Pack Title & Editing Actions - Only shown when in Editor Mode */}
       {view === 'editor' && (
         <>
-          <div className="flex-1 max-w-xs mx-2 shrink">
+          <div className="flex-1 min-w-[110px] max-w-xs mx-2">
             <div className="relative flex items-center">
               <input
                 type="text"

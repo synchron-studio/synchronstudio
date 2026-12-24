@@ -2,6 +2,8 @@
  * Audio processing utilities for Web Audio API audio slicing and WAV encoding.
  */
 
+import { cleanupFiles, tryGetFFmpeg } from './ffmpeg';
+
 let sharedAudioCtx: AudioContext | null = null;
 
 export function getAudioContext(): AudioContext {
@@ -29,9 +31,10 @@ export async function decodeAudioFile(file: File | Blob, opts?: { sampleRate?: n
     if (Offline) {
       try {
         const offline = new Offline(1, 1, opts.sampleRate);
-        return await offline.decodeAudioData(arrayBuffer.slice(0));
+        return await offline.decodeAudioData(arrayBuffer);   // keine Kopie: die Datei läge sonst doppelt im Speicher
       } catch (err) {
         console.warn('Reduced-rate decode failed, using default rate:', err);
+        return await getAudioContext().decodeAudioData(await file.arrayBuffer());
       }
     }
   }
@@ -59,18 +62,41 @@ export function probeMediaDuration(url: string, kind: 'video' | 'audio' = 'video
 }
 
 /**
+ * Ton auf voller Videolänge holen. decodeAudioData vergisst, dass eine Tonspur später beginnt als das Bild
+ * (ohne Neukodieren geschnittene Videos) — Wellenform und alle Zeilen lagen dann um diesen Abstand daneben.
+ */
+export async function fullLengthAudio(file: Blob, seconds: number, reduced = false): Promise<AudioBuffer | null> {
+  const ffmpeg = await tryGetFFmpeg();
+  if (!ffmpeg) return null;
+  const src = 'full_length_in', out = 'full_length.wav';
+  try {
+    await ffmpeg.writeFile(src, new Uint8Array(await file.arrayBuffer()));
+    const rc = await ffmpeg.exec(['-i', src, '-vn', '-af', 'aresample=async=1:first_pts=0,apad', '-t', seconds.toFixed(3),
+      '-ac', reduced ? '1' : '2', '-ar', reduced ? '22050' : '48000', out]);
+    if (rc !== 0) return null;
+    const data = await ffmpeg.readFile(out);
+    return await decodeAudioFile(new Blob([data as BlobPart], { type: 'audio/wav' }), reduced ? { sampleRate: 22050 } : undefined);
+  } catch (err) {
+    console.warn('Full-length audio failed, using the plain track:', err);
+    return null;
+  } finally {
+    await cleanupFiles(ffmpeg, [src, out]);
+  }
+}
+
+/**
  * Extract waveform peaks from AudioBuffer for canvas timeline rendering
  */
 export function extractWaveformPeaks(buffer: AudioBuffer, numPoints = 1000): number[] {
   const channelData = buffer.getChannelData(0);
-  const step = Math.ceil(channelData.length / numPoints);
+  const per = channelData.length / numPoints;   // nicht aufrunden: bei vielen Punkten lief die Wellenform sonst dem Ton davon
   const peaks: number[] = [];
 
   for (let i = 0; i < numPoints; i++) {
-    const start = i * step;
+    const end = Math.min(channelData.length, Math.max(Math.floor(i * per) + 1, Math.floor((i + 1) * per)));
     let max = 0;
-    for (let j = 0; j < step && start + j < channelData.length; j++) {
-      const datum = Math.abs(channelData[start + j]);
+    for (let j = Math.floor(i * per); j < end; j++) {
+      const datum = Math.abs(channelData[j]);
       if (datum > max) {
         max = datum;
       }

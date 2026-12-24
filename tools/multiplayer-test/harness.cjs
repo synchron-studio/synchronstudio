@@ -17,13 +17,18 @@ fs.mkdirSync(CACHE, { recursive: true });
 const FFMPEG = path.join(HERE, 'node_modules/ffmpeg-static/ffmpeg');
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.png': 'image/png', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.mp4': 'video/webm', '.webm': 'video/webm', '.woff2': 'font/woff2' };
 
+// Umwandeln im Hintergrund: Wartete alles auf ffmpeg, riss in der Zeit die Verbindung zum Test-Server ab
+const laufend = new Map();
 function webmFor(file) {
-  const key = file.replace(/[^a-z0-9]+/gi, '_') + '.webm';
+  const key = path.relative(ROOT, file).replace(/[^a-z0-9]+/gi, '_') + '_' + fs.statSync(file).size + '.webm';
   const out = path.join(CACHE, key);
-  if (!fs.existsSync(out)) {
-    cp.execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-i', file, '-vf', 'scale=320:-2', '-c:v', 'libvpx', '-deadline', 'realtime', '-cpu-used', '8', '-b:v', '300k', '-c:a', 'libopus', '-b:a', '48k', out]);
-  }
-  return out;
+  if (fs.existsSync(out)) return Promise.resolve(out);
+  if (!laufend.has(out)) laufend.set(out, new Promise((ok, fehler) => {
+    const tmp = out + '.' + process.pid + '.tmp.webm';
+    cp.execFile(FFMPEG, ['-y', '-loglevel', 'error', '-i', file, '-vf', 'scale=320:-2', '-c:v', 'libvpx', '-deadline', 'realtime', '-cpu-used', '8', '-b:v', '300k', '-c:a', 'libopus', '-b:a', '48k', tmp],
+      e => { laufend.delete(out); if (e) return fehler(e); fs.renameSync(tmp, out); ok(out); });
+  }));
+  return laufend.get(out);
 }
 
 let server = null;
@@ -83,7 +88,7 @@ async function newPlayer(browser, name, opts = {}) {
     if (rel == null) return route.fulfill({ status: 404, body: '' });
     let f = path.join(ROOT, decodeURIComponent(rel));
     if (!fs.existsSync(f) || fs.statSync(f).isDirectory()) return route.fulfill({ status: 404, body: '' });
-    if (/\.mp4$/i.test(f)) f = webmFor(f);
+    if (/\.mp4$/i.test(f)) f = await webmFor(f);
     const headers = { 'content-type': types[path.extname(rel).toLowerCase()] || 'application/octet-stream', 'cache-control': 'no-store' };
     if (cors) headers['access-control-allow-origin'] = '*';
     const body = fs.readFileSync(f);

@@ -7,6 +7,9 @@ export interface Character {
   avatarFile?: File; // Store the file reference
   color: string; // Hex color for timeline display badge
   autoScreenshot?: boolean; // If true, auto-capture video frame for clips
+  pan?: number; // Position, Effekt und Lautstärke einer geöffneten Szene (scene.json) — beim Export wieder so schreiben
+  effect?: string;
+  gain?: number;
 }
 
 export interface TimelineClip {
@@ -30,6 +33,9 @@ export interface TimelineClip {
   captionOffset?: { x: number; y: number };
   captionAlign?: 'left' | 'center' | 'right';
   capturedAtTime?: number;
+  effect?: string; // Effekt bzw. Original-Lautstärke einer Zeile aus scene.json
+  origGain?: number;
+  autoDetected?: boolean; // automatisch erkannt und noch nicht vom Nutzer angefasst
 }
 
 export interface PackInfo {

@@ -12,6 +12,8 @@ test('all indexed scenes have metadata, valid timings and existing asset paths',
   const scenes = read('scenes-index.json');
   const ids = new Set();
   const missing = new Set();
+  const client = fs.readFileSync(path.join(root, 'client.js'), 'utf8');
+  const start = client.indexOf('const OVERSIZE_MP4'), oversize = client.slice(start, client.indexOf(']);', start));
   const walk = value => {
     if (typeof value === 'string' && /^(scenes|previews)\//.test(value) && !files.has(value)) missing.add(value);
     else if (value && typeof value === 'object') Object.values(value).forEach(walk);
@@ -23,9 +25,14 @@ test('all indexed scenes have metadata, valid timings and existing asset paths',
     assert.ok(!ids.has(scene.id), 'duplicate scene ID: ' + scene.id);
     ids.add(scene.id);
     const data = read('scenedata/' + scene.id + '.json');
-    for (const line of data.lines || []) {
-      assert.ok(Number.isFinite(line.t) && line.end > line.t, 'invalid timing: ' + scene.id);
-    }
+    const roleIds = new Set((scene.roles || []).map(r => r.id));
+    (data.lines || []).forEach((line, i) => {
+      const where = scene.id + ' line ' + (i + 1);
+      assert.ok(Number.isFinite(line.t) && line.end > line.t, 'invalid timing: ' + where);
+      assert.ok(line.chars.every(c => roleIds.has(c)), 'unknown role: ' + where);
+      for (const text of [line.text, line.de]) assert.ok(!/&(#x?[0-9a-f]+|amp|quot|lt|gt|nbsp);|\u200b|\ufffd/i.test(text || ''), 'broken characters: ' + where);
+    });
+    if (scene.videoBytes > 20 * 1024 * 1024) assert.ok(oversize.includes(JSON.stringify(scene.videoUrl)), 'over 20 MB but not in OVERSIZE_MP4: ' + scene.id);
     walk(scene); walk(data);
   }
   walk(read('scenes.json'));
@@ -37,12 +44,36 @@ test('scenes-index.json and scenedata/ are in sync with scenes.json', () => {
   execFileSync(process.execPath, [path.join(root, 'tools', 'sync-scene-index.cjs'), '--check'], { cwd: root, stdio: 'pipe' });
 });
 
+test('the sync check also passes where the scene videos are not downloaded (deploy on GitHub)', (t) => {
+  // Beim Veröffentlichen fehlen die Szenen-Videos auf der Platte. War ein Video ersetzt worden, zählte die alte
+  // Größe aus scenes.json — die Prüfung hielt den richtigen Index für veraltet und stoppte die Veröffentlichung.
+  const tmp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'ss-sync-test-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  for (const dir of ['tools', 'scenedata', 'scenes']) fs.mkdirSync(path.join(tmp, dir));
+  fs.copyFileSync(path.join(root, 'tools', 'sync-scene-index.cjs'), path.join(tmp, 'tools', 'sync-scene-index.cjs'));
+  const sync = (...args) => execFileSync(process.execPath, [path.join(tmp, 'tools', 'sync-scene-index.cjs'), ...args], { cwd: tmp, stdio: 'pipe' });
+  const size = () => JSON.parse(fs.readFileSync(path.join(tmp, 'scenes-index.json'), 'utf8'))[0].videoBytes;
+  const scene = { id: 'a', videoUrl: 'scenes/a.mp4', videoBytes: 900, lines: [{ t: 0, end: 2, text: 'Hi' }] };
+  const write = (s) => fs.writeFileSync(path.join(tmp, 'scenes.json'), JSON.stringify([s]));
+  write(scene);
+  fs.writeFileSync(path.join(tmp, 'scenes', 'a.mp4'), 'x'.repeat(500));   // ersetzt, kleiner als beim Import
+  sync();
+  assert.equal(size(), 500, 'the real file counts');
+  fs.rmSync(path.join(tmp, 'scenes', 'a.mp4'));
+  sync('--check');
+  assert.equal(size(), 500, 'the measured size stays valid without the file');
+  write({ ...scene, videoUrl: 'scenes/b.mp4' });   // anderes Video: die alte Messung gilt nicht mehr
+  assert.throws(() => sync('--check'), 'a changed scene is still reported');
+  sync();
+  assert.equal(size(), 900);
+});
+
 test('scene import: editor ZIP is built in, bad ZIPs are rejected with a reason', (t) => {
   const os = require('node:os');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ss-import-test-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   for (const f of ['scenes.json', 'scenes-index.json', 'client.js', 'index.html']) fs.copyFileSync(path.join(root, f), path.join(tmp, f));
-  fs.cpSync(path.join(root, 'scenedata'), path.join(tmp, 'scenedata'), { recursive: true });
+  fs.cpSync(path.join(root, 'scenedata'), path.join(tmp, 'scenedata'), { recursive: true, dereference: true });
   fs.mkdirSync(path.join(tmp, 'tools'));
   for (const f of ['sync-scene-index.cjs', 'import-scene.cjs']) fs.copyFileSync(path.join(root, 'tools', f), path.join(tmp, 'tools', f));
   fs.mkdirSync(path.join(tmp, '_import'));
@@ -64,7 +95,7 @@ z.close()`;
   mkzip('good.zip', 'importtest_scene');
   mkzip('default-name.zip', 'newscene');
   let code = 0;
-  try { execFileSync(process.execPath, [path.join(tmp, 'tools', 'import-scene.cjs')], { cwd: tmp, env: { ...process.env, SS_ROOT: tmp, SS_NO_TRANSLATE: '1', GITHUB_STEP_SUMMARY: '', GITHUB_OUTPUT: '' }, stdio: 'pipe' }); }
+  try { execFileSync(process.execPath, [path.join(tmp, 'tools', 'import-scene.cjs')], { cwd: tmp, env: { ...process.env, SS_ROOT: tmp, SS_NO_TRANSLATE: '1', SS_COMMIT_EACH: '', SS_TIME_BUDGET_MIN: '', GITHUB_STEP_SUMMARY: '', GITHUB_OUTPUT: '' }, stdio: 'pipe' }); }
   catch (e) { code = e.status; }
   assert.equal(code, 1, 'a failed ZIP makes the run fail (red in GitHub)');
   const scenes = JSON.parse(fs.readFileSync(path.join(tmp, 'scenes.json'), 'utf8'));
@@ -78,6 +109,7 @@ z.close()`;
   assert.ok(client.includes(`{ v: "${v}", items: [\n    "🎬 Neue Szene: Import Test"`), 'patch note for the new version');
   assert.ok(fs.readFileSync(path.join(tmp, 'index.html'), 'latin1').includes(`client.js?v=${v}`));
   assert.ok(!fs.existsSync(path.join(tmp, '_import', 'good.zip')), 'imported ZIP removed');
+  assert.ok(!fs.existsSync(path.join(tmp, '_import', 'fehlgeschlagen', 'good.zip')), 'good ZIP is not reported as failed');
   assert.ok(fs.existsSync(path.join(tmp, '_import', 'fehlgeschlagen', 'default-name.zip')));
   assert.match(fs.readFileSync(path.join(tmp, '_import', 'fehlgeschlagen', 'default-name - FEHLER.txt'), 'utf8'), /Standardname/);
 });
@@ -89,7 +121,7 @@ test('scene import: GameBanana links in _import/links.txt are downloaded and bui
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ss-import-gb-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   for (const f of ['scenes.json', 'scenes-index.json', 'client.js', 'index.html']) fs.copyFileSync(path.join(root, f), path.join(tmp, f));
-  fs.cpSync(path.join(root, 'scenedata'), path.join(tmp, 'scenedata'), { recursive: true });
+  fs.cpSync(path.join(root, 'scenedata'), path.join(tmp, 'scenedata'), { recursive: true, dereference: true });
   fs.mkdirSync(path.join(tmp, 'tools'));
   for (const f of ['sync-scene-index.cjs', 'import-scene.cjs']) fs.copyFileSync(path.join(root, 'tools', f), path.join(tmp, 'tools', f));
   fs.mkdirSync(path.join(tmp, '_import'));
@@ -113,7 +145,7 @@ z.close()`, zipPath, JSON.stringify(scene)]);
   t.after(() => srv.close());
   fs.writeFileSync(path.join(tmp, '_import', 'links.txt'), 'https://gamebanana.com/mods/111\nhttps://example.com/nope\n');
   const code = await new Promise(r => execFile(process.execPath, [path.join(tmp, 'tools', 'import-scene.cjs')],
-    { cwd: tmp, env: { ...process.env, SS_ROOT: tmp, SS_NO_TRANSLATE: '1', SS_GB_API: `http://127.0.0.1:${srv.address().port}/api`, GITHUB_STEP_SUMMARY: '', GITHUB_OUTPUT: '' } },
+    { cwd: tmp, env: { ...process.env, SS_ROOT: tmp, SS_NO_TRANSLATE: '1', SS_COMMIT_EACH: '', SS_TIME_BUDGET_MIN: '', SS_GB_API: `http://127.0.0.1:${srv.address().port}/api`, GITHUB_STEP_SUMMARY: '', GITHUB_OUTPUT: '' } },
     (e) => r(e ? e.code : 0)));
   assert.equal(code, 1, 'the bad link makes the run red');
   const scenes = JSON.parse(fs.readFileSync(path.join(tmp, 'scenes.json'), 'utf8'));

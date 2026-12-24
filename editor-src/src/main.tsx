@@ -8,7 +8,7 @@ function studioUnlocked(): boolean {
   try {
     const q = new URLSearchParams(location.search);
     if (q.get('studio') === '1') {
-      localStorage.setItem('ss_editor_ok', '1');
+      try { localStorage.setItem('ss_editor_ok', '1'); } catch { /* Speicher gesperrt: dann nur für diese Sitzung */ }
       return true;
     }
     return localStorage.getItem('ss_editor_ok') === '1';

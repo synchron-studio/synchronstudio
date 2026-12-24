@@ -139,13 +139,8 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({
     onUpdateClip(selectedClip.id, { dubTimestamps: [newTs] });
   };
 
-  const handleCaptionChange = (val: string) => {
-    let newCaption = val;
-    if (smartQuotesEnabled) {
-      newCaption = applySmartQuotes(val);
-    }
-    onUpdateClip(selectedClip.id, { caption: newCaption });
-  };
+  // Kurze Rufe („Ja!“) sind kürzer als 0,5 s — sonst schoben die Pfeile in die falsche Richtung
+  const minLen = Math.min(0.5, selectedClip.endTime - selectedClip.startTime);
 
   const handleToggleCharacter = (charName: string, addToOthers = false) => {
     const updated = toggleSpeaker(selectedClip.dubCharacters, charName, addToOthers);
@@ -228,7 +223,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({
           <input
             type="text"
             value={selectedClip.filename}
-            onChange={(e) => onUpdateClip(selectedClip.id, { filename: e.target.value })}
+            readOnly   // die Dateien im Export heißen nach Reihenfolge und Figur — Tippen hatte hier nie eine Wirkung
             className="w-full bg-zinc-950 border border-zinc-800/80 rounded-lg px-2.5 py-1.5 text-amber-300 font-sans text-xs focus:outline-none focus:border-amber-500"
           />
         </div>
@@ -422,7 +417,13 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({
           <textarea
             rows={3}
             value={selectedClip.caption}
-            onChange={(e) => handleCaptionChange(e.target.value)}
+            onChange={(e) => {
+              // Cursor halten: schreibt erst React die ersetzten Anführungszeichen ins Feld, springt er ans Ende
+              const el = e.target, pos = el.selectionStart;
+              const next = smartQuotesEnabled ? applySmartQuotes(el.value) : el.value;
+              if (next !== el.value) { el.value = next; el.setSelectionRange(pos, pos); }
+              onUpdateClip(selectedClip.id, { caption: next });
+            }}
             placeholder="English line (shown in EN mode)…"
             disabled={!hasVideo}
             className={`w-full bg-zinc-950 border border-zinc-800/80 rounded-lg p-2.5 text-zinc-100 text-xs focus:outline-none focus:border-amber-500 font-sans resize-none leading-relaxed ${!hasVideo ? 'opacity-50 cursor-not-allowed' : ''}`}
@@ -486,7 +487,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({
               <button
                 onClick={() =>
                   onUpdateClip(selectedClip.id, {
-                    startTime: Math.max(0, Math.min(selectedClip.endTime - 0.5, selectedClip.startTime - 0.1)),
+                    startTime: Math.max(0, selectedClip.startTime - 0.1),
                   })
                 }
                 className="p-1 bg-zinc-950 border border-zinc-800 rounded hover:bg-zinc-800 cursor-pointer"
@@ -497,7 +498,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({
               <button
                 onClick={() =>
                   onUpdateClip(selectedClip.id, {
-                    startTime: Math.min(selectedClip.endTime - 0.5, selectedClip.startTime + 0.1),
+                    startTime: Math.min(selectedClip.endTime - minLen, selectedClip.startTime + 0.1),
                   })
                 }
                 className="p-1 bg-zinc-950 border border-zinc-800 rounded hover:bg-zinc-800 cursor-pointer"
@@ -513,7 +514,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({
               <button
                 onClick={() =>
                   onUpdateClip(selectedClip.id, {
-                    endTime: Math.max(selectedClip.startTime + 0.5, selectedClip.endTime - 0.1),
+                    endTime: Math.max(selectedClip.startTime + minLen, selectedClip.endTime - 0.1),
                   })
                 }
                 className="p-1 bg-zinc-950 border border-zinc-800 rounded hover:bg-zinc-800 cursor-pointer"

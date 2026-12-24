@@ -76,7 +76,7 @@ export function detectSpeechSegments(
   // So klappt es bei leise abgemischten Vocals genauso wie bei lauten.
   const floor = percentile(level, 0.2);
   const loud = percentile(level, 0.99);
-  const threshold = Math.max(0.004, floor * 3, loud * 0.06);
+  const threshold = Math.max(0.001, floor * 3, loud * 0.06);   // 0.004 ließ in sehr leisen Spuren die meisten Zeilen weg
 
   // 1) Rohe Abschnitte: über der Schwelle, kurze Pausen (< maxGap) überbrücken
   const raw: [number, number][] = [];

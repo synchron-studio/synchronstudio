@@ -8,7 +8,7 @@ name: Szenen importieren
 on:
   push:
     branches: [main]
-    paths: ['_import/*.zip', '_import/*.ZIP', '_import/*.rar', '_import/*.7z', '_import/links.txt']
+    paths: ['_import/*.[zZ][iI][pP]*', '_import/*.[rR][aA][rR]*', '_import/*.7[zZ]*', '_import/links.txt']
   workflow_dispatch:
 
 permissions:
@@ -84,10 +84,14 @@ jobs:
           fi
           NEU=$(git diff --cached --name-only -- 'scenes/*.mp4' | sed 's#scenes/##; s#\.mp4##' | paste -sd ',' - | sed 's/,/, /g')
           git commit -q -m "Szenen-Import: ${NEU:-nichts eingebaut, fehlerhafte ZIPs nach _import/fehlgeschlagen verschoben}"
+          ok=
           for i in 1 2 3; do
-            git pull -q --rebase origin main && git push -q origin HEAD:main && break
+            if git pull -q --rebase origin main && git push -q origin HEAD:main; then ok=1; break; fi
+            # offenes Rebase schließen, sonst können die nächsten Versuche nie klappen
+            git rebase --abort 2>/dev/null || true
             sleep 5
           done
+          [ -n "$ok" ] || { echo "::error::Speichern auf GitHub fehlgeschlagen — bitte den Ablauf nochmal starten"; exit 1; }
           echo "changed=true" >> "$GITHUB_OUTPUT"
 
       # Pushes mit dem Actions-Token starten keine weiteren Abläufe — Website deshalb ausdrücklich neu veröffentlichen

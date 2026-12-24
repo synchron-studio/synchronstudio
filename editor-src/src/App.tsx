@@ -20,24 +20,30 @@ import {
 import {
   decodeAudioFile,
   extractWaveformPeaks,
+  fullLengthAudio,
+  getAudioContext,
   playAudioSegment,
   probeMediaDuration,
-  sliceAudioBuffer,
 } from './utils/audio';
-import { downloadBlob } from './utils/media';
+import { downloadBlob, isReadableImage } from './utils/media';
 import { getSmartFilenameForCharacter, reindexClipsByCharacter } from './utils/ini';
 import { captureFrameAtTime, ZipExportProgress } from './utils/zipExporter';
 import { effectiveSceneId, exportSynchronstudioZip } from './utils/ssExport';
 import { exportChoicerVoicerPack } from './utils/cvExport';
 import { importDraftZip } from './utils/zipImporter';
 import { detectSpeechSegments } from './utils/detectLines';
+import { clipAudioFor } from './utils/lineAudio';
 import { 
   saveActiveProjectLocally, 
+  STORAGE_KEY_CURRENT,
   getActiveProjectFromStorage, 
   deleteSavedProject,
   saveMediaFileToStorage,
   loadMediaFileFromStorage,
   removeMediaFileFromStorage,
+  saveProjectExtras,
+  withProjectExtras,
+  moveOldPictures,
   SavedProject
 } from './utils/projectStorage';
 import { isAutoImageName, toggleSpeaker } from './utils/clipHelpers';
@@ -146,9 +152,16 @@ export default function App() {
   // Verzögert: beim Ziehen eines Clips ändert sich das Projekt bei jeder Mausbewegung —
   // jedes Mal alles in den localStorage zu schreiben ließ die Timeline ruckeln.
   const latestSaveRef = useRef<() => void>(() => {});
+  const lastSavedRef = useRef(0);
+  const savedStateRef = useRef<unknown[]>([]);
   latestSaveRef.current = () => {
     if (view === 'home' || !sessionProjectLoaded) return;
-    saveActiveProjectLocally(
+    // Nichts geändert → nichts schreiben. Sonst überschrieb ein alter, unberührter Tab beim Schließen
+    // (oder beim Wechsel Home → Editor) die neuere Arbeit aus einem anderen Tab.
+    const state = [projectId, packInfo, characters, clips, videoMedia, backingTrackMedia, vocalsMedia, duration];
+    if (state.every((v, i) => v === savedStateRef.current[i])) return;
+    savedStateRef.current = state;
+    const save = () => saveActiveProjectLocally(
       projectId,
       packInfo,
       characters,
@@ -159,7 +172,10 @@ export default function App() {
       backingTrackMedia?.url,
       duration,
       vocalsMedia?.name
-    );
+    ).updatedAt;
+    lastSavedRef.current = save();
+    // Bilder und Zeilen-Ton nach IndexedDB; erst wenn sie dort sicher liegen, aus dem kleinen localStorage nehmen
+    saveProjectExtras(projectId, packInfo, characters, clips).then((stored) => { if (stored && savedStateRef.current === state) save(); });
   };
   useEffect(() => {
     if (view === 'home' || !sessionProjectLoaded) return;
@@ -173,6 +189,42 @@ export default function App() {
     window.addEventListener('pagehide', flush);
     return () => window.removeEventListener('pagehide', flush);
   }, []);
+
+  useEffect(() => { moveOldPictures(); }, []);
+
+  // Speichern fehlgeschlagen? Einmal deutlich sagen — vorher stand das nur in der Konsole
+  const saveWarnedRef = useRef(false);
+  useEffect(() => {
+    const onSave = (e: Event) => {
+      const ok = (e as CustomEvent).detail?.ok;
+      if (ok) { saveWarnedRef.current = false; return; }
+      savedStateRef.current = [];   // nicht gespeichert: beim nächsten Anlass erneut versuchen
+      if (saveWarnedRef.current) return;
+      saveWarnedRef.current = true;
+      showAlert('Your browser storage is full — this project is NOT being saved any more. Export it now (“Export Draft” or “Export Scene”) and delete old projects on the home page.', 'Storage full');
+    };
+    window.addEventListener('ss-autosave', onSave);
+    return () => window.removeEventListener('ss-autosave', onSave);
+  }, []);
+
+  // Dasselbe Projekt in zwei Tabs: Es zählt, wer zuletzt speichert — wenigstens Bescheid sagen, bevor Arbeit verloren geht
+  const openIdRef = useRef('');
+  openIdRef.current = view !== 'home' && sessionProjectLoaded ? projectId : '';
+  const twoTabsWarnedRef = useRef('');
+  useEffect(() => {
+    const onOtherTab = (e: StorageEvent) => {
+      const id = openIdRef.current;
+      if (e.key !== STORAGE_KEY_CURRENT || !e.newValue || !id || twoTabsWarnedRef.current === id) return;
+      try { if (JSON.parse(e.newValue).id !== id) return; } catch { return; }
+      twoTabsWarnedRef.current = id;
+      showAlert('This project is open in two tabs and was just saved in the other one. Keep only one of them open — otherwise the tab that saves last overwrites the work of the other.', 'Open in two tabs');
+    };
+    window.addEventListener('storage', onOtherTab);
+    return () => window.removeEventListener('storage', onOtherTab);
+  }, []);
+
+  // Wiedergabe-Zustand gehört zum offenen Projekt
+  const resetPlayback = () => { setIsPlaying(false); setIsBackingTrackOnly(false); setIsVocalsOnly(false); handleStopClipAudio(); };
 
   const handleDeleteProject = (deletedId: string) => {
     deleteSavedProject(deletedId);
@@ -204,6 +256,14 @@ export default function App() {
       setView('editor');
       return;
     }
+    resetPlayback();
+    setIsLoading(true);   // bis die Dateien da sind: kein zweiter Klick auf ein anderes Projekt
+    setLoadingMessage('Opening project...');
+    try { await openProject(project); } finally { setIsLoading(false); }
+  };
+
+  const openProject = async (project: SavedProject) => {
+    project = await withProjectExtras(project);   // Bilder und importierter Zeilen-Ton liegen in IndexedDB
     setSessionProjectLoaded(true);
     // Medien des vorherigen Projekts nicht ins neue übernehmen, solange dessen Dateien noch laden
     setVideoMedia(undefined);
@@ -227,6 +287,9 @@ export default function App() {
     
     if (project.videoMediaName && !persistedVideo) missingFiles.push(project.videoMediaName);
     if (project.backingTrackName && !persistedBackingTrack) missingFiles.push(project.backingTrackName);
+    const lostVocals = !persistedVocals && project.vocalsName ? project.vocalsName : '';
+    setMissingVocals(lostVocals);
+    if (lostVocals && !missingFiles.includes(lostVocals)) missingFiles.push(lostVocals);
     
     project.characters?.forEach(c => {
       const charName = c.originalFilename || c.avatarFilename;
@@ -275,7 +338,7 @@ export default function App() {
         ? persistedVideo 
         : new File([persistedVideo], project.videoMediaName || 'dub_video.mp4', { type: persistedVideo.type || 'video/mp4' });
       // Re-trigger the processing to restore perfectly (unter der ID DIESES Projekts speichern)
-      handleUploadVideo(vFile, project.id);
+      handleUploadVideo(vFile, project.id, false);
     } else if (project.videoMediaUrl || project.videoMediaName) {
       setVideoMedia({
         name: project.videoMediaName || 'dub_video.mp4',
@@ -290,7 +353,7 @@ export default function App() {
       const bFile = persistedBackingTrack instanceof File 
         ? persistedBackingTrack 
         : new File([persistedBackingTrack], project.backingTrackName || '_backing_track.wav', { type: persistedBackingTrack.type || 'audio/wav' });
-      handleUploadBackingTrack(bFile, project.id);
+      handleUploadBackingTrack(bFile, project.id, false);
     } else if (project.backingTrackUrl || project.backingTrackName) {
       setBackingTrackMedia({
         name: project.backingTrackName || '_backing_track.wav',
@@ -305,7 +368,7 @@ export default function App() {
       const vocFile = persistedVocals instanceof File
         ? persistedVocals
         : new File([persistedVocals], project.vocalsName || 'vocals.wav', { type: persistedVocals.type || 'audio/wav' });
-      handleUploadVocals(vocFile, project.id);
+      handleUploadVocals(vocFile, project.id, false);
     } else {
       setVocalsMedia(undefined);
     }
@@ -325,7 +388,11 @@ export default function App() {
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState<ZipExportProgress | null>(null);
   const [missingFilesPrompt, setMissingFilesPrompt] = useState<string[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
+  const [missingVocals, setMissingVocals] = useState('');   // Name der fehlenden „Vocals only“-Spur
+  // Zähler statt Ja/Nein: Video und Tonspuren laden gleichzeitig, die schnellere blendete den Hinweis sonst zu früh aus
+  const [loadingCount, setLoadingCount] = useState(0);
+  const isLoading = loadingCount > 0;
+  const setIsLoading = useCallback((on: boolean) => setLoadingCount((n) => Math.max(0, n + (on ? 1 : -1))), []);
   const [loadingMessage, setLoadingMessage] = useState('Loading...');
 
   const [customModal, setCustomModal] = useState<{
@@ -362,6 +429,7 @@ export default function App() {
 
   // Audio Playback Ref for clip solo preview
   const activeAudioPlaybackRef = useRef<{ stop: () => void } | null>(null);
+  const previewRunRef = useRef(0);
   const [isPlayingClipAudio, setIsPlayingClipAudio] = useState(false);
 
   // Set favicon dynamically
@@ -380,6 +448,14 @@ export default function App() {
     if (appleLink) {
       appleLink.href = faviconUrl;
     }
+  }, []);
+
+  // Datei neben ein Feld fallen gelassen: der Browser würde sonst statt des Editors die Datei öffnen
+  useEffect(() => {
+    const stop = (e: DragEvent) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); };
+    window.addEventListener('dragover', stop);
+    window.addEventListener('drop', stop);
+    return () => { window.removeEventListener('dragover', stop); window.removeEventListener('drop', stop); };
   }, []);
 
   // Playhead Clock tick during playback (Only if NO video is driving the time)
@@ -415,15 +491,17 @@ export default function App() {
     if (!isPlaying && duration > 0 && currentTime >= duration - 0.1) {
       setCurrentTime(0);
     }
+    handleStopClipAudio();   // Vorhören und Video liefen sonst übereinander
     setIsPlaying((prev) => !prev);
   };
 
   // Keyboard Shortcuts (Space bar for play/pause, S for split)
+  const spaceHandledRef = useRef(false);
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
       if (
-        target instanceof HTMLInputElement ||
+        (target instanceof HTMLInputElement && target.type !== 'range') ||   // der Zeitregler behält nach dem Ziehen den Fokus
         target instanceof HTMLTextAreaElement ||
         target instanceof HTMLSelectElement ||
         target.isContentEditable
@@ -431,10 +509,12 @@ export default function App() {
         return; // Don't trigger shortcuts when typing in inputs
       }
       if (view !== 'editor' || e.ctrlKey || e.metaKey || e.altKey) return;   // z. B. Strg+S teilte sonst den Clip
+      if (document.querySelector('.fixed.inset-0.z-50, .fixed.inset-0.z-\\[60\\]')) return;   // ein Dialog ist offen
 
       if (e.code === 'Space') {
         e.preventDefault();
-        if (videoMedia) {
+        spaceHandledRef.current = true;
+        if (videoMedia && !e.repeat) {
           handlePlayPause();
         }
       } else if (e.key === 's' || e.key === 'S') {
@@ -454,7 +534,9 @@ export default function App() {
 
   useEffect(() => {
     const handleKeyUp = (e: KeyboardEvent) => {
-      // Removed aggressive Shift-release deselection that was causing issues while typing
+      // Firefox klickt den fokussierten Knopf erst beim LOSLASSEN der Leertaste (trotz preventDefault beim Drücken):
+      // nach einem Klick auf Play schaltete die Leertaste dort zweimal um
+      if (e.code === 'Space' && spaceHandledRef.current) { spaceHandledRef.current = false; e.preventDefault(); }
     };
     window.addEventListener('keyup', handleKeyUp);
     return () => window.removeEventListener('keyup', handleKeyUp);
@@ -486,11 +568,26 @@ export default function App() {
   // Selected clip object
   const selectedClip = clips.find((c) => c.id === selectedClipId);
 
+  // Anderes Video eingesetzt: Standbilder daraus neu aufnehmen (sonst blieben die des alten Videos), und
+  // Zeilen hinter dem neuen Ende melden — auf der Timeline sind sie nicht mehr erreichbar, wurden aber exportiert
+  const afterVideoChange = (length: number, targetProjectId: string) => {
+    if (targetProjectId !== projectId) return;   // nur beim Hochladen, nicht beim Import eines Projekts
+    setClips((prev) => prev.map((c) => (c.capturedAtTime === undefined ? c : { ...c, capturedAtTime: undefined })));
+    const late = clips.filter((c) => c.startTime >= length - 0.1).map((c) => c.id);
+    if (late.length) showConfirm(`${late.length} line(s) start after the end of this video (${length.toFixed(1)} s) and cannot be reached on the timeline any more. Delete them?`, () => handleDeleteClips(late), 'Lines outside the video');
+  };
+
+  // Datei für das nächste Öffnen ablegen. Klappt das nicht (Speicher voll oder gesperrt), einmal sagen
+  const storeMedia = async (targetProjectId: string, kind: 'video' | 'backingTrack' | 'vocals', file: File) => {
+    if (await saveMediaFileToStorage(targetProjectId, kind, file)) return;
+    showAlert(`“${file.name}” could not be stored in this browser (storage full or blocked). You can go on working, but after a reload you will be asked for this file again — keep it.`, 'Not stored');
+  };
+
   // Upload Video File Handler
   // targetProjectId: beim Öffnen/Importieren eines Projekts ist `projectId` hier noch der
   // ALTE Wert (State-Update kommt erst später an) — das Video landete dadurch im
   // Speicher des vorherigen Projekts und überschrieb dort dessen Video.
-  const handleUploadVideo = async (file: File, targetProjectId: string = projectId) => {
+  const handleUploadVideo = async (file: File, targetProjectId: string = projectId, store = true) => {
     setIsLoading(true);
     setLoadingMessage('Processing and decoding video file...');
     try {
@@ -504,14 +601,20 @@ export default function App() {
       }
 
       // Save media to IndexedDB for offline persistence across sessions
-      saveMediaFileToStorage(targetProjectId, 'video', renamedFile);
+      if (store) storeMedia(targetProjectId, 'video', renamedFile);   // beim Öffnen nicht: die Datei kommt gerade von dort
 
       try {
         // Lange Videos (> 8 min) mit 22 kHz dekodieren, sonst droht ein Absturz aus Speichermangel
         const probed = await probeMediaDuration(dataUrl, 'video');
-        const audioBuffer = await decodeAudioFile(renamedFile, probed > 480 ? { sampleRate: 22050 } : undefined);
-        const peaks = extractWaveformPeaks(audioBuffer, 1200);
-        const fileDuration = audioBuffer.duration;
+        let audioBuffer = await decodeAudioFile(renamedFile, probed > 480 ? { sampleRate: 22050 } : undefined);
+        // Ton kürzer als das Bild: vielleicht beginnt er nur später — das weiß allein die Video-Engine
+        if (probed - audioBuffer.duration > 0.1) audioBuffer = (await fullLengthAudio(renamedFile, probed, probed > 480)) || audioBuffer;
+        // Das Bild bestimmt die Länge: endet der Ton früher, war die Timeline sonst zu kurz
+        const fileDuration = probed || audioBuffer.duration;
+        const filled = Math.max(1, Math.round(1200 * Math.min(1, audioBuffer.duration / fileDuration)));
+        // Lange Videos brauchen mehr Punkte: bei festen 1200 war in 10 Minuten jeder Balken eine halbe Sekunde breit
+        const detail = Math.min(13, Math.max(1, Math.round(fileDuration / 30)));
+        const peaks = extractWaveformPeaks(audioBuffer, filled * detail).concat(new Array((1200 - filled) * detail).fill(0));
 
         setVideoMedia({
           type: 'video',
@@ -524,13 +627,23 @@ export default function App() {
         });
 
         setDuration(Number(fileDuration.toFixed(3)));
+        afterVideoChange(fileDuration, targetProjectId);
         prefetchFFmpeg();   // Video-Engine schon mal laden — der Export startet dann ohne Wartezeit
       } catch {
         await new Promise<void>((resolve) => {
           const videoEl = document.createElement('video');
           videoEl.src = dataUrl;
-          videoEl.onloadedmetadata = () => {
-            const vidDur = videoEl.duration || 20;
+          videoEl.onloadedmetadata = async () => {
+            // Browser-Aufnahmen (MediaRecorder) haben keine Länge im Kopf: duration = Infinity.
+            // Damit liefen die Zeitleisten-Schleifen endlos und der Tab hing.
+            if (!Number.isFinite(videoEl.duration)) {
+              await new Promise<void>((done) => {
+                videoEl.ondurationchange = () => { if (Number.isFinite(videoEl.duration)) done(); };
+                setTimeout(done, 4000);
+                videoEl.currentTime = 1e7;
+              });
+            }
+            const vidDur = Number.isFinite(videoEl.duration) && videoEl.duration > 0 ? videoEl.duration : 20;
             setVideoMedia({
               type: 'video',
               file: renamedFile,
@@ -539,6 +652,7 @@ export default function App() {
               duration: vidDur,
             });
             setDuration(Number(vidDur.toFixed(3)));
+            afterVideoChange(vidDur, targetProjectId);
             resolve();
           };
           videoEl.onerror = () => {
@@ -565,14 +679,14 @@ export default function App() {
   };
 
   // Upload Backing Track Handler
-  const handleUploadBackingTrack = async (file: File, targetProjectId: string = projectId) => {
+  const handleUploadBackingTrack = async (file: File, targetProjectId: string = projectId, store = true) => {
     setIsLoading(true);
     setLoadingMessage('Processing and decoding backing track...');
     try {
       const dataUrl = URL.createObjectURL(file);
 
       // Save media to IndexedDB for offline persistence across sessions
-      saveMediaFileToStorage(targetProjectId, 'backingTrack', file);
+      if (store) storeMedia(targetProjectId, 'backingTrack', file);
 
       try {
         const probed = await probeMediaDuration(dataUrl, 'audio');
@@ -593,8 +707,9 @@ export default function App() {
           file,
           url: dataUrl,
           name: file.name,
-          duration: 20,
+          duration: duration || 20,
         });
+        showAlert('This browser cannot read this backing track — it stays silent here and the export may fail. Please use a WAV or MP3 file.', 'Backing track');
       }
     } catch (err) {
       console.error(err);
@@ -604,14 +719,14 @@ export default function App() {
   };
 
   // Upload „Vocals only“-Spur (optional)
-  const handleUploadVocals = async (file: File, targetProjectId: string = projectId) => {
+  const handleUploadVocals = async (file: File, targetProjectId: string = projectId, store = true) => {
     setIsLoading(true);
     setLoadingMessage('Decoding vocals track...');
     const url = URL.createObjectURL(file);
     try {
       const probed = await probeMediaDuration(url, 'audio');
       const audioBuffer = await decodeAudioFile(file, probed > 480 ? { sampleRate: 22050 } : undefined);
-      saveMediaFileToStorage(targetProjectId, 'vocals', file);
+      if (store) storeMedia(targetProjectId, 'vocals', file);
       setVocalsMedia({ type: 'audio', file, url, name: file.name, duration: audioBuffer.duration, audioBuffer });
     } catch (err) {
       console.error(err);
@@ -628,11 +743,18 @@ export default function App() {
     removeMediaFileFromStorage(projectId, 'vocals');   // sonst taucht sie beim nächsten Öffnen wieder auf
   };
 
+  // Unlesbare Bilder (z. B. HEIC mit .jpg-Namen) melden, statt ein kaputtes Bild zu übernehmen
+  const isReadablePicture = async (file: File) => {
+    if (await isReadableImage(file)) return true;
+    showAlert('This picture cannot be read. Please use a PNG, JPG or WebP file.', 'Picture');
+    return false;
+  };
+
   // Pack Icon & Filler Uploads
   const handleUploadPackIcon = async (file: File) => {
     setIsLoading(true);
     setLoadingMessage('Uploading modpack icon...');
-    await new Promise((resolve) => setTimeout(resolve, 400));
+    if (!(await isReadablePicture(file))) { setIsLoading(false); return; }
     const ext = file.name.split('.').pop() || 'png';
     const cleanExt = ext.toLowerCase() === 'jpeg' ? 'jpg' : ext.toLowerCase();
     const standardName = `_icon.${cleanExt}`;
@@ -649,7 +771,7 @@ export default function App() {
   const handleUploadFillerImage = async (file: File) => {
     setIsLoading(true);
     setLoadingMessage('Uploading modpack filler image...');
-    await new Promise((resolve) => setTimeout(resolve, 400));
+    if (!(await isReadablePicture(file))) { setIsLoading(false); return; }
     const ext = file.name.split('.').pop() || 'png';
     const cleanExt = ext.toLowerCase() === 'jpeg' ? 'jpg' : ext.toLowerCase();
     const standardName = `_pack_filler_image.${cleanExt}`;
@@ -694,7 +816,7 @@ export default function App() {
       const newClean = newNameTrim.toLowerCase().replace(/[^a-z0-9]+/g, '_');
 
       setClips((prevClips) =>
-        prevClips.map((c) => {
+        reindexClipsByCharacter(prevClips.map((c) => {
           if (!c.dubCharacters.includes(oldNameTrim)) return c;
 
           const updatedDubChars = c.dubCharacters.map((n) =>
@@ -726,7 +848,7 @@ export default function App() {
             filename: newFilename,
             imageFilename: newImgFilename,
           };
-        })
+        }), characters.map((c) => (c.id === charId ? updatedChar : c)))
       );
     } else {
       const cleanName = newNameTrim.toLowerCase().replace(/[^a-z0-9]+/g, '_');
@@ -773,6 +895,7 @@ export default function App() {
       prev.map((c) => {
         if (c.id === selectedClipId) {
           const updatedChars = toggleSpeaker(c.dubCharacters, charName, addToOthers);
+          const speaker = characters.find((ch) => ch.name === updatedChars[0]);
             
           let updatedFilename = c.filename;
           const primaryChar = updatedChars[0];
@@ -784,6 +907,9 @@ export default function App() {
             ...c,
             dubCharacters: updatedChars,
             filename: updatedFilename,
+            // wie im Clip Inspector — sonst blieb der Bildname der alten Figur und wurde später als fehlende Datei verlangt
+            imageFilename: speaker?.avatarFilename || c.imageFilename,
+            autoDetected: undefined,
           };
         }
         return c;
@@ -797,7 +923,7 @@ export default function App() {
       setClips((prev) =>
         prev.map((clip) => {
           if (clip.id !== clipId) return clip;
-          const next = { ...clip, ...updates };
+          const next = { ...clip, ...updates, autoDetected: undefined };   // ab jetzt eine eigene Zeile
           if (updates.endTime !== undefined && duration > 0) next.endTime = Math.min(duration, next.endTime);
           // Start/Ende per Knopf verschoben: der Dub-Zeitpunkt muss mit, sonst exportierte
           // der Editor weiter die alte Startzeit
@@ -895,10 +1021,9 @@ export default function App() {
 
   const handleDeleteClips = (clipIds: string[]) => {
     setClips((prev) => reindexClipsByCharacter(prev.filter((c) => !clipIds.includes(c.id)), characters));
-    if (selectedClipId && clipIds.includes(selectedClipId)) {
-      setSelectedClipId(undefined);
-    }
-    setSelectedClipIds((prev) => prev.filter((id) => !clipIds.includes(id)));
+    const rest = selectedClipIds.filter((id) => !clipIds.includes(id));
+    setSelectedClipIds(rest);
+    if (selectedClipId && clipIds.includes(selectedClipId)) setSelectedClipId(rest[rest.length - 1]);
   };
 
   const handleAddClipAtPlayhead = () => {
@@ -946,7 +1071,7 @@ export default function App() {
       endTime: targetEnd,
       dubTimestamps: [targetStart],
       dubCharacters: [defaultChar],
-      caption: '“New voice line clip caption”',
+      caption: '',
       imageFilename: autoImage,
       ...(splitImageUrl ? { imageUrl: splitImageUrl } : {}),
       volume: 1,
@@ -973,11 +1098,20 @@ export default function App() {
         fillerImagePath: packInfo.fillerImageFile?.name || packInfo.fillerImageFilename || '_pack_filler_image.png',
         disableDubTimestamps: packInfo.disableDubTimestamps,
         captionOffset: packInfo.captionOffset,
+        captionAlign: packInfo.captionAlign,
+        sceneId: packInfo.sceneId,
+        hasCustomIcon: !!packInfo.iconUrl,
+        hasCustomFiller: !!packInfo.fillerImageUrl,
+        cvVideoFormat: packInfo.cvVideoFormat,
+        excludeVideo: packInfo.excludeVideo,
+        excludeDraftJson: packInfo.excludeDraftJson,
       },
-      videoPath: videoMedia?.file?.name || videoMedia?.name || 'dub_video.mp4',
-      videoMediaName: videoMedia?.name || 'dub_video.mp4',
-      backingTrackPath: backingTrackMedia?.file?.name || backingTrackMedia?.name || '_backing_track.wav',
-      backingTrackName: backingTrackMedia?.name || '_backing_track.wav',
+      // Nur nennen, was es gibt — sonst fragte der Import nach Dateien, die nie da waren
+      videoPath: videoMedia?.file?.name || videoMedia?.name,
+      videoMediaName: videoMedia?.name,
+      backingTrackPath: backingTrackMedia?.file?.name || backingTrackMedia?.name,
+      backingTrackName: backingTrackMedia?.name,
+      vocalsName: vocalsMedia?.name,
       characters: characters.map(({ avatarUrl, ...c }) => {
         // Strip out any avatarPath from old drafts to prevent C:/ paths
         const { avatarPath: _oldAvatarPath, ...charData } = c as any;
@@ -998,14 +1132,7 @@ export default function App() {
 
     const jsonStr = JSON.stringify(draftData, null, 2);
     const blob = new Blob([jsonStr], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${cleanTitle}.cvmmd`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    downloadBlob(blob, `${cleanTitle}.cvmmd`);
   };
 
   const handleDuplicateClip = (clipId: string) => {
@@ -1015,7 +1142,7 @@ export default function App() {
 
     const clipDuration = sourceClip.endTime - sourceClip.startTime;
     let newStart = Number(sourceClip.endTime.toFixed(3));
-    if (newStart >= duration) {
+    if (newStart + clipDuration > duration) {   // sonst entstand am Ende ein Schnipsel von ein paar Millisekunden
       newStart = Math.max(0, Number((duration - clipDuration).toFixed(3)));
     }
     const newEnd = Number(Math.min(duration, newStart + clipDuration).toFixed(3));
@@ -1029,6 +1156,7 @@ export default function App() {
       startTime: newStart,
       endTime: newEnd,
       dubTimestamps: [newStart],
+      autoDetected: undefined,
     };
 
     setClips((prev) => reindexClipsByCharacter([...prev, dupClip], characters));
@@ -1076,6 +1204,8 @@ export default function App() {
     const leftClip: TimelineClip = {
       ...clipToSplit,
       endTime: splitPoint,
+      dubTimestamps: clipToSplit.dubTimestamps.map((ts) => Math.min(ts, splitPoint)),
+      autoDetected: undefined,
     };
 
     // Right clip segment
@@ -1087,6 +1217,7 @@ export default function App() {
       dubTimestamps: [splitPoint],
       imageFilename: splitImageFilename,
       imageUrl: splitImageUrl,
+      autoDetected: undefined,
     };
 
     setClips((prev) =>
@@ -1100,7 +1231,7 @@ export default function App() {
 
   // Automatisch erkannte, noch nicht bearbeitete Zeilen (dürfen bei neuer Erkennung ersetzt werden)
   const isUntouchedAutoClip = (c: TimelineClip) =>
-    c.id.startsWith('clip_auto_') && !(c.captionDe || '').trim() &&
+    !!c.autoDetected && !(c.captionDe || '').trim() &&
     (!(c.caption || '').trim() || /^“?Auto-detected voice segment #\d+”?$/.test((c.caption || '').trim()));
 
   // Zeilenerkennung: mit „Vocals only“-Spur am treffsichersten, sonst Ton des Main Videos
@@ -1109,7 +1240,9 @@ export default function App() {
     const vocalsBuffer = vocalsMedia?.audioBuffer;
     const scanBuffer = vocalsBuffer || videoMedia?.audioBuffer;
     if (!scanBuffer) {
-      showAlert('Please upload a Main Video or a Vocals-Only track first to detect voice lines.', 'Missing Audio');
+      showAlert(videoMedia
+        ? 'This video has no sound this browser can read. Upload a Vocals-Only track to detect voice lines.'
+        : 'Please upload a Main Video or a Vocals-Only track first to detect voice lines.', 'Missing Audio');
       return;
     }
     if (auto && !clips.every(isUntouchedAutoClip)) return;   // eigene Zeilen nie automatisch anfassen
@@ -1134,6 +1267,7 @@ export default function App() {
         caption: '',
         imageFilename: `${cleanChar}.png`,
         volume: 1,
+        autoDetected: true,
       });
     });
 
@@ -1157,6 +1291,7 @@ export default function App() {
     if (!pendingAutoDetect) return;
     if (!autoDetectLines) { setPendingAutoDetect(null); return; }
     const media = pendingAutoDetect.kind === 'vocals' ? vocalsMedia : videoMedia;
+    if (media && media !== pendingAutoDetect.prev && !media.audioBuffer) { setPendingAutoDetect(null); return; }   // kein lesbarer Ton: nicht ewig „Waiting“ zeigen
     if (!media?.audioBuffer || media === pendingAutoDetect.prev) return;
     if (pendingAutoDetect.kind === 'video') {
       if (vocalsMedia?.audioBuffer) { setPendingAutoDetect(null); return; }   // Vocals sind genauer
@@ -1168,22 +1303,22 @@ export default function App() {
   }, [pendingAutoDetect, autoDetectLines, vocalsMedia, videoMedia, characters]);
 
   // Preview Sliced Clip Audio
-  const handlePlayClipAudio = (clip: TimelineClip) => {
-    if (activeAudioPlaybackRef.current) {
-      activeAudioPlaybackRef.current.stop();
-    }
+  const handlePlayClipAudio = async (clip: TimelineClip) => {
+    handleStopClipAudio();
+    const run = previewRunRef.current;
+    getAudioContext();   // noch im Klick aufwecken (Safari)
+    setIsPlaying(false);
+    setIsPlayingClipAudio(true);
 
-    // Vorhören wie der Export: zuerst die Vocals-Spur (daraus werden die Zeilen geschnitten)
-    const audioBuffer = vocalsMedia?.audioBuffer || videoMedia?.audioBuffer || backingTrackMedia?.audioBuffer;
-    if (!audioBuffer) return;
+    // Vorhören genau wie der Export: Vocals-Spur, sonst der importierte Zeilen-Ton, sonst das Video
+    const blob = await clipAudioFor(clip, clip.startTime, clip.endTime, { vocals: vocalsMedia, video: videoMedia });
+    const sliced = blob ? await decodeAudioFile(blob).catch(() => null) : null;
+    if (run !== previewRunRef.current) return;   // inzwischen gestoppt
+    if (!sliced) { setIsPlayingClipAudio(false); showAlert('There is no sound for this line. Upload a video with sound or a vocals track.', 'Preview'); return; }
 
     try {
-      const durationSec = clip.endTime - clip.startTime;
-      const sliced = sliceAudioBuffer(audioBuffer, clip.startTime, clip.endTime);
-      setIsPlayingClipAudio(true);
-
-      const playback = playAudioSegment(sliced, 0, durationSec, () => {
-        setIsPlayingClipAudio(false);
+      const playback = playAudioSegment(sliced, 0, sliced.duration, () => {
+        if (run === previewRunRef.current) setIsPlayingClipAudio(false);
       });
 
       activeAudioPlaybackRef.current = playback;
@@ -1194,6 +1329,7 @@ export default function App() {
   };
 
   const handleStopClipAudio = () => {
+    previewRunRef.current += 1;
     if (activeAudioPlaybackRef.current) {
       activeAudioPlaybackRef.current.stop();
       activeAudioPlaybackRef.current = null;
@@ -1204,6 +1340,7 @@ export default function App() {
   // Blank Project Reset
   const handleResetBlank = (confirm = true) => {
     const executeReset = () => {
+      resetPlayback();
       setSessionProjectLoaded(true);
       setProjectId(`project_${Date.now()}`);
       setPackInfo({
@@ -1246,6 +1383,7 @@ export default function App() {
     try {
       const draft = await importDraftZip(file);
       const newProjectId = `project_${Date.now()}`;
+      resetPlayback();
       setSessionProjectLoaded(true);
       setProjectId(newProjectId);
       setPackInfo(draft.packInfo);
@@ -1254,6 +1392,7 @@ export default function App() {
       
       // Load video if exists
       if (draft.videoMedia?.file) {
+        setVideoMedia(undefined);   // sonst liefen die neuen Zeilen bis zum Dekodieren über dem alten Video
         handleUploadVideo(draft.videoMedia.file, newProjectId);
       } else if (draft.videoMedia) {
         setVideoMedia(draft.videoMedia);
@@ -1277,6 +1416,7 @@ export default function App() {
       selectOnly();
       setCurrentTime(0);
 
+      setMissingVocals(draft.vocalsName || '');
       if (draft.missingFiles && draft.missingFiles.length > 0) {
         setMissingFilesPrompt(draft.missingFiles);
       }
@@ -1360,6 +1500,9 @@ export default function App() {
       const noText = clips.filter((c) => !(c.caption || '').trim() && !(c.captionDe || '').trim()).length;
       if (noText) notes.push(`✏️ ${noText} line(s) have no text yet (they show as “(line N)” in the game).`);
       if (unassignedLines) notes.push(`⚠ ${unassignedLines} line(s) have no character from your roster — they were given to “${fallbackRole}”. Click a character for these lines and export again.`);
+      const beyond = videoMedia?.duration ? clips.filter((c) => c.endTime > videoMedia.duration + 0.05).length : 0;
+      if (beyond) notes.push(`⚠ ${beyond} line(s) lie behind the end of the video (${videoMedia!.duration.toFixed(1)} s) — the game import refuses such a scene. Move or delete them.`);
+      if (cleanTitle.length < 2 || /^(newscene|new_scene|scene|szene|test|untitled)$/.test(cleanTitle)) notes.push(`⚠ The Scene ID is “${cleanTitle}” — the game import refuses such default names. Set your own Scene ID under Config (letters a–z, digits, _).`);
       if (silentLines) notes.push(`⚠ ${silentLines} line(s) are almost silent at their position in the vocals track. Check with “Play Vocals Only” that the vocals match the video (same start, same length) before using this export.`);
       if (videoBytes) notes.push(`Scene video: ${mb(videoBytes)} (${videoQuality === 'original' ? 'original quality' : 'compact'}). ZIP: ${mb(zippedBlob.size)}.`);
       if (oversize) notes.push('The scene video is larger than ~20 MB (CDN limit) — it loads a bit slower in the game. Choose “Compact” for a smaller file.');
@@ -1402,7 +1545,7 @@ export default function App() {
     exportAbortControllerRef.current = controller;
 
     try {
-      const { archive, videoFailed, videoFormat, missingAudioLines } = await exportChoicerVoicerPack(
+      const { archive, videoFailed, videoFormat, missingAudioLines, unassignedLines } = await exportChoicerVoicerPack(
         packInfo,
         characters,
         clips,
@@ -1418,8 +1561,10 @@ export default function App() {
 
       const notes: string[] = [];
       const wanted = packInfo.cvVideoFormat || 'ogv';
-      if (videoFailed) notes.push(`The video could not be converted to dub_video.${wanted} in the browser — the pack contains the original video as dub_video.mp4 instead.`);
+      if (videoFormat === 'none' && !packInfo.excludeVideo) notes.push(`⚠ The pack contains NO video — it could not be converted to dub_video.${wanted} in the browser. Add a dub_video.mp4 yourself or try again with a better connection.`);
+      else if (videoFailed) notes.push(`The video could not be converted to dub_video.${wanted} in the browser — the pack contains the original video as dub_video.mp4 instead.`);
       else if (!packInfo.excludeVideo && videoFormat !== 'none' && videoFormat !== wanted) notes.push(`The video was saved as dub_video.${videoFormat}.`);
+      if (unassignedLines) notes.push(`⚠ ${unassignedLines} line(s) have no character from your roster — the game shows them as “Unknown” or under the old name. Click a character for these lines and export again.`);
       if (missingAudioLines) notes.push(`${missingAudioLines} line(s) have no audio (no video or vocals audio could be decoded for them).`);
       if (notes.length) {
         showAlert(
@@ -1446,7 +1591,7 @@ export default function App() {
   };
 
   return (
-    <div className="flex flex-col h-screen bg-zinc-950 text-zinc-100 font-sans overflow-hidden selection:bg-amber-500/30 selection:text-amber-100">
+    <div className="flex flex-col h-dvh bg-zinc-950 text-zinc-100 font-sans overflow-hidden selection:bg-amber-500/30 selection:text-amber-100">
       {/* Mobile/Tablet Warning Overlay */}
       <div className="lg:hidden fixed inset-0 z-[9999] bg-zinc-950/95 backdrop-blur-sm flex items-center justify-center p-6 text-center">
         <div className="max-w-sm p-6 bg-zinc-900 border border-zinc-800 rounded-xl shadow-2xl">
@@ -1455,7 +1600,7 @@ export default function App() {
           </div>
           <h2 className="text-xl font-bold text-zinc-100 mb-2">Screen Too Small</h2>
           <p className="text-zinc-400 text-sm">
-            You need a larger device or compatible screen size for the Synchronstudio scene editor. Use a desktop display.
+            The Synchronstudio scene editor needs a wider window. On a tablet, turn it sideways; on a phone, please switch to a computer.
           </p>
         </div>
       </div>
@@ -1465,7 +1610,7 @@ export default function App() {
         packInfo={packInfo}
         view={view}
         onGoHome={() => {
-          if (view !== 'home') { latestSaveRef.current(); setView('home'); return; }
+          if (view !== 'home') { latestSaveRef.current(); setIsPlaying(false); setView('home'); return; }
           if (sessionProjectLoaded) { setView('editor'); return; }
           // Noch nichts geöffnet: das gespeicherte Projekt laden statt eines leeren
           const stored = getActiveProjectFromStorage();
@@ -1494,7 +1639,7 @@ export default function App() {
                   ? {
                       id: projectId,
                       title: packInfo.title,
-                      updatedAt: Date.now(),
+                      updatedAt: lastSavedRef.current || Date.now(),
                       packInfo,
                       characters,
                       clips,
@@ -1507,17 +1652,14 @@ export default function App() {
             onOpenProject={handleSelectRecentProject}
             onCreateNewProject={handleCreateNewProject}
             onDeleteProject={handleDeleteProject}
-            onImportZip={(file) => {
-              handleImportDraft(file);
-              setView('editor');
-            }}
+            onImportZip={handleImportDraft}
           />
         </div>
       ) : (
         /* Main Workspace Layout (3-Column Grid) */
         <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-3 p-3 min-h-0">
           {/* Left Panel: Media Assets & Character Manager (3 cols) */}
-          <div className="lg:col-span-3 flex flex-col gap-3 h-full overflow-hidden min-h-0 pr-1">
+          <div className="lg:col-span-3 flex flex-col gap-3 h-full overflow-y-auto min-h-0 pr-1 custom-scrollbar">
             <UploadPanel
               videoMedia={videoMedia}
               backingTrackMedia={backingTrackMedia}
@@ -1545,6 +1687,7 @@ export default function App() {
                   ...prev,
                   iconUrl: undefined,
                   iconBlob: undefined,
+                  hasCustomIcon: false,
                 }))
               }
               onRemoveFillerImage={() =>
@@ -1552,6 +1695,7 @@ export default function App() {
                   ...prev,
                   fillerImageUrl: undefined,
                   fillerImageBlob: undefined,
+                  hasCustomFiller: false,
                 }))
               }
             />
@@ -1585,7 +1729,7 @@ export default function App() {
                 onSeek={setCurrentTime}
                 isMuted={isMuted}
                 onToggleMute={() => setIsMuted((prev) => !prev)}
-                isBackingTrackOnly={isBackingTrackOnly}
+                isBackingTrackOnly={isBackingTrackOnly && !!backingTrackMedia}
                 onToggleBackingTrackOnly={() => { setIsVocalsOnly(false); setIsBackingTrackOnly((prev) => !prev); }}
                 vocalsUrl={vocalsMedia?.url}
                 isVocalsOnly={isVocalsOnly && !!vocalsMedia}
@@ -1680,11 +1824,13 @@ export default function App() {
             <div className="bg-zinc-950 border border-zinc-800 rounded-lg p-3 max-h-[250px] overflow-y-auto">
               <ul className="space-y-2">
                 {missingFilesPrompt.map((f, i) => {
-                  const isVideo = f.endsWith('.mp4') || f.endsWith('.ogv') || f.endsWith('.webm') || f.endsWith('.mov') || f.toLowerCase().includes('video');
-                  const isAudio = f.endsWith('.wav') || f.endsWith('.mp3') || f.endsWith('.ogg') || f.toLowerCase().includes('track') || f.toLowerCase().includes('bgm');
+                  const isVocals = !!missingVocals && f === missingVocals;
+                  const isPicture = /\.(png|jpe?g|webp|gif)$/i.test(f);   // „video_screenshot.png“ ist ein Bild
+                  const isVideo = !isPicture && !isVocals && (/\.(mp4|m4v|ogv|webm|mov)$/i.test(f) || f.toLowerCase().includes('video'));
+                  const isAudio = isVocals || !isPicture && !isVideo && (/\.(wav|mp3|ogg)$/i.test(f) || f.toLowerCase().includes('track') || f.toLowerCase().includes('bgm'));
                   
                   // Display names mapped cleanly
-                  let displayName = f;
+                  let displayName = isVocals ? `${f} (Vocals Only)` : f;
                   if (f === 'dub_video.ogv' || (isVideo && f.startsWith('dub_video'))) {
                     displayName = 'dub_video.mp4 (Main Video)';
                   } else if (f === '_backing_track.wav' || (isAudio && f.startsWith('_backing_track'))) {
@@ -1727,7 +1873,7 @@ export default function App() {
                               setPendingAutoDetect({ kind: 'video', prev: videoMedia });
                               handleUploadVideo(file);
                             } else if (isAudio) {
-                              handleUploadBackingTrack(file);
+                              (isVocals ? handleUploadVocals : handleUploadBackingTrack)(file);
                             } else {
                               // It could be a pack image
                               if (f === packInfo.iconFilename || f === packInfo.iconPath || f === '_icon.png' || f === 'icon.png') {

@@ -105,11 +105,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          BEFORE="${{ github.event.before }}"
-          if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
-            FILES=$(gh api "repos/${{ github.repository }}/compare/$BEFORE...${{ github.sha }}" --jq '.files[].filename' 2>/dev/null || true)
-          else
-            FILES=$(gh api "repos/${{ github.repository }}/commits/${{ github.sha }}" --jq '.files[].filename' 2>/dev/null || true)
-          fi
-          echo "$FILES" | grep -E '^(scenes|scenedata)/' | head -400 | tr '\n' '\0' | xargs -0 -r -P 6 -I{} \
+          # Vergleich mit der letzten erfolgreichen Veröffentlichung: Ein Import macht mehrere Commits, und abgebrochene
+          # Läufe leeren nichts — „nur der letzte Commit“ verpasste deshalb fast alle ersetzten Dateien
+          BASE=$(gh run list -R "${{ github.repository }}" --workflow deploy-pages.yml --branch main --status success --limit 1 --json headSha --jq '.[0].headSha // empty')
+          git fetch -q --filter=blob:none --depth=300 origin main || true
+          FILES=$(git diff --no-renames --name-only "${BASE:-HEAD~1}" "${{ github.sha }}" -- scenes || true)
+          echo "$FILES" | grep . | head -3000 | tr '\n' '\0' | xargs -0 -r -P 6 -I{} \
             curl -s -o /dev/null -m 20 -w "%{http_code} {}\n" "https://purge.jsdelivr.net/gh/${{ github.repository }}@main/{}" || true

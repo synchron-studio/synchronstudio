@@ -53,7 +53,10 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   const backingAudioRef = useRef<HTMLAudioElement>(null);
   const vocalsAudioRef = useRef<HTMLAudioElement>(null);
   const lastUpdateTimeRef = useRef<number>(0);
+  const reportedTimesRef = useRef(new Set<number>());   // Zeiten, die das laufende Video selbst gemeldet hat
+  const lastJumpRef = useRef(-1);   // Ziel des letzten Sprungs: zählt nicht als eigene Meldung, sonst ginge derselbe Sprung kein zweites Mal
   const [isScrubbing, setIsScrubbing] = React.useState(false);
+  const [noPicture, setNoPicture] = React.useState(false);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const captionRef = useRef<HTMLSpanElement>(null);
@@ -151,6 +154,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
+    if (e.buttons === 0) isDraggingCaption.current = false;   // losgelassen, während der Text gerade ausgeblendet war
     if (!isDraggingCaption.current || !captionRef.current || !containerRef.current) return;
     
     const deltaY = e.clientY - dragStart.current.y;
@@ -201,23 +205,29 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   // Sync video element with playhead currentTime
   useEffect(() => {
     if (!videoRef.current || isScrubbing) return;
+    // Eigene Meldungen des Videos nie zurückgeben: auf langsamen Geräten kommen sie mehr als 0,2 s später
+    // hier an — das Video sprang dann ständig zurück und kam nicht voran
+    if (isPlaying && reportedTimesRef.current.has(currentTime)) return;
 
     const drift = Math.abs(videoRef.current.currentTime - currentTime);
     const threshold = isPlaying ? 0.2 : 0.001;
     if (drift > threshold) {
+      lastJumpRef.current = currentTime;
       videoRef.current.currentTime = currentTime;
     }
   }, [currentTime, isScrubbing, isPlaying]);
 
   useEffect(() => {
     if (isScrubbing) return;
-    for (const el of [backingAudioRef.current, vocalsAudioRef.current]) {
-      if (!el) continue;
-      const drift = Math.abs(el.currentTime - currentTime);
+    // beim Abspielen am Video selbst ausrichten, nicht an der womöglich veralteten Anzeige-Zeit
+    const target = isPlaying && videoRef.current ? videoRef.current.currentTime : currentTime;
+    for (const [el, solo] of [[backingAudioRef.current, isBackingTrackOnly], [vocalsAudioRef.current, isVocalsOnly]] as const) {
+      if (!el || (isPlaying && !solo)) continue;   // nicht hörbar: nicht ständig nachspulen
+      const drift = Math.abs(el.currentTime - target);
       const threshold = isPlaying ? 0.2 : 0.001;
-      if (drift > threshold) el.currentTime = currentTime;
+      if (drift > threshold) el.currentTime = target;
     }
-  }, [currentTime, isScrubbing, isPlaying]);
+  }, [currentTime, isScrubbing, isPlaying, isBackingTrackOnly, isVocalsOnly]);
 
   // Sync play/pause state
   useEffect(() => {
@@ -243,7 +253,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
         vocalsAudioRef.current.pause();
       }
     }
-  }, [isPlaying, isScrubbing, isBackingTrackOnly, isVocalsOnly]);
+  }, [isPlaying, isScrubbing, isBackingTrackOnly, isVocalsOnly, videoUrl, backingTrackUrl, vocalsUrl]);
 
   // Smooth playhead tracking via requestAnimationFrame
   useEffect(() => {
@@ -256,6 +266,9 @@ export const VideoStage: React.FC<VideoStageProps> = ({
         // ~30 Updates/s reichen für einen flüssigen Abspielkopf; jedes Update zeichnet die ganze App neu
         if (Math.abs(cur - lastUpdateTimeRef.current) >= 0.033) {
           lastUpdateTimeRef.current = cur;
+          const seen = reportedTimesRef.current;
+          if (seen.size > 300) seen.delete(seen.values().next().value as number);
+          if (cur !== lastJumpRef.current) seen.add(cur);
           onSeek(cur);
         }
       }
@@ -279,6 +292,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
     if (!hasVideo) return;
     const time = parseFloat(e.target.value);
     onSeek(time);
+    lastJumpRef.current = time;
     if (videoRef.current) {
       videoRef.current.currentTime = time;
     }
@@ -399,7 +413,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
       {/* Video Viewport Area */}
       <div 
         ref={containerRef}
-        className="relative aspect-video bg-[#0a0a0b] flex items-center justify-center overflow-hidden border-b border-zinc-800/80 group"
+        className="relative aspect-video max-h-[max(170px,calc(100dvh-450px))] bg-[#0a0a0b] flex items-center justify-center overflow-hidden border-b border-zinc-800/80 group"
       >
         {videoUrl ? (
           <video
@@ -409,6 +423,8 @@ export const VideoStage: React.FC<VideoStageProps> = ({
             muted={isMuted || isBackingTrackOnly || isVocalsOnly}
             playsInline
             className="absolute inset-0 w-full h-full object-contain"
+            onLoadedMetadata={(e) => setNoPicture(e.currentTarget.videoWidth === 0)}
+            onError={() => setNoPicture(true)}
             onEnded={() => {
               // Am Ende auch den Wiedergabe-Zustand beenden — sonst zeigte der Knopf „Pause“,
               // obwohl nichts mehr lief, und der erste Klick danach tat scheinbar nichts.
@@ -427,6 +443,13 @@ export const VideoStage: React.FC<VideoStageProps> = ({
               Upload a main video file (.mp4 format) or edit timeline clips.
             </p>
           </div>
+        )}
+
+        {/* Ton lesbar, Bild nicht (z. B. H.265 vom Handy): sonst blieb die Bühne ohne jede Erklärung schwarz */}
+        {videoUrl && noPicture && (
+          <p className="absolute inset-0 flex items-center justify-center text-center text-xs text-amber-200 px-8 pointer-events-none">
+            This browser cannot show the picture of this video (codec not supported, e.g. H.265). The export still works. To see the picture, try Chrome or Edge or convert it to a standard H.264 MP4.
+          </p>
         )}
 
         {/* Active Character Badge Overlay (Top Left) */}
@@ -569,6 +592,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
             onMouseUp={() => setIsScrubbing(false)}
             onTouchStart={() => hasVideo && setIsScrubbing(true)}
             onTouchEnd={() => setIsScrubbing(false)}
+            onTouchCancel={() => setIsScrubbing(false)}
             onChange={handleScrub}
             className={`w-full h-1.5 rounded-full ${
               hasVideo ? 'cursor-pointer' : 'opacity-40 cursor-not-allowed'

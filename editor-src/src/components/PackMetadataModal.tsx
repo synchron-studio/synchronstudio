@@ -81,7 +81,7 @@ export const PackMetadataModal: React.FC<PackMetadataModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-zinc-900 border border-zinc-800 rounded-lg w-full max-w-lg overflow-hidden">
+      <div className="bg-zinc-900 border border-zinc-800 rounded-lg w-full max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto">
         {/* Header */}
         <div className="bg-zinc-950 px-4 py-3 border-b border-zinc-800 flex items-center justify-between">
           <div className="flex items-center gap-2">

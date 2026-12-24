@@ -71,37 +71,34 @@ export const CharacterManager: React.FC<CharacterManagerProps> = ({
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const editAvatarInputRef = useRef<HTMLInputElement>(null);
 
+  // Verkleinert speichern: Originalfotos mit mehreren MB füllten sonst den Projektspeicher.
+  // Der Ladehinweis bleibt, bis das Bild wirklich fertig ist; unlesbare Dateien (z. B. HEIC) werden gemeldet.
+  const readAvatar = async (file: File): Promise<string | null> => {
+    setIsLoading?.(true);
+    setLoadingMessage?.('Uploading character avatar...');
+    try { return await fileToSmallDataUrl(file, 512); }
+    catch { alert('This picture cannot be read. Please use a PNG, JPG or WebP file.'); return null; }
+    finally { setIsLoading?.(false); }
+  };
+
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (setIsLoading && setLoadingMessage) {
-        setIsLoading(true);
-        setLoadingMessage('Uploading character avatar...');
-        await new Promise((resolve) => setTimeout(resolve, 400));
-        setIsLoading(false);
-      }
-      setAvatarFilename(file.name);
-      // Verkleinert speichern: Originalfotos mit mehreren MB füllten sonst den Projektspeicher
-      try { setAvatarDataUrl(await fileToSmallDataUrl(file, 512)); }
-      catch { setAvatarDataUrl(null); }
-    }
     e.target.value = '';   // dieselbe Datei erneut wählbar
+    if (!file) return;
+    const url = await readAvatar(file);
+    if (!url) return;
+    setAvatarFilename(file.name);
+    setAvatarDataUrl(url);
   };
 
   const handleEditAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (setIsLoading && setLoadingMessage) {
-        setIsLoading(true);
-        setLoadingMessage('Uploading character avatar...');
-        await new Promise((resolve) => setTimeout(resolve, 400));
-        setIsLoading(false);
-      }
-      setEditAvatarFilename(file.name);
-      try { setEditAvatarDataUrl(await fileToSmallDataUrl(file, 512)); }
-      catch { setEditAvatarDataUrl(null); }
-    }
     e.target.value = '';
+    if (!file) return;
+    const url = await readAvatar(file);
+    if (!url) return;   // unlesbar: das bisherige Bild behalten
+    setEditAvatarFilename(file.name);
+    setEditAvatarDataUrl(url);
   };
 
   const startEditing = (char: Character) => {
@@ -173,6 +170,7 @@ export const CharacterManager: React.FC<CharacterManagerProps> = ({
 
     onAddCharacter(newChar);
     setNewName('');
+    setSelectedColor(PRESET_COLORS[(characters.length + 1) % PRESET_COLORS.length]);   // sonst hatten alle Figuren (und ihre Zeilen) dieselbe Farbe
     setAvatarDataUrl(null);
     setAvatarFilename('');
     setAutoScreenshot(false);
@@ -180,7 +178,7 @@ export const CharacterManager: React.FC<CharacterManagerProps> = ({
   };
 
   return (
-    <div className="flex flex-col gap-3 p-4 bg-[#121214] border border-zinc-800/80 rounded-xl text-xs flex-1 min-h-0 h-full">
+    <div className="flex flex-col gap-3 p-4 bg-[#121214] border border-zinc-800/80 rounded-xl text-xs grow shrink-0 basis-auto min-h-[220px]">
       <div className="flex items-center justify-between pb-2 border-b border-zinc-800/80 shrink-0">
         <h2 className="font-bold text-zinc-100 flex items-center gap-1.5 uppercase tracking-wide text-[11px] truncate">
           <Users className="w-3.5 h-3.5 text-amber-500 shrink-0" />

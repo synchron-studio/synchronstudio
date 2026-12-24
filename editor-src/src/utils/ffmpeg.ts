@@ -9,7 +9,6 @@
  * Single-thread core only (no workerURL) — works on GitHub Pages without COOP/COEP.
  */
 import { FFmpeg } from '@ffmpeg/ffmpeg';
-import { toBlobURL } from '@ffmpeg/util';
 
 let instance: FFmpeg | null = null;
 let loading: Promise<FFmpeg> | null = null;
@@ -19,27 +18,35 @@ const CDN_BASE = 'https://unpkg.com/@ffmpeg/core@0.12.10/dist/esm';
 /** 32-MB-Datei mit Fortschritt laden. (Eigene Variante: die aus @ffmpeg/util bricht ab, wenn der
  *  Server komprimiert ausliefert und Content-Length dadurch nicht zur echten Größe passt.) */
 async function blobUrlWithProgress(url: string, type: string, onPct?: (p: number) => void): Promise<string> {
-  const resp = await fetch(url);
-  if (!resp.ok) throw new Error(`HTTP ${resp.status} for ${url}`);
-  const total = Number(resp.headers.get('content-length')) || 0;
-  if (!resp.body?.getReader) return URL.createObjectURL(new Blob([await resp.arrayBuffer()], { type }));
-  const reader = resp.body.getReader();
-  const parts: Uint8Array[] = [];
-  let got = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    parts.push(value);
-    got += value.byteLength;
-    if (total) onPct?.(Math.min(99, Math.round((got / total) * 100)));
-  }
-  return URL.createObjectURL(new Blob(parts as BlobPart[], { type }));
+  // Kommt 30 s lang nichts mehr an, abbrechen (dann CDN bzw. neuer Versuch) — sonst hing jeder weitere Export bis zum Neuladen
+  const stall = new AbortController();
+  let timer = setTimeout(() => stall.abort(), 30000);
+  const alive = () => { clearTimeout(timer); timer = setTimeout(() => stall.abort(), 30000); };
+  try {
+    const resp = await fetch(url, { signal: stall.signal });
+    alive();
+    if (!resp.ok) throw new Error(`HTTP ${resp.status} for ${url}`);
+    const total = Number(resp.headers.get('content-length')) || 0;
+    if (!resp.body?.getReader) return URL.createObjectURL(new Blob([await resp.arrayBuffer()], { type }));
+    const reader = resp.body.getReader();
+    const parts: Uint8Array[] = [];
+    let got = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      alive();
+      parts.push(value);
+      got += value.byteLength;
+      if (total) onPct?.(Math.min(99, Math.round((got / total) * 100)));
+    }
+    return URL.createObjectURL(new Blob(parts as BlobPart[], { type }));
+  } finally { clearTimeout(timer); }
 }
 
 async function loadFrom(base: string, onPct?: (p: number) => void): Promise<FFmpeg> {
   const ffmpeg = new FFmpeg();
   await ffmpeg.load({
-    coreURL: await toBlobURL(`${base}/ffmpeg-core.js`, 'text/javascript'),
+    coreURL: await blobUrlWithProgress(`${base}/ffmpeg-core.js`, 'text/javascript'),
     wasmURL: await blobUrlWithProgress(`${base}/ffmpeg-core.wasm`, 'application/wasm', onPct),
   });
   return ffmpeg;

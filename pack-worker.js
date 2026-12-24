@@ -26,11 +26,12 @@ onmessage = async ({ data: m }) => {
       ff.exec(...m.args.map(a => a.replaceAll("@/", dir + "/")));
       ret = ff.ret;
       ff.reset();
-      if (m.out) { try { out = ff.FS.readFile(m.out); ff.FS.unlink(m.out); } catch { out = null; } }
+      // Blob direkt aus dem Engine-Speicher: readFile() würde das ganze Video nochmal kopieren (Handys: Speicher voll)
+      if (m.out) { try { const n = ff.FS.lookupPath(m.out).node; out = new Blob([n.contents.subarray(0, n.usedBytes)]); ff.FS.unlink(m.out); } catch { out = null; } }
     } finally {
       try { ff.FS.unmount(dir); ff.FS.rmdir(dir); } catch { }
     }
-    postMessage({ id: m.id, ret, out, log: log.join("\n") }, out ? [out.buffer] : []);
+    postMessage({ id: m.id, ret, out, log: log.join("\n") });
   } catch (e) {
     postMessage({ id: m.id, error: String((e && e.message) || e) });
   }

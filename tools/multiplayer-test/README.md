@@ -17,7 +17,7 @@ Playwright/Chromium muss vorhanden sein (in Claude-Cloud-Umgebungen ist es vorin
 ## Starten
 
 ```bash
-node scenarios.cjs                    # alle Szenarien (~15–20 Minuten)
+node scenarios.cjs                    # alle Szenarien (~25–30 Minuten)
 ONLY=team3,duel node scenarios.cjs    # nur bestimmte
 ```
 
@@ -28,7 +28,11 @@ Runde), `pack` / `packogv` (lokale Packs), `blind`, `daily` (Szene des Tages lad
 `latejoin`, `kick`, `drop` (Verbindungsabbruch + automatisches Wiederverbinden),
 `dropdone` (wer fertig ist und neu lädt, muss nicht nochmal aufnehmen), `hostdrop` (Host kurz
 offline, Gäste geben in der Zeit ab — alles muss danach ankommen),
-`ownvideo` (eigenes Video, Echtzeit-Aufnahme), `ttt` (TicTacToe in der Warte-Arena).
+`ownvideo` (eigenes Video, Echtzeit-Aufnahme), `ttt` (TicTacToe in der Warte-Arena),
+`again` (dieselbe Szene zweimal), `modelate` (Gast kommt erst nach der Moduswahl: Team-Battle,
+Duell und normale Runde nacheinander), `shortdrops` (kurze Abbrüche in Premiere und Bewertung),
+`hostdropvote` (Host offline, während alle abstimmen), `tabclosed` (Tab zu ohne Abschied),
+`twowindows` (dasselbe Spiel in zwei Fenstern), `brtwice` (zwei Battle Royales hintereinander).
 
 Jedes Szenario gibt JSON aus (`ok`, Ergebnis-Texte, Konsolenfehler aller Fenster);
 am Ende steht eine Zeile `SUMMARY`.

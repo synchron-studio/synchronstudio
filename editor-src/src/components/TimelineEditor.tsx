@@ -95,6 +95,19 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
 
   const pixelsPerSecond = 50 * zoom;
 
+  // Beim Zoomen bleibt die Mitte des sichtbaren Ausschnitts stehen — sonst sprang man in langen Videos weit weg
+  const keepMiddleRef = useRef<number | null>(null);
+  const changeZoom = (z: number) => {
+    const el = timelineRef.current;
+    if (el) keepMiddleRef.current = (el.scrollLeft + el.clientWidth / 2) / pixelsPerSecond;
+    setZoom(z);
+  };
+  React.useLayoutEffect(() => {
+    const el = timelineRef.current;
+    if (el && keepMiddleRef.current !== null) el.scrollLeft = keepMiddleRef.current * pixelsPerSecond - el.clientWidth / 2;
+    keepMiddleRef.current = null;
+  }, [pixelsPerSecond]);
+
   // Sync playhead position and auto-scroll during playback
   useEffect(() => {
     if (!playheadRef.current || !timelineRef.current) return;
@@ -189,27 +202,49 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
     if (!hasVideo) return;
     e.preventDefault();
     e.stopPropagation();
+    openClipMenu(e.clientX, e.clientY, clipId);
+  };
 
+  const openClipMenu = (clientX: number, clientY: number, clipId: string) => {
     // Menu dimensions estimate
     const menuWidth = 220;
     const menuHeight = 220;
 
-    let x = e.clientX;
-    let y = e.clientY;
+    let x = clientX;
+    let y = clientY;
 
     if (x + menuWidth > window.innerWidth) {
-      x = Math.max(10, e.clientX - menuWidth);
+      x = Math.max(10, clientX - menuWidth);
     }
     if (y + menuHeight > window.innerHeight) {
-      y = Math.max(10, e.clientY - menuHeight);
+      y = Math.max(10, clientY - menuHeight);
     }
 
     setContextMenu({ x, y, clipId });
     onSelectClip(clipId);
   };
 
+  // Langer Fingerdruck öffnet dasselbe Menü wie der Rechtsklick: Auf dem iPad gibt es den nicht,
+  // „Duplicate Clip“ und „Set Cue“ waren dort nicht zu erreichen
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const longPressReleasedRef = useRef(0);
+  const startLongPress = (clientX: number, clientY: number, clipId: string) => {
+    clearTimeout(longPressTimerRef.current);
+    longPressTimerRef.current = setTimeout(() => {
+      const drag = dragRef.current;
+      if (!drag || drag.hasMoved || drag.draggingClipId !== clipId) return;   // losgelassen oder schon am Verschieben
+      handlePointerCancel();
+      window.addEventListener('pointerup', () => { longPressReleasedRef.current = Date.now(); }, { once: true });
+      openClipMenu(clientX, clientY, clipId);
+    }, 550);
+  };
+  useEffect(() => () => clearTimeout(longPressTimerRef.current), []);
+
   useEffect(() => {
-    const closeMenu = () => setContextMenu(null);
+    const closeMenu = () => {
+      if (Date.now() - longPressReleasedRef.current < 400) return;   // der Klick vom Loslassen nach dem langen Druck
+      setContextMenu(null);
+    };
     window.addEventListener('click', closeMenu);
     return () => window.removeEventListener('click', closeMenu);
   }, []);
@@ -266,7 +301,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
 
         ctx.fillRect(x, y, barWidth, barHeight);
       }
-    } else {
+    } else if (!hasVideo) {   // nur als Deko ohne Video — bei einem stummen Video sah es sonst nach Stimmen aus
       // Default synthetic waveform graphic if no audio loaded
       ctx.fillStyle = '#eab308';
       for (let x = 0; x <= contentWidth; x += 6) {
@@ -274,14 +309,14 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
         ctx.fillRect(x, (height - h) / 2, 3, h);
       }
     }
-  }, [duration, pixelsPerSecond, waveformPeaks, totalWidth, waveformCanvasWidth]);
+  }, [duration, pixelsPerSecond, waveformPeaks, totalWidth, waveformCanvasWidth, hasVideo]);
 
   // Handle timeline clicking to seek playhead
   useEffect(() => {
     const handleWheel = (e: WheelEvent) => {
       if (timelineRef.current && e.shiftKey) {
         e.preventDefault();
-        timelineRef.current.scrollLeft += e.deltaY;
+        timelineRef.current.scrollLeft += e.deltaY || e.deltaX;   // macOS meldet Umschalt+Rad als deltaX
       }
     };
     const el = timelineRef.current;
@@ -352,6 +387,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
     };
     setDraggingClipId(clip.id);
     setDragType(type);
+    if (type === 'move' && (e as React.PointerEvent).pointerType === 'touch') startLongPress(e.clientX, e.clientY, clip.id);
   };
 
   const handleMouseMove = useCallback(
@@ -377,10 +413,11 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
       } = dragRef.current;
 
       const currentDeltaX = e.clientX - dragStartX;
-      if (Math.abs(currentDeltaX) > 3) {
+      if (Math.abs(currentDeltaX) > ((e as PointerEvent).pointerType === 'touch' ? 8 : 3)) {   // ein Finger liegt nie ganz still
         dragRef.current.hasMoved = true;
         clipClickPendingRef.current = null;
       }
+      if (!dragRef.current.hasMoved) return;   // Klick mit leicht zittriger Hand: nichts verschieben (Einrasten sprang bis 0,36 s)
 
       if (dragRef.current.animationFrame) {
         cancelAnimationFrame(dragRef.current.animationFrame);
@@ -430,9 +467,10 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
           dubTimestamps: updatedDubTimestamps,
         });
       } else if (dragType === 'trim-start') {
-        const rawStart = Math.max(0, Math.min(initialClipEnd - 0.5, initialClipStart + deltaTime));
+        const minLen = Math.min(0.5, initialClipEnd - initialClipStart);
+        const rawStart = Math.max(0, Math.min(initialClipEnd - minLen, initialClipStart + deltaTime));
         const startSnap = getSnappedTimeDetails(rawStart, isModifierPressed, draggingClipId);
-        const newStart = Number(Math.max(0, Math.min(initialClipEnd - 0.5, startSnap.time)).toFixed(3));
+        const newStart = Number(Math.max(0, Math.min(initialClipEnd - minLen, startSnap.time)).toFixed(3));
         const updatedDubTimestamps = disableDubTimestamps
           ? [newStart]
           : initialDubTimestamps.map((ts) => (Math.abs(ts - initialClipStart) < 0.005 ? newStart : Math.max(newStart, ts)));
@@ -441,9 +479,10 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
           dubTimestamps: updatedDubTimestamps,
         });
       } else if (dragType === 'trim-end') {
-        const rawEnd = Math.max(initialClipStart + 0.5, Math.min(duration, initialClipEnd + deltaTime));
+        const minLen = Math.min(0.5, initialClipEnd - initialClipStart);
+        const rawEnd = Math.max(initialClipStart + minLen, Math.min(duration, initialClipEnd + deltaTime));
         const endSnap = getSnappedTimeDetails(rawEnd, isModifierPressed, draggingClipId);
-        const newEnd = Number(Math.max(initialClipStart + 0.5, Math.min(duration, endSnap.time)).toFixed(3));
+        const newEnd = Number(Math.max(initialClipStart + minLen, Math.min(duration, endSnap.time)).toFixed(3));
         const updatedDubTimestamps = disableDubTimestamps
           ? [initialClipStart]
           : initialDubTimestamps.map((ts) => Math.min(newEnd, ts));
@@ -501,6 +540,16 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
     }
   }, [selectionBox, pixelsPerSecond, clips, duration, onSeek, onSelectClip, onClipDragEnd]);
 
+  // Der Browser hat die Berührung übernommen (Wischen = Scrollen): nichts auswählen, nichts verschieben
+  const handlePointerCancel = () => {
+    isSelectingRef.current = false;
+    clipClickPendingRef.current = null;
+    dragRef.current = null;
+    setSelectionBox(null);
+    setDraggingClipId(null);
+    setDragType(null);
+  };
+
   const handleMouseMoveRef = useRef<typeof handleMouseMove>(handleMouseMove);
   useEffect(() => {
     handleMouseMoveRef.current = handleMouseMove;
@@ -513,11 +562,13 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
       }
     };
     if (draggingClipId || selectionBox) {
-      window.addEventListener('mousemove', onMouseMove);
-      window.addEventListener('mouseup', handleMouseUp);
+      window.addEventListener('pointermove', onMouseMove);
+      window.addEventListener('pointerup', handleMouseUp);
+      window.addEventListener('pointercancel', handlePointerCancel);
       return () => {
-        window.removeEventListener('mousemove', onMouseMove);
-        window.removeEventListener('mouseup', handleMouseUp);
+        window.removeEventListener('pointermove', onMouseMove);
+        window.removeEventListener('pointerup', handleMouseUp);
+        window.removeEventListener('pointercancel', handlePointerCancel);
       };
     }
   }, [draggingClipId, selectionBox, handleMouseUp]);
@@ -525,7 +576,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
   // Memoize Timeline Ruler Tick Marks
   const rulerTicks = React.useMemo(() => {
     const ticks = [];
-    const totalSeconds = Math.ceil(duration || 20);
+    const totalSeconds = Math.ceil(Number.isFinite(duration) && duration > 0 ? duration : 20);
 
     for (let sec = 0; sec <= totalSeconds; sec++) {
       const leftPx = sec * pixelsPerSecond;
@@ -572,6 +623,11 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
   const captionTrackHeight = Math.max(44, (maxClipLane + 1) * 26 + 12);
 
   const canSplit = hasVideo && clips.some((c) => currentTime > c.startTime + 0.5 && currentTime < c.endTime - 0.5);
+
+  // Im Kontextmenü zählt nur der angeklickte Clip — sonst wurde ein anderer geteilt
+  const menuClip = contextMenu ? clips.find((c) => c.id === contextMenu.clipId) : undefined;
+  const canSplitMenu = !!menuClip && currentTime > menuClip.startTime + 0.5 && currentTime < menuClip.endTime - 0.5;
+  const canCueMenu = !!menuClip && currentTime >= menuClip.startTime && currentTime <= menuClip.endTime;
 
   return (
     <div className="flex flex-col h-full bg-[#0a0a0b] border border-zinc-800/80 rounded-xl overflow-hidden text-xs select-none">
@@ -691,7 +747,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
             <TooltipTrigger asChild>
               <button
                 disabled={!hasVideo}
-                onClick={() => setZoom(Math.max(0.5, zoom - 0.25))}
+                onClick={() => changeZoom(Math.max(0.5, zoom - 0.25))}
                 className={`p-1 rounded bg-zinc-800 text-zinc-300 transition-colors ${!hasVideo ? 'opacity-50 cursor-not-allowed' : 'hover:bg-zinc-700 cursor-pointer'}`}
               >
                 <ZoomOut className="w-3.5 h-3.5" />
@@ -706,7 +762,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
             <TooltipTrigger asChild>
               <button
                 disabled={!hasVideo}
-                onClick={() => setZoom(Math.min(5, zoom + 0.25))}
+                onClick={() => changeZoom(Math.min(5, zoom + 0.25))}
                 className={`p-1 rounded bg-zinc-800 text-zinc-300 transition-colors ${!hasVideo ? 'opacity-50 cursor-not-allowed' : 'hover:bg-zinc-700 cursor-pointer'}`}
               >
                 <ZoomIn className="w-3.5 h-3.5" />
@@ -720,13 +776,12 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
       {/* Timeline Viewport & Tracks */}
       <div
         ref={timelineRef}
-        onMouseMove={handleMouseMove}
         className={`relative overflow-auto bg-[#0a0a0b] flex-1 min-h-0 border-b border-zinc-800/80 custom-scrollbar ${
           !hasVideo ? 'opacity-30 pointer-events-none select-none cursor-not-allowed' : 'cursor-crosshair'
         }`}
       >
         <div
-          onMouseDown={handleTrackMouseDown}
+          onPointerDown={handleTrackMouseDown}
           className="relative flex flex-col min-h-full"
           style={{ width: `${totalWidth}px` }}
         >
@@ -765,7 +820,8 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
           >
             {/* Clips Blocks */}
             <div className="relative h-full">
-              {clips.map((clip) => {
+              {/* useMemo: beim Abspielen zeichnet die App ~30-mal pro Sekunde neu — die Zeilen ändern sich dabei nicht */}
+              {React.useMemo(() => clips.map((clip) => {
                 const leftPx = Math.round(clip.startTime * pixelsPerSecond);
                 const widthPx = Math.round(Math.max(20, (clip.endTime - clip.startTime) * pixelsPerSecond));
                 const isSelected = selectedClipIds.includes(clip.id) || clip.id === selectedClipId;
@@ -780,8 +836,9 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
                   <div
                     key={clip.id}
                     onContextMenu={(e) => handleContextMenu(e, clip.id)}
-                    onMouseDown={(e) => handleMouseDownClip(e, clip, 'move')}
+                    onPointerDown={(e) => handleMouseDownClip(e, clip, 'move')}
                     style={{
+                      touchAction: 'none',   // Finger auf der Zeile verschiebt die Zeile, nicht die Timeline
                       left: `${leftPx}px`,
                       width: `${widthPx}px`,
                       top: `${topPx}px`,
@@ -798,7 +855,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
                     <Tooltip open={draggingClipId ? false : undefined}>
                       <TooltipTrigger asChild>
                         <div
-                          onMouseDown={(e) => handleMouseDownClip(e, clip, 'trim-start')}
+                          onPointerDown={(e) => handleMouseDownClip(e, clip, 'trim-start')}
                           className={`absolute -top-[2px] -bottom-[2px] -left-[2px] w-2.5 rounded-l-lg bg-amber-500 hover:bg-amber-400 cursor-ew-resize z-30 transition-opacity ${
                             isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
                           }`}
@@ -846,7 +903,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
                     <Tooltip open={draggingClipId ? false : undefined}>
                       <TooltipTrigger asChild>
                         <div
-                          onMouseDown={(e) => handleMouseDownClip(e, clip, 'trim-end')}
+                          onPointerDown={(e) => handleMouseDownClip(e, clip, 'trim-end')}
                           className={`absolute -top-[2px] -bottom-[2px] -right-[2px] w-2.5 rounded-r-lg bg-amber-500 hover:bg-amber-400 cursor-ew-resize z-30 transition-opacity ${
                             isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
                           }`}
@@ -856,7 +913,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
                     </Tooltip>
                   </div>
                 );
-              })}
+              }), [clips, characters, selectedClipId, selectedClipIds, pixelsPerSecond, disableDubTimestamps, draggingClipId, hasVideo])}
             </div>
           </div>
 
@@ -865,7 +922,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
             style={{ minHeight: `${captionTrackHeight}px` }}
             className="relative bg-[#121214] py-2 px-3 border-b border-zinc-800/50 transition-all duration-200 overflow-hidden flex-1"
           >
-            {clips.map((clip) => {
+            {React.useMemo(() => clips.map((clip) => {
               const leftPx = Math.round(clip.startTime * pixelsPerSecond);
               const widthPx = Math.round(Math.max(20, (clip.endTime - clip.startTime) * pixelsPerSecond));
               const trackIndex = clipLaneIndices.get(clip.id) || 0;
@@ -880,7 +937,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
                   {clip.caption || clip.captionDe}
                 </div>
               );
-            })}
+            }), [clips, pixelsPerSecond])}
           </div>
 
           {/* Scrubbable Playhead Needle Line */}
@@ -907,15 +964,15 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
           <div className="flex flex-col">
             <button
               type="button"
-              disabled={!canSplit}
-              className={`w-full text-left px-3.5 py-2.5 transition-colors flex items-center gap-2.5 font-medium ${!canSplit ? 'opacity-50 cursor-not-allowed text-zinc-500 hover:bg-transparent hover:text-zinc-500' : 'hover:bg-amber-500/15 text-zinc-200 hover:text-amber-400 cursor-pointer'}`}
+              disabled={!canSplitMenu}
+              className={`w-full text-left px-3.5 py-2.5 transition-colors flex items-center gap-2.5 font-medium ${!canSplitMenu ? 'opacity-50 cursor-not-allowed text-zinc-500 hover:bg-transparent hover:text-zinc-500' : 'hover:bg-amber-500/15 text-zinc-200 hover:text-amber-400 cursor-pointer'}`}
               onClick={() => {
-                if (!canSplit) return;
+                if (!canSplitMenu) return;
                 onSplitAtPlayhead();
                 setContextMenu(null);
               }}
             >
-              <Scissors className={`w-3.5 h-3.5 shrink-0 ${!canSplit ? 'text-zinc-500' : 'text-amber-500'}`} />
+              <Scissors className={`w-3.5 h-3.5 shrink-0 ${!canSplitMenu ? 'text-zinc-500' : 'text-amber-500'}`} />
               <span>Split at Playhead</span>
             </button>
 
@@ -948,7 +1005,8 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
 
             <button
               type="button"
-              className="w-full text-left px-3.5 py-2.5 hover:bg-amber-500/15 text-zinc-200 hover:text-amber-400 transition-colors flex items-center gap-2.5 font-medium cursor-pointer"
+              disabled={!canCueMenu}
+              className={`w-full text-left px-3.5 py-2.5 transition-colors flex items-center gap-2.5 font-medium ${!canCueMenu ? 'opacity-50 cursor-not-allowed text-zinc-500' : 'hover:bg-amber-500/15 text-zinc-200 hover:text-amber-400 cursor-pointer'}`}
               onClick={() => {
                 const targetClip = clips.find((c) => c.id === contextMenu.clipId);
                 if (targetClip && currentTime >= targetClip.startTime && currentTime <= targetClip.endTime) {

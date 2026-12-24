@@ -3,7 +3,7 @@
 //         ONLY=team3,duel node scenarios.cjs
 const path = require('path');
 const H = require('./harness.cjs');
-const ALL = 'chaos,chaosteam,profile,free3,match,br,duel,team3,teamleave,handoff,matchhandoff,pack,packogv,blind,daily,latejoin,kick,drop,dropdone,hostdrop,ownvideo,ttt';
+const ALL = 'chaos,chaosteam,profile,free3,match,br,duel,team3,teamleave,handoff,matchhandoff,pack,packogv,blind,daily,latejoin,kick,drop,dropdone,hostdrop,ownvideo,ttt,again,modelate,shortdrops,hostdropvote,tabclosed,twowindows,brtwice';
 const which = (process.env.ONLY || ALL).split(',');
 const results = [];
 async function scenario(name, fn) {
@@ -463,6 +463,158 @@ async function freeRound(ps, host, sceneId, roles) {
     await H.booth(host, 1);
     await Promise.all(ps.map(p => H.waitScreen(p, 'scr-playback', 60000)));
     return { info, board, ach };
+  });
+  // ── Nachgestellte Fehler aus 9.37: bleiben als Prüfung drin ──
+  const zurueck = (p) => p.waitForFunction(() => hostConn && hostConn.open && players.some(x => x.id === myId && !x.offline), null, { timeout: 60000 });
+  const kappen = (p) => p.evaluate(() => { hostConn.close(); });
+  const filmLaeuft = (p) => p.waitForFunction(() => { const v = document.getElementById('play-video'); return !v.paused && v.currentTime > 1; }, null, { timeout: 60000 });
+  const duellLaden = async (host, a, b) => {
+    await H.setMode(host, 'duell');
+    await host.waitForFunction(() => document.querySelectorAll('#duel-scene-select option').length > 1, null, { timeout: 20000 });
+    await host.selectOption('#duel-scene-select', await host.evaluate(() => String(sceneList.findIndex(s => s.id === 'ghostseven'))));
+    await host.click('#btn-duel-load-scene');
+    await host.waitForSelector('#duel-pickers', { state: 'visible', timeout: 30000 });
+    const ids = await host.evaluate(() => players.map(p => p.id));
+    await host.selectOption('#duel-player-a', ids[a]); await host.selectOption('#duel-player-b', ids[b]);
+    await host.click('#btn-duel-start');
+  };
+  // Duell/Team ab der Kabine: aufnehmen, beide Fassungen abspielen, abstimmen
+  const kampf = async (ps, host, team) => {
+    await Promise.all(ps.map(p => p.waitForFunction(() => ['scr-booth', 'scr-wait'].includes(document.querySelector('.screen.active')?.id), null, { timeout: 120000 })));
+    await Promise.all(ps.map(p => H.booth(p, 1)));
+    await Promise.all(ps.map(p => H.waitScreen(p, 'scr-playback', 90000)));
+    await host.waitForSelector('#btn-duel-play-start', { state: 'visible', timeout: 60000 });
+    await host.click('#btn-duel-play-start');
+    await Promise.all(ps.map(p => H.waitScreen(p, 'scr-duel-vote', 120000)));
+    for (const p of ps) {
+      if (!team) { await p.click('#btn-vote-a', { timeout: 3000 }).catch(() => {}); continue; }   // Duellanten dürfen nicht
+      for (const row of await p.$$('#team-vote-rows .raterow')) { const s = await row.$('.starbtn[data-n="3"]'); if (s) await s.click(); }
+      await p.click('#btn-team-vote-submit');
+    }
+    await Promise.all(ps.map(p => p.waitForFunction(() => document.getElementById('duel-result').textContent.trim().length > 0, null, { timeout: 30000 })));
+    return (await host.textContent('#duel-result')).replace(/\s+/g, ' ').trim();
+  };
+  // „Neue Runde“ mit derselben Szene: der Host konnte kein zweites Mal starten
+  await scenario('again', async (b, reg) => {
+    const { ps, host } = await H.room(b, 2); reg(ps);
+    await freeRound(ps, host, 'ghostseven', [0, 1]);
+    const erste = await H.playNormalRound(ps, host);
+    await host.click('#btn-again');
+    await Promise.all(ps.map(p => H.waitScreen(p, 'scr-lobby', 20000)));
+    for (const p of ps) await H.ready(p);
+    await H.hostStart(host);
+    return { erste, zweite: await H.playNormalRound(ps, host, { stars: [2, 4] }) };
+  });
+  // Gast kommt erst, wenn der Modus schon gewählt ist; danach eine normale Runde im selben Raum
+  await scenario('modelate', async (b, reg) => {
+    const { ps, host, code } = await H.room(b, 2); reg(ps);
+    await H.setMode(host, 'team');
+    const spaet = await H.newPlayer(b, 'Spaet'); await H.onboard(spaet, 'Spaet'); await H.joinRoom(spaet, code);
+    const alle = [...ps, spaet]; reg(alle);
+    await spaet.waitForFunction(() => match.mode === 'team' && players.length === 3, null, { timeout: 20000 });
+    await host.waitForFunction(() => [...document.querySelectorAll('#team-scene-select option')].some(o => o.value === 'ghostseven'), null, { timeout: 20000 });
+    await host.selectOption('#team-scene-select', 'ghostseven');
+    await host.click('#btn-team-start');
+    const team = await kampf(alle, host, true);
+    await host.click('#btn-duel-back'); await Promise.all(alle.map(p => H.waitScreen(p, 'scr-lobby', 20000)));
+    await duellLaden(host, 0, 2);
+    const duell = await kampf(alle, host, false);
+    await host.click('#btn-duel-back'); await Promise.all(alle.map(p => H.waitScreen(p, 'scr-lobby', 20000)));
+    await H.setMode(host, 'free');
+    await freeRound(alle, host, 'ghostseven', [0, 1, null]);
+    return { team, duell, frei: await H.playNormalRound(alle, host) };
+  });
+  // Kurze Abbrüche: der Film läuft ohne Neustart weiter, abgegebene Sterne und das Ergebnis bleiben
+  await scenario('shortdrops', async (b, reg) => {
+    const { ps, host } = await H.room(b, 3); reg(ps);
+    const [, g1, g2] = ps;
+    await freeRound(ps, host, 'ghostweight', [0, 1, 2]);
+    await Promise.all(ps.map(p => H.waitScreen(p, 'scr-booth', 60000)));
+    await Promise.all(ps.map(p => H.booth(p, 1)));
+    await Promise.all(ps.map(p => H.waitScreen(p, 'scr-playback', 90000)));
+    await H.hostStart(host, '#btn-prem-start');
+    await filmLaeuft(g1);
+    const zeit = () => g1.evaluate(() => document.getElementById('play-video').currentTime);
+    const vor = await zeit(); await kappen(g1); await zurueck(g1); await H.sleep(500); const nach = await zeit();
+    if (nach < vor) throw new Error(`Film fing von vorn an: ${vor} → ${nach}`);
+    await H.rateAll(g2, 4); await kappen(g2); await zurueck(g2);
+    await H.rateAll(g1, 5); await H.rateAll(host, 3);
+    await Promise.all(ps.map(p => p.waitForFunction(() => document.getElementById('rate-result').textContent.trim().length > 0, null, { timeout: 60000 })));
+    const stimmen = await host.evaluate(() => roundOutcome.results.map(r => r.votes));
+    if (stimmen.some(n => n !== 2)) throw new Error('Stimmen fehlen: ' + stimmen);
+    await kappen(g1); await zurueck(g1); await H.sleep(800);
+    if (!(await g1.textContent('#rate-result')).trim()) throw new Error('Ergebnis nach der Rückkehr weg');
+    return { vor, nach, stimmen };
+  });
+  // Host kurz ohne Internet, während alle abstimmen: jede Stimme zählt, auch die unter alten Adressen
+  await scenario('hostdropvote', async (b, reg) => {
+    const { ps, host } = await H.room(b, 3); reg(ps);
+    await freeRound(ps, host, 'ghostweight', [0, 1, 2]);
+    await Promise.all(ps.map(p => H.waitScreen(p, 'scr-booth', 60000)));
+    await Promise.all(ps.map(p => H.booth(p, 1)));
+    await Promise.all(ps.map(p => H.waitScreen(p, 'scr-playback', 90000)));
+    await H.hostStart(host, '#btn-prem-start');
+    await Promise.all(ps.map(p => p.waitForFunction(() => document.getElementById('rate-card').style.display !== 'none', null, { timeout: 180000 })));
+    await H.rateAll(host, 5);
+    await host.evaluate(() => {
+      const re = peer.reconnect.bind(peer); peer.reconnect = () => {};
+      window.__hostZurueck = () => { peer.reconnect = re; re(); };
+      peer.disconnect(); conns.forEach(c => { try { c.close(); } catch (e) {} });
+    });
+    await H.rateAll(ps[1], 1); await H.rateAll(ps[2], 1);
+    await H.sleep(14000);
+    if (await host.evaluate(() => ratingDone)) throw new Error('Host hat allein ausgewertet');
+    await host.evaluate(() => window.__hostZurueck());
+    await host.waitForFunction(() => ratingDone, null, { timeout: 120000 });
+    const erg = await host.evaluate(() => roundOutcome.results.map(r => ({ name: r.name, votes: r.votes, avg: r.avg })));
+    if (erg.some(r => r.votes !== 2)) throw new Error('Stimmen fehlen: ' + JSON.stringify(erg));
+    return erg;
+  });
+  // Tab zu ohne Abschied (oder Akku leer): der Host merkt es, und die Runde geht ohne die Person weiter
+  await scenario('tabclosed', async (b, reg) => {
+    const { ps, host } = await H.room(b, 3); reg(ps.slice(0, 2));
+    await freeRound(ps, host, 'ghostweight', [0, 1, 2]);
+    await Promise.all(ps.map(p => H.waitScreen(p, 'scr-booth', 60000)));
+    const t0 = Date.now(); await ps[2].close();
+    await host.waitForFunction(() => players.some(p => p.offline), null, { timeout: 60000 });
+    const gemerkt = Math.round((Date.now() - t0) / 1000);
+    await H.booth(ps[1], 1); await H.booth(host, 1);
+    await Promise.all(ps.slice(0, 2).map(p => H.waitScreen(p, 'scr-playback', 120000)));
+    return { gemerkt: gemerkt + ' s', premiere: Math.round((Date.now() - t0) / 1000) + ' s', rollen: await host.evaluate(() => [...new Set(mixItems.filter(i => !i.isOrig).map(i => i.role))].join()) };
+  });
+  // Dasselbe Spiel in zwei Fenstern desselben Browsers: beide bleiben im Raum
+  await scenario('twowindows', async (b, reg) => {
+    const { ps, host, code } = await H.room(b, 2); reg(ps);
+    const zwei = await ps[1].context().newPage(); zwei.__name = 'Fenster2'; zwei.__log = [];
+    await zwei.goto('https://synchron-studio.github.io/synchronstudio/');
+    await H.onboard(zwei, 'Fenster2'); await H.joinRoom(zwei, code);
+    const alle = [...ps, zwei]; reg(alle);
+    await H.sleep(6000);   // früher warfen sich die beiden abwechselnd raus
+    const namen = await host.evaluate(() => players.map(p => p.name + (p.offline ? ' (weg)' : '')));
+    if (namen.length !== 3 || namen.some(n => /weg/.test(n))) throw new Error('nicht alle da: ' + namen);
+    await freeRound(alle, host, 'ghostweight', [0, 1, 2]);
+    return { namen, res: await H.playNormalRound(alle, host) };
+  });
+  // Zweites Battle Royale im selben Raum: niemand ist noch vom ersten ausgeschieden
+  await scenario('brtwice', async (b, reg) => {
+    const { ps, host } = await H.room(b, 2); reg(ps);
+    await H.setMode(host, 'elimination');
+    const out = [];
+    for (let m = 1; m <= 2; m++) {
+      await H.hostStart(host, '#btn-start');
+      await Promise.all(ps.map(p => p.waitForFunction(() => scene && document.getElementById('scene-card').style.display !== 'none', null, { timeout: 60000 })));
+      out.push('dabei: ' + await host.evaluate(() => players.filter(p => !p.eliminated).length));
+      await Promise.all(ps.map(p => H.ready(p)));
+      await H.hostStart(host, '#btn-go-round');
+      await H.playNormalRound(ps, host, { stars: m === 1 ? [5, 1] : [1, 5] });
+      await host.waitForSelector('#btn-next-round', { state: 'visible', timeout: 30000 });
+      await host.click('#btn-next-round');
+      await Promise.all(ps.map(p => H.waitScreen(p, 'scr-final', 60000)));
+      out.push((await ps[1].textContent('#podium-stage')).replace(/\s+/g, ' ').trim().slice(0, 90));
+      await host.click('#btn-back-lobby');
+      await Promise.all(ps.map(p => H.waitScreen(p, 'scr-lobby', 20000)));
+    }
+    return out;
   });
   console.log('SUMMARY', results.map(r => r.name + ':' + (r.ok ? 'OK' : 'FAIL')).join(' '));
   process.exit(0);

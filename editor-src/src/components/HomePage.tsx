@@ -222,7 +222,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                 <Clock className="w-4 h-4 text-amber-400" />
                 Recent Works & Projects
               </h2>
-              <p className="text-xs text-zinc-400">All your saved dub modpacks stored safely in your browser</p>
+              <p className="text-xs text-zinc-400">Your 10 latest projects, stored in this browser. Export a draft or scene to keep more.</p>
             </div>
 
             {projectsList.length > 0 && (

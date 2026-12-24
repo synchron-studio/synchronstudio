@@ -61,9 +61,11 @@ function extract(zipFile) {
   for (const [cmd, args] of tries) {
     try { cp.execFileSync(cmd, args, { stdio: 'pipe', maxBuffer: 1 << 26 }); if (fs.readdirSync(dir).length) break; }
     catch (e) {
-      // unzip meldet z. B. bei Warnungen Exit-Code 1, entpackt aber trotzdem
-      if (fs.readdirSync(dir).length) break;
-      errs.push(`${cmd}: ${e.code === 'ENOENT' ? 'nicht installiert' : String(e.stderr || e.stdout || e.message).trim().split('\n').filter(Boolean).slice(-2).join(' / ').slice(0, 200)}`);
+      // Exit-Code 1 = nur Warnungen, alles entpackt (unzip, 7z, unrar). Alles andere heißt: Dateien fehlen oder sind kaputt →
+      // Reste weg und das nächste Werkzeug probieren, sonst käme eine halbe Szene ins Spiel
+      if (e.status === 1 && cmd !== 'unar' && fs.readdirSync(dir).length) break;
+      for (const n of fs.readdirSync(dir)) fs.rmSync(path.join(dir, n), { recursive: true, force: true });
+      errs.push(`${cmd}: ${e.code === 'ENOENT' ? 'nicht installiert' : (String(e.stderr || '').trim() || String(e.stdout || '').trim() || `Exit-Code ${e.status}`).split('\n').filter(Boolean).slice(-2).join(' / ').slice(0, 200)}`);
     }
   }
   if (!fs.readdirSync(dir).length) {
@@ -196,7 +198,7 @@ function validate(dir, opts = {}) {
   // in H.264 umwandeln, Qualität so hoch, dass man praktisch keinen Unterschied sieht (CRF 18).
   // Auch nötig, wenn die Datei für GitHub zu groß ist; dann Schritt für Schritt etwas kleiner.
   const vcodec = probeVideoCodec(videoPath);
-  if ((vcodec && vcodec !== 'h264') || videoBytes > MAX_FILE_BYTES) {
+  if ((vcodec && !isBrowserH264(videoPath)) || videoBytes > MAX_FILE_BYTES) {
     if (!has('ffmpeg')) throw new ImportError(`Das Video (${vcodec || '?'}, ${(videoBytes / 1048576).toFixed(0)} MB) müsste umgewandelt werden, aber ffmpeg fehlt.`);
     const tmpV = fs.mkdtempSync(path.join(os.tmpdir(), 'ss-vid-'));
     const outV = path.join(tmpV, 'scene.mp4');
@@ -217,9 +219,9 @@ function validate(dir, opts = {}) {
   // Alle Pfade in der Szene müssen im ZIP liegen — fehlende Original-Zeilen/Bilder werden weggelassen statt das Spiel zu brechen
   const files = new Map([[video, videoPath2]]);
   const want = (p, what, drop) => {
-    if (typeof p !== 'string' || !p.startsWith(`scenes/${id}/`)) { drop(); notes.push(`${what}: Pfad „${p}“ liegt nicht unter scenes/${id}/ — weggelassen.`); return; }
+    if (typeof p !== 'string' || p.includes('\\') || path.posix.normalize(p) !== p || !p.startsWith(`scenes/${id}/`)) { drop(); notes.push(`${what}: Pfad „${p}“ liegt nicht unter scenes/${id}/ — weggelassen.`); return; }
     const abs = path.join(dir, p);
-    if (!inside(dir, abs) || !fs.existsSync(abs)) { drop(); notes.push(`${what}: Datei „${p}“ fehlt im ZIP — weggelassen.`); return; }
+    if (!inside(dir, abs) || !fs.existsSync(abs) || !fs.lstatSync(abs).isFile() || !inside(fs.realpathSync(dir), fs.realpathSync(abs))) { drop(); notes.push(`${what}: Datei „${p}“ fehlt im ZIP — weggelassen.`); return; }
     files.set(p, abs);
   };
   const avatars = scene.avatars && typeof scene.avatars === 'object' ? scene.avatars : {};
@@ -257,7 +259,6 @@ function validate(dir, opts = {}) {
   scene.previewUrl = previewRel;
   scene.previewBytes = fs.statSync(previewSrc).size;
   scene.videoBytes = videoBytes;
-  if (!scene.difficultyOverride) scene.difficultyOverride = 'medium';
   autoTranslate(lines, notes);
   if (lines.some(l => !l.orig)) notes.push(`${lines.filter(l => !l.orig).length} Zeile(n) ohne Original-Ton — dort gibt es kein „Original anhören“.`);
   return { scene, files, notes, videoBytes };
@@ -281,7 +282,13 @@ function checkIdFree(scene) {
   const old = list.find(s => s && s.id === scene.id);
   if (old && !old.imported) throw new ImportError(`Es gibt schon eine (von Hand eingebaute) Szene mit der ID „${scene.id}“ — die wird nicht überschrieben. Bitte im Editor eine andere Szenen-ID / einen anderen Titel vergeben.`);
 }
+/** Reste vom Übersetzungsdienst raus: HTML-Zeichen wie &#x0D; und unsichtbare Zeichen. */
+const cleanText = (t) => t
+  .replace(/&#(x?)([0-9a-f]+);/gi, (m, x, n) => { try { return String.fromCodePoint(parseInt(n, x ? 16 : 10)); } catch { return ''; } })
+  .replace(/&(quot|apos|lt|gt|nbsp|amp);/g, (m, n) => ({ quot: '"', apos: "'", lt: '<', gt: '>', nbsp: ' ', amp: '&' })[n])
+  .replace(/[\u200b\ufeff]/g, '').replace(/[\u0000-\u0009\u000b-\u001f]+/g, ' ').trim();
 function upsertScene(scene) {
+  for (const l of scene.lines) for (const k of ['text', 'de']) if (typeof l[k] === 'string') l[k] = cleanText(l[k]);
   // Neue Versionsnummer für alle Dateien der Szene → Browser/CDN laden nach dem Ersetzen garantiert neu
   scene.assetsVersion = Date.now().toString(36);
   const file = path.join(ROOT, 'scenes.json');
@@ -350,7 +357,7 @@ function bumpVersion(imported) {
   const en = imported.map(x => JSON.stringify(`🎬 ${x.updated ? 'Scene updated' : 'New scene'}: ${plainTitle(x.title)}`));
   const note = `const PATCH_NOTES = [\n  { v: "${newV}", items: [\n    ${de.join(',\n    ')}\n  ], itemsEn: [\n    ${en.join(',\n    ')}\n  ]},\n`;
   if (!c.includes('const PATCH_NOTES = [\n')) throw new Error('PATCH_NOTES nicht gefunden');
-  c = c.replace('const PATCH_NOTES = [\n', note);
+  c = c.replace('const PATCH_NOTES = [\n', () => note);   // Funktion: „$&“ im Titel bleibt Text
   fs.writeFileSync(cfile, c);
   // index.html hat gemischte Zeilenenden — nur die Versionsnummern tauschen, sonst nichts anfassen
   const h = fs.readFileSync(hfile);
@@ -372,6 +379,13 @@ function isChoicerPack(dir) {
     const names = fs.readdirSync(dir).map(n => n.toLowerCase());
     return names.includes('_pack_info.ini') || (names.some(n => /^dub_video\.(ogv|mp4|webm|mov|mkv)$/.test(n)) && names.some(n => /\.(txt|ini)$/.test(n)));
   } catch { return false; }
+}
+/** Textdatei eines Packs lesen — auch mit einem alten Windows-Editor gespeicherte (UTF-16 oder ANSI), wie im Spiel */
+function readPackText(file) {
+  const b = fs.readFileSync(file);
+  if (b[0] === 0xff && b[1] === 0xfe) return b.toString('utf16le');
+  const t = b.toString('utf8');
+  return t.includes('\ufffd') ? new TextDecoder('windows-1252').decode(b) : t;
 }
 function parseIni(text) {
   const out = {};
@@ -405,7 +419,8 @@ function cleanCaption(c) {
   let t = String(c || '');
   // Manche Packs schreiben den Sprecher davor: „[Isagi] "Text"“ — der Name steht im Spiel ohnehin daneben
   // (auch kaputt zitiert: „"[Light] "Text“)
-  t = t.replace(/^\s*["“]?\s*\[[^\]]{1,60}\]\s*/, '');
+  const ohneName = t.replace(/^\s*["“]?\s*\[[^\]]{1,60}\]\s*/, '');
+  if (/[^\s"“”'.…]/.test(ohneName)) t = ohneName;               // „[Stöhnt]“ allein ist der Text, kein Name
   if ((t.match(/"/g) || []).length % 2 === 1) t = t.replace(/^\s*"/, '').replace(/"\s*$/, '');
   t = t.replace(/\(\s*VFX:[^)]*\)/gi, ' ');
   // „(Guessing (VFX …)“ → nach dem Entfernen offene Klammer schließen
@@ -440,11 +455,11 @@ function ffmpegRun(args, what) {
   try { cp.execFileSync('ffmpeg', ['-y', '-loglevel', 'error', ...args], { stdio: 'pipe', maxBuffer: 64 * 1024 * 1024 }); }
   catch (e) { throw new ImportError(`${what} konnte nicht umgewandelt werden: ${String(e.stderr || e.message).trim().split('\n').pop()}`); }
 }
-function convertChoicerPack(dir, takenIds) {
+function convertChoicerPack(dir, takenIds, forceId, fallbackTitle) {
   const all = fs.readdirSync(dir);
   const find = (re) => all.find(n => re.test(n));
-  const info = fs.existsSync(path.join(dir, '_pack_info.ini')) ? parseIni(fs.readFileSync(path.join(dir, '_pack_info.ini'), 'utf8')) : {};
-  const rawTitle = String(info.title || path.basename(dir)).replace(/[.…]+$/, '').trim().replace(/\s+-\s+/, ' — ');
+  const info = fs.existsSync(path.join(dir, '_pack_info.ini')) ? parseIni(readPackText(path.join(dir, '_pack_info.ini'))) : {};
+  const rawTitle = String(info.title || fallbackTitle || path.basename(dir)).replace(/[.…]+$/, '').trim().replace(/\s+-\s+/, ' — ');
   const videoName = find(/^dub_video\.(ogv|mp4|webm|mov|mkv)$/i);
   if (!videoName) throw new ImportError('Im Pack fehlt dub_video (.ogv/.mp4).');
   const backingName = find(/^_backing_track\.(mp3|wav|ogg|m4a|opus|flac|aac)$/i);
@@ -453,7 +468,7 @@ function convertChoicerPack(dir, takenIds) {
   const metas = [];
   for (const n of all) {
     if (!/\.(txt|ini)$/i.test(n) || /^_pack_info\.ini$/i.test(n) || /^readme/i.test(n)) continue;
-    const d = parseIni(fs.readFileSync(path.join(dir, n), 'utf8'));
+    const d = parseIni(readPackText(path.join(dir, n)));
     const ts = Array.isArray(d.dub_timestamps) ? d.dub_timestamps.map(Number).filter(Number.isFinite) : [];
     const chars = Array.isArray(d.dub_characters) ? d.dub_characters.map(String).filter(Boolean) : [];
     if (!ts.length || !chars.length) continue;
@@ -465,14 +480,24 @@ function convertChoicerPack(dir, takenIds) {
   }
   if (!metas.length) throw new ImportError('Im Pack wurden keine Zeilen gefunden (.txt/.ini mit dub_timestamps und dub_characters).');
   metas.sort((a, b) => a.t - b.t || a.base.localeCompare(b.base));
+  // Manche Packs schreiben denselben Namen mal „Chris“, mal „chris“, mal „CHRIS“ — das ist eine Rolle (so liest es auch das Spiel)
+  const spellings = new Map();
+  for (const m of metas) for (const c of m.chars) { const k = c.trim().toLowerCase(); spellings.set(k, [...(spellings.get(k) || []), c.trim()]); }
+  const nice = (list) => new Set(list).size === 1 ? list[0]
+    : list.find(v => v !== v.toUpperCase() && v !== v.toLowerCase()) || list[0].toLowerCase().replace(/(^|[\s_-])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
+  for (const m of metas) m.chars = [...new Set(m.chars.map(c => nice(spellings.get(c.trim().toLowerCase()))))];
 
   const videoSrc = path.join(dir, videoName);
   const videoDur = probeDuration(videoSrc);
   if (!videoDur) throw new ImportError('Die Länge des Videos ließ sich nicht bestimmen (Video beschädigt?).');
 
   // ID: aus dem Titel; ist sie von einer Hand-Szene belegt, eine freie Variante nehmen
-  let id = slugify(rawTitle);
-  for (let k = 2; takenIds.get(id) === 'manual'; k++) id = slugify(rawTitle, 36) + '_' + k;
+  // Gibt die ID den Titel nicht vollständig wieder (zu lang, andere Schrift), kommt eine Prüfsumme dran:
+  // „… Episode 1“ und „… Episode 2“ hätten sonst dieselbe ID, und die eine Szene ersetzte die andere
+  const full = slugify(rawTitle, 200);
+  const lossy = full.length > 40 || full === 'szene' || /[^\p{Script=Latin}\P{L}]/u.test(rawTitle);
+  let id = forceId || (lossy ? slugify(rawTitle, 33) + '_' + require('node:crypto').createHash('sha1').update(rawTitle).digest('hex').slice(0, 6) : full);
+  if (!forceId) for (let k = 2; takenIds.get(id) === 'manual'; k++) id = slugify(rawTitle, 36) + '_' + k;
 
   // Ohne _backing_track: der Videoton enthält die Originalstimmen. Dann den Videoton nehmen, ihn aber
   // genau an den Zeilen-Stellen stumm schalten — Hintergrund zwischen den Zeilen bleibt, Originalstimmen
@@ -597,14 +622,20 @@ function buildCvScene({ dir, metas, allMetas, a, b, id, rawTitle, avatarDir, vid
     : 'Im Pack fehlte _backing_track und das Video hat keinen Ton — die Szene läuft ohne Hintergrundton.');
   files.set(`scenes/${id}.mp4`, mp4);
 
-  // Figurenbilder: Bild der ersten Zeile jeder Figur, 160 px breit (bei Teilen gemeinsam genutzt)
+  // Figurenbilder: 160 × 160 px, die Mitte wie im Spiel (bei Teilen gemeinsam genutzt). Zu Beginn der ersten Zeile ist die
+  // Figur oft noch gar nicht zu sehen → das Bild der längsten Zeile nehmen, in der sie allein spricht
+  const bildFuer = (name) => [...metas, ...allMetas].filter(x => x.image && x.chars[0] === name)
+    .sort((p, q) => (p.chars.length - q.chars.length) || ((q.dur || 0) - (p.dur || 0)))[0];
   const avatars = {};
   for (const r of roles) {
-    const m = metas.find(x => x.chars[0] === r.name && x.image) || allMetas.find(x => x.chars[0] === r.name && x.image);
+    const m = bildFuer(r.name);
     if (!m) continue;
-    const rel = `scenes/${avatarDir}/${slugify(r.name, 30)}.png`;
+    // 日本, Иван … ergeben alle „szene“, und Müller/Muller dasselbe Kürzel: ohne Zusatz teilten sich diese Figuren ein Bild
+    const slug = slugify(r.name, 30);
+    const clash = slug === 'szene' || allMetas.some(x => x.chars.some(n => n !== r.name && slugify(n, 30) === slug));
+    const rel = `scenes/${avatarDir}/${slug}${clash ? '_' + require('node:crypto').createHash('sha1').update(r.name).digest('hex').slice(0, 6) : ''}.png`;
     const dst = path.join(out, `avatar_${r.id}.png`);
-    try { ffmpegRun(['-i', path.join(dir, m.image), '-vf', 'scale=160:-2', '-frames:v', '1', dst], `Bild ${m.image}`); files.set(rel, dst); avatars[r.id] = rel; }
+    try { ffmpegRun(['-i', path.join(dir, m.image), '-vf', "crop='min(iw,ih)':'min(iw,ih)',scale=160:160", '-frames:v', '1', dst], `Bild ${m.image}`); files.set(rel, dst); avatars[r.id] = rel; }
     catch { notes.push(`Bild für ${r.name} konnte nicht umgewandelt werden — Platzhalter wird angezeigt.`); }
   }
 
@@ -621,7 +652,7 @@ function buildCvScene({ dir, metas, allMetas, a, b, id, rawTitle, avatarDir, vid
       files.set(orig, dst);
     } else noAudio++;
     const t = m.t - a;
-    const next = metas[i + 1];
+    const next = metas.find((n, j) => j > i && n.t - m.t >= 0.8);   // reden zwei gleichzeitig, zählt die nächste Zeile danach
     let end = t + (m.dur || (next ? Math.min(4, next.t - m.t) : 3));
     end = Math.min(end, len);
     if (!(end > t + 0.2)) end = Math.min(len, t + 1);
@@ -740,7 +771,14 @@ function autoTranslate(lines, notes) {
 // _import/links.txt: GameBanana-Links (eine pro Zeile) → Dateien herunterladen und wie hochgeladene
 // Archive behandeln. Heruntergeladenes wird nie gespeichert (kann > 100 MB sein) — nur das Ergebnis.
 const LINKS_FILE = path.join(IMPORT_DIR, 'links.txt');
-let linksConsumed = false;
+// Nur erledigte Links kommen aus links.txt raus: Bricht der Lauf ab oder trägt inzwischen jemand neue ein, geht keiner verloren
+let openLinks = [];
+const doneLinks = new Set();
+const readLinks = () => fs.existsSync(LINKS_FILE) ? fs.readFileSync(LINKS_FILE, 'utf8').split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith('#')) : [];
+function saveOpenLinks() {
+  const rest = [...new Set([...readLinks(), ...openLinks])].filter(l => !doneLinks.has(l));
+  if (rest.length) fs.writeFileSync(LINKS_FILE, rest.join('\n') + '\n'); else fs.rmSync(LINKS_FILE, { force: true });
+}
 function curl(args) {
   // Große Teile (mehrere 100 MB) brauchen Zeit — bis zu 1 h pro Datei, bei Abbruch dort weitermachen
   return cp.execFileSync('curl', ['-fsSL', '--retry', '5', '--retry-delay', '10', '--retry-all-errors', '-C', '-', '-m', '3600', '-A', 'Mozilla/5.0 (Synchronstudio-Import)', ...args], { maxBuffer: 1 << 26 });
@@ -781,7 +819,8 @@ function expandRequests(lines, failed, summary) {
 }
 function fetchLinks(failed, summary) {
   if (!fs.existsSync(LINKS_FILE)) return [];
-  const lines = expandRequests(fs.readFileSync(LINKS_FILE, 'utf8').split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith('#')), failed, summary);
+  const inFile = readLinks();
+  const lines = expandRequests(inFile, failed, summary);
   const out = [];
   for (const raw of lines) {
     // „<link> als <szenen-id>“: die Szene im Paket ersetzt die bestehende Szene mit dieser ID
@@ -841,9 +880,10 @@ function fetchLinks(failed, summary) {
       failed.push({ name: `GameBanana ${m[1]}`, msg });
     }
   }
-  // Liste leeren — sonst würde jeder Lauf dieselben Packs nochmal holen
-  fs.rmSync(LINKS_FILE, { force: true });
-  linksConsumed = true;
+  // Was keinen Auftrag ergab (aufgelöste Anfragen, unbekannte Links), ist erledigt; alles andere bleibt stehen, bis es dran war
+  openLinks = out.map(x => x.link);
+  for (const l of inFile) if (!openLinks.includes(l)) doneLinks.add(l);
+  saveOpenLinks();
   // Kleine Mods zuerst: die sind schnell drin, das 44-Minuten-Monster kommt zuletzt
   return out.sort((x, y) => x.totalMb - y.totalMb);
 }
@@ -868,7 +908,7 @@ function commitNow(batch) {
     // Test rot → diese Szenen wieder raus, Rest bleibt unberührt
     run('git', ['reset', '-q', '--hard', 'HEAD']);
     run('git', ['clean', '-fdq', '--', 'scenes', 'previews', 'scenedata']);
-    fs.rmSync(LINKS_FILE, { force: true });
+    saveOpenLinks();
     throw new ImportError('Nach dem Einbauen schlug der Spiel-Test fehl — die Szene wurde wieder entfernt.');
   }
   const commit = () => run('git', ['-c', 'user.name=Szenen-Import', '-c', 'user.email=41898282+github-actions[bot]@users.noreply.github.com',
@@ -888,7 +928,7 @@ function commitNow(batch) {
       }
       run('git', ['fetch', '-q', 'origin', 'main']);
       run('git', ['reset', '-q', '--hard', 'origin/main']);
-      if (linksConsumed) fs.rmSync(LINKS_FILE, { force: true });
+      saveOpenLinks();
       for (const x of batch) {
         for (const r of x.rels || []) {
           const src = path.join(keep, r);
@@ -934,7 +974,7 @@ function main() {
     checkIdFree(scene);
     for (const [target, src] of files) {
       const dest = path.join(ROOT, target);
-      if (!inside(ROOT, dest)) throw new ImportError(`Ungültiger Dateipfad ${target}.`);
+      if (!inside(ROOT, dest) || !/^(scenes|previews)\//.test(path.posix.normalize(target))) throw new ImportError(`Ungültiger Dateipfad ${target}.`);
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       fs.copyFileSync(src, dest);
     }
@@ -955,8 +995,9 @@ function main() {
         try {
           if (!fs.existsSync(path.join(dir, 'scene.json')) && isChoicerPack(dir)) {
             const taken = new Map(JSON.parse(fs.readFileSync(path.join(ROOT, 'scenes.json'), 'utf8')).map(x => [x.id, x.imported ? 'imported' : 'manual']));
-            const results = convertChoicerPack(dir, taken);
+            const results = convertChoicerPack(dir, taken, opts.forceId, dir === ex.cleanup ? name.replace(ARCHIVE_RE, '') : '');
             cleanup = results[0] && results[0].cleanup;
+            for (const r of results) checkIdFree(r.scene);   // erst alle Teile prüfen, dann einbauen
             for (const r of results) install(zip, packName, r);
           } else install(zip, packName, validate(dir, opts));
         } catch (e) {
@@ -980,6 +1021,12 @@ function main() {
     if (!commitEach || !batch.length) return;
     try { versionNow = commitNow(batch); batch.forEach(x => { x.committed = true; x.version = versionNow; }); }
     catch (e) {
+      // Die Szene ist hier schon eingetragen (evtl. auch lokal gespeichert) → zurück auf den Stand von GitHub,
+      // sonst käme sie trotz „nicht eingebaut“ mit dem nächsten Speichern doch ins Spiel
+      const git = (...a) => { try { cp.execFileSync('git', a, { cwd: ROOT, stdio: 'inherit' }); } catch { /* dann bleibt der letzte bekannte Stand */ } };
+      git('rebase', '--abort'); git('fetch', '-q', 'origin', 'main'); git('reset', '-q', '--hard', 'origin/main');
+      git('clean', '-fdq', '--', 'scenes', 'previews', 'scenedata');
+      saveOpenLinks();
       for (const x of batch) { imported.splice(imported.indexOf(x), 1); failed.push({ zip: x.zip, name: x.name, msg: e.message, downloaded: true }); }
     }
   };
@@ -999,10 +1046,10 @@ function main() {
     } finally {
       if (dl) fs.rmSync(dl.dlDir, { recursive: true, force: true });
     }
+    doneLinks.add(job.link); saveOpenLinks();
     flush();
   }
   if (leftover.length) {
-    fs.writeFileSync(LINKS_FILE, leftover.join('\n') + '\n');
     summary.push(`⏳ Zeit für diesen Lauf aufgebraucht — ${leftover.length} Link(s) kommen im nächsten Lauf dran (startet automatisch).`, '');
   }
   if (imported.length) {

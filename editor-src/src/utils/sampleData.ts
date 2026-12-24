@@ -8,8 +8,10 @@ export function createAvatarSvgDataUrl(name: string, bgColor = '#3b82f6', textCo
   // fremden Dienst und lässt sich beim Export zuverlässig in PNG umrechnen.
   const clean = String(name || '?').trim();
   const parts = clean.split(/[\s_-]+/).filter(Boolean);
-  const letters = (parts.length >= 2 ? parts[0][0] + parts[1][0] : clean.slice(0, 2)).toUpperCase() || '?';
-  const safe = (v: string) => v.replace(/[<>&"']/g, '');
+  // Ganze Zeichen nehmen: ein halbiertes Emoji lässt encodeURIComponent abstürzen („URI malformed“)
+  const first = (v: string, n: number) => Array.from(v).slice(0, n).join('');
+  const letters = (parts.length >= 2 ? first(parts[0], 1) + first(parts[1], 1) : first(clean, 2)).toUpperCase() || '?';
+  const safe = (v: string) => v.replace(/[<>&"']|[\uD800-\uDFFF]/gu, '');
   const bg = /^#[0-9a-f]{3,8}$/i.test(bgColor) ? bgColor : '#3b82f6';
   const fg = /^#[0-9a-f]{3,8}$/i.test(textColor) ? textColor : '#ffffff';
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" data-ss-placeholder="1">` +

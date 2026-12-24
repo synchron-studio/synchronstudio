@@ -12,7 +12,8 @@
  * Abgeleitete Felder: lineCount, difficultyPre (gleiche Formel wie sceneDifficulty()
  * im Spiel), approxDur (Ende der letzten Zeile), videoBytes (Dateigröße) und
  * previewBytes (Größe von previews/<id>.mp4). Katalog-Markierungen (catalogChange,
- * catalogChangedAt) bleiben aus dem bisherigen Index erhalten.
+ * catalogChangedAt) bleiben aus dem bisherigen Index erhalten. scenedata-Dateien von
+ * Szenen, die es nicht mehr gibt, werden gelöscht.
  */
 'use strict';
 const fs = require('node:fs');
@@ -54,7 +55,11 @@ function buildEntry(scene, old) {
   if (old && Number.isFinite(old.approxDur) && Math.abs(old.approxDur - entry.approxDur) < 1) entry.approxDur = old.approxDur;
 
   const videoSize = sizeOf(scene.videoUrl || '');
-  entry.videoBytes = videoSize || scene.videoBytes || (old && old.videoBytes) || 0;
+  // Beim Veröffentlichen liegen die Szenen-Videos nicht auf der Platte (GitHub lädt sie nicht mit). Dann zählt
+  // die zuletzt gemessene Größe aus dem Index: Die Zahl in scenes.json stammt vom Import und veraltet, sobald
+  // jemand das Video ersetzt — die Prüfung hielt den richtigen Index sonst für veraltet und stoppte alles.
+  const gemessen = old && old.videoUrl === scene.videoUrl ? old.videoBytes : 0;
+  entry.videoBytes = videoSize || gemessen || scene.videoBytes || (old && old.videoBytes) || 0;
   const previewUrl = scene.previewUrl || (exists(`previews/${scene.id}.mp4`) ? `previews/${scene.id}.mp4` : (old && old.previewUrl));
   if (previewUrl) {
     entry.previewUrl = previewUrl;
@@ -97,6 +102,11 @@ function main() {
     if (same) continue;
     if (check) problems.push(rel);
     else fs.writeFileSync(path.join(root, rel), content);
+  }
+  for (const name of exists('scenedata') ? fs.readdirSync(path.join(root, 'scenedata')) : []) {
+    if (!name.endsWith('.json') || ids.has(name.slice(0, -5))) continue;
+    if (check) problems.push(`scenedata/${name} (scene no longer exists)`);
+    else fs.rmSync(path.join(root, 'scenedata', name));
   }
   if (check) {
     if (problems.length) {

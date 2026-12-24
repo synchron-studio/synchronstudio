@@ -34,6 +34,7 @@ export interface ChoicerVoicerExportResult {
   videoFailed: boolean;
   videoFormat: 'ogv' | 'mp4' | 'none';
   missingAudioLines: number;
+  unassignedLines: number;   // Zeilen ohne (noch vorhandene) Figur
 }
 
 function safeKey(name: string, fallback: string): string {
@@ -64,6 +65,7 @@ async function runFfmpeg(ffmpeg: FFmpeg, args: string[], abortSignal?: AbortSign
     return await ffmpeg.exec(args);
   } catch (err) {
     if (aborted || abortSignal?.aborted) throw new ExportCancelled();
+    terminateFFmpeg(ffmpeg);   // nach einem Absturz ist ihr Speicher kaputt — beim nächsten Mal frisch laden
     throw err;
   } finally {
     abortSignal?.removeEventListener('abort', onAbort);
@@ -224,7 +226,12 @@ export async function exportChoicerVoicerPack(
   // Zeilen: eindeutige Dateinamen (01_figur, 02_figur …) — doppelte Namen überschrieben sich früher
   const ordered = reindexClipsByCharacter(clips, characters);
   const usedBases = new Set<string>();
-  const zeitFenster = (c: TimelineClip) => [c.startTime, c.endTime] as const;
+  // Das Spiel startet die WAV am Dub-Zeitpunkt. Beides beginnt deshalb wie im Szenen-Export am Anfang des
+  // Clips — mit einem späteren Zeitpunkt kam die Zeile (samt Stimme) um genau diesen Abstand zu spät.
+  const zeitFenster = (c: TimelineClip) => {
+    const stamp = info.disableDubTimestamps ? c.startTime : c.dubTimestamps?.[0] ?? c.startTime;
+    return [Math.max(0, Math.min(c.startTime, stamp)), c.endTime] as const;
+  };
   const exportedClips: TimelineClip[] = [];
   const ffmpeg = await tryGetFFmpeg((s) => upd(s, 10));
   check();
@@ -248,10 +255,11 @@ export async function exportChoicerVoicerPack(
       clip.imageFilename = avatarFileOf.get(who) || 'default.png';
     }
 
-    zip.file(`${base}.ini`, generateClipIni(clip, info.disableDubTimestamps));
-
     const [from, to] = zeitFenster(clip);
-    const source = clipAudioFor(clip, from, to, { vocals: vocalsMedia, video: videoMedia });
+    zip.file(`${base}.ini`, generateClipIni(
+      { ...clip, dubTimestamps: [Number(from.toFixed(3)), ...(clip.dubTimestamps || []).slice(1)] }, info.disableDubTimestamps));
+
+    const source = await clipAudioFor(clip, from, to, { vocals: vocalsMedia, video: videoMedia });
     const wav = source ? await ensureWav(source) : null;
     if (wav) zip.file(`${base}.wav`, wav);
     else missingAudioLines++;
@@ -308,5 +316,7 @@ export async function exportChoicerVoicerPack(
     upd('Packing ZIP…', 92 + meta.percent * 0.08);
   });
   upd('Done!', 100);
-  return { archive, videoFailed, videoFormat, missingAudioLines };
+  const known = new Set(characters.map((c) => c.name));
+  const unassignedLines = clips.filter((c) => !c.dubCharacters.some((n) => known.has(n))).length;
+  return { archive, videoFailed, videoFormat, missingAudioLines, unassignedLines };
 }

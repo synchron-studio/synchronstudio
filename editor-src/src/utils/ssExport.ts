@@ -47,6 +47,7 @@ function u8ToBlob(data: Uint8Array | string, type: string): Blob {
 export function slugifySceneId(title: string, fallback = 'newscene'): string {
   const s = (title || '')
     .toLowerCase()
+    .replace(/ß/g, 'ss')
     .normalize('NFKD')
     .replace(/[^\w\s-]/g, '')
     .replace(/[\s_-]+/g, '')
@@ -116,6 +117,7 @@ async function runFfmpeg(ffmpeg: FFmpeg, args: string[], abortSignal?: AbortSign
     return await ffmpeg.exec(args);
   } catch (err) {
     if (aborted || abortSignal?.aborted) throw new ExportCancelled();
+    terminateFFmpeg(ffmpeg);   // nach einem Absturz ist ihr Speicher kaputt — beim nächsten Mal frisch laden
     throw err;
   } finally {
     abortSignal?.removeEventListener('abort', onAbort);
@@ -127,12 +129,16 @@ const SCALE_720P = "scale='trunc(min(1280,iw)/2)*2':-2";
 
 export type VideoQuality = 'compact' | 'original';
 
-/** Welcher Video-Codec steckt in der Datei? (aus der FFmpeg-Ausgabe von `-i`) */
+/** Welcher Video-Codec steckt in der Datei? (aus der FFmpeg-Ausgabe von `-i`)
+ *  „h264“ nur bei 8 Bit 4:2:0 — 10-Bit- und 4:2:2-H.264 zeigen Handys, Safari und Firefox nicht an. */
 async function probeVideoCodec(ffmpeg: FFmpeg, inName: string, abortSignal?: AbortSignal): Promise<string> {
   let codec = '';
   const onLog = ({ message }: { message: string }) => {
     const m = /Video:\s*([a-z0-9_]+)/i.exec(message);
-    if (m && !codec) codec = m[1].toLowerCase();
+    if (m && !codec) {
+      codec = m[1].toLowerCase();
+      if (codec === 'h264' && !/\byuvj?420p\b/.test(message)) codec = 'h264-special';
+    }
   };
   ffmpeg.on('log', onLog);
   try { await guard(ffmpeg.exec(['-hide_banner', '-i', inName]), abortSignal); } catch (e) { if (e instanceof ExportCancelled) throw e; /* ohne Ausgabe-Datei endet ffmpeg immer mit Fehler */ }
@@ -341,10 +347,10 @@ export async function exportSynchronstudioZip(
     check();
     const clip = sorted[i];
     const n = String(i + 1).padStart(2, '0');
-    const speaker = clip.dubCharacters.find((n) => roleIndex.has(n));
-    if (!speaker) unassignedLines++;
-    const rid = speaker ? roleIndex.get(speaker)! : 0;
-    const who = rolesSource[rid].name;
+    // Alle Sprecher der Zeile — das Spiel kann mehrere (z. B. „beide zusammen“)
+    const rids = [...new Set(clip.dubCharacters.filter((x) => roleIndex.has(x)).map((x) => roleIndex.get(x)!))];
+    if (!rids.length) { unassignedLines++; rids.push(0); }
+    const who = rids.map((r) => rolesSource[r].name).join(' & ');
     // Die Zeile beginnt da, wo der Clip beginnt — lag der Dub-Zeitpunkt später, wurde vorher der
     // Anfang der Stimme abgeschnitten (z. B. „Ta-“ von „Tanjiro“ fehlte im Original-Ton).
     const t = +Math.max(0, Math.min(clip.startTime, clip.dubTimestamps?.[0] ?? clip.startTime)).toFixed(3);
@@ -356,10 +362,12 @@ export async function exportSynchronstudioZip(
     const de = norm(clip.captionDe) || text;
 
     // Das Spiel spielt das Original ab `t` — also auch ab dort schneiden, sonst ist es versetzt
-    const source = clipAudioFor(clip, t, end, { vocals: vocalsMedia, video: videoMedia });
+    const source = await clipAudioFor(clip, t, end, { vocals: vocalsMedia, video: videoMedia });
     let orig: string | undefined;
     if (source) {
-      const mp3 = ffmpeg ? await toMonoMp3(ffmpeg, source, abortSignal) : null;
+      // Unveränderte MP3 aus einer geöffneten Szene nicht noch einmal komprimieren
+      const mp3 = source === clip.audioBlob && audioExt(source) === 'mp3' ? source
+        : ffmpeg ? await toMonoMp3(ffmpeg, source, abortSignal) : null;
       if (mp3) {
         orig = `scenes/${sceneId}/lines/${n}.mp3`;
         zip.file(orig, mp3);
@@ -371,8 +379,10 @@ export async function exportSynchronstudioZip(
       missingAudioLines++;
     }
 
-    const line: Record<string, unknown> = { t, end, chars: [rid], who, text, de };
+    const line: Record<string, unknown> = { t, end, chars: rids, who, text, de };
     if (orig) line.orig = orig;   // nie auf eine Datei zeigen, die es nicht gibt
+    if (clip.effect) line.effect = clip.effect;
+    if (clip.origGain) line.origGain = clip.origGain;
     lines.push(line);
     upd(`Line ${i + 1}/${sorted.length}…`, 15 + ((i + 1) / sorted.length) * 30);
   }
@@ -424,9 +434,9 @@ export async function exportSynchronstudioZip(
   const roles = rolesSource.map((c, i) => ({
     id: i,
     name: c.name,
-    pan: +panForIndex(i, rolesSource.length).toFixed(2),
-    effect: 'none',
-    gain: 1,
+    pan: c.pan ?? +panForIndex(i, rolesSource.length).toFixed(2),
+    effect: c.effect || 'none',
+    gain: c.gain ?? 1,
   }));
 
   const scene: Record<string, unknown> = {
@@ -435,8 +445,7 @@ export async function exportSynchronstudioZip(
     videoUrl: `scenes/${sceneId}.mp4`,
     avatars: avatarPaths,
     roles,
-    lines,
-    difficultyOverride: 'medium',
+    lines,   // Schwierigkeit rechnet das Spiel selbst aus Tempo und Zeitfenstern
   };
   if (sceneMp4) scene.videoBytes = sceneMp4.size;
   if (previewBytes) {
@@ -475,6 +484,22 @@ export async function exportSynchronstudioZip(
   );
 
   if (!packInfo.excludeDraftJson) {
+    // Bilder, die die Szene selbst nicht braucht, die beim Wieder-Öffnen der ZIP aber fehlten:
+    // Figuren ohne Zeile, Pack-Icon und Füllbild (Import-Werkzeug und Spiel übergehen diese Dateien)
+    const spare = new Map<string, string>();
+    const keep = async (name: string, source: Blob | null | undefined, max: number) => {
+      const png = source ? await toPngBlob(source, max) : null;
+      if (png) zip.file(name, png);
+      return !!png;
+    };
+    for (const c of characters) {
+      if (roleIndex.has(c.name) || (!c.avatarFile && isPlaceholderAvatar(c.avatarUrl))) continue;
+      const name = `_avatars/${spare.size + 1}.png`;
+      if (await keep(name, asBlob(c.avatarFile) || (await fetchBlob(c.avatarUrl)), AVATAR_MAX)) spare.set(c.id, name);
+    }
+    await keep('_icon.png', asBlob(packInfo.iconBlob) || (await fetchBlob(packInfo.iconUrl)), 512);
+    await keep('_pack_filler_image.png', asBlob(packInfo.fillerImageBlob) || (await fetchBlob(packInfo.fillerImageUrl)), 1280);
+    check();
     zip.file(
       '_draft_project.json',
       JSON.stringify(
@@ -483,7 +508,8 @@ export async function exportSynchronstudioZip(
           characters: characters.map((c) => ({
             ...c,
             avatarFile: undefined,
-            avatarUrl: c.avatarUrl?.startsWith('blob:') ? undefined : c.avatarUrl,
+            avatarFilename: spare.get(c.id) || c.avatarFilename,
+            avatarUrl: c.avatarUrl?.startsWith('blob:') || spare.has(c.id) ? undefined : c.avatarUrl,
           })),
           clips: sorted.map((c) => ({ ...c, audioBlob: undefined, imageUrl: noBlobUrl(c.imageUrl) })),
         },

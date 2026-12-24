@@ -5,7 +5,7 @@
    Modus B: Realtime (eigene Videos ohne Timings)
    ═══════════════════════════════════════════════════════════════ */
 
-const APP_VERSION = "9.36.3";
+const APP_VERSION = "9.37.0";
 
 // Letzte Fehler & Warnungen für „🐞 Problem melden“ mitschreiben — bleibt nur im Speicher
 // dieses Browsers, verschickt wird nichts automatisch.
@@ -72,8 +72,8 @@ const OVERSIZE_MP4 = new Set([
   "scenes/zenitsu_vs_kaigaku_the_entire_fight_afte_teil2.mp4", // 72.9 MB (automatisch importiert)
   "scenes/evangelion_gendo_s_paradise.mp4", // 28.7 MB (automatisch importiert)
   "scenes/bleach_the_defeat_of_sosuke_aizen.mp4", // 36.0 MB (automatisch importiert)
-  "scenes/chainsaw_man_reze_car_scene.mp4", // 66.1 MB (automatisch importiert)
-  "scenes/avengers_thanos_meets_dr_strange.mp4", // 82.5 MB (automatisch importiert)
+  "scenes/chainsaw_man_reze_car_scene.mp4", // 29.7 MB (automatisch importiert, neu gepackt)
+  "scenes/avengers_thanos_meets_dr_strange.mp4", // 55.4 MB (automatisch importiert, neu gepackt)
   "scenes/cyberpunk_edgerunners_2_last_scene.mp4", // 82.2 MB (automatisch importiert)
   "scenes/code_geass_episode_1_teil1.mp4", // 88.2 MB (automatisch importiert)
   "scenes/code_geass_episode_1_teil2.mp4", // 88.1 MB (automatisch importiert)
@@ -81,11 +81,11 @@ const OVERSIZE_MP4 = new Set([
   "scenes/koori_no_jouheki_the_ramparts_of_ice_epi_teil1.mp4", // 80.1 MB (automatisch importiert)
   "scenes/koori_no_jouheki_the_ramparts_of_ice_epi_teil2.mp4", // 64.8 MB (automatisch importiert)
   "scenes/koori_no_jouheki_the_ramparts_of_ice_epi_teil3.mp4", // 77.5 MB (automatisch importiert)
-  "scenes/attack_on_titan_hear_me_subjects_of_ymir.mp4", // 63.0 MB (automatisch importiert)
+  "scenes/attack_on_titan_hear_me_subjects_of_ymir.mp4", // 44.4 MB (automatisch importiert, neu gepackt)
   "scenes/attack_on_titan_declaration_of_war.mp4", // 66.8 MB (automatisch importiert)
   "scenes/a_silent_voice_amusement_park.mp4", // 76.8 MB (automatisch importiert)
-  "scenes/konosuba_please_identify_yourself_master.mp4", // 55.8 MB (automatisch importiert)
-  "scenes/kayuma.mp4", // 94.0 MB (automatisch importiert)
+  "scenes/konosuba_please_identify_yourself_master.mp4", // 39.9 MB (automatisch importiert, neu gepackt)
+  "scenes/kayuma.mp4", // 67.3 MB (automatisch importiert, neu gepackt in Full HD)
 ]);
 function useCdnAssets() {
   try { return /\.github\.io$/i.test(location.hostname); } catch { return false; }
@@ -121,6 +121,12 @@ function monogramFor(text) {
 document.addEventListener("error", ev => {
   const el = ev.target;
   if (!el || el.tagName !== "IMG" || el.dataset.monoDone) return;
+  // Erst der zweite Ladeweg (wie bei Videos und Stimmen), dann die Initialen
+  const raw = rawUrlFor(el.getAttribute("src") || "");
+  if (raw) { el.src = raw; return; }
+  // Feste Bilder der Seite (Rollenbild in der Kabine) nur ausblenden: Ersetzt fehlte das Element in der
+  // nächsten Runde und der Spieler kam nicht mehr in die Kabine
+  if (el.id) { el.style.display = "none"; return; }
   el.dataset.monoDone = "1";
   const span = document.createElement("span");
   span.className = "img-mono";
@@ -150,6 +156,13 @@ function withSceneVersion(url, sc) {
 }
 function sceneVideoSrc() {
   return videoBlobUrl || withSceneVersion(assetUrl(scene && scene.videoUrl), scene);
+}
+/** Film der Szene in einen Player legen. Direkt vom CDN nur mit crossorigin: Läuft sein Ton durch Web Audio
+ *  (iPhone-Regler, Duell-Wiedergabe), liefert der Browser sonst Stille. */
+function setSceneFilm(v) {
+  const src = sceneVideoSrc() || "";
+  if (/^blob:/i.test(src)) v.removeAttribute("crossorigin"); else v.setAttribute("crossorigin", "anonymous");
+  v.src = src;
 }
 // ╔══════════════════════════════════════════════════════════════════╗
 // ║  VERMITTLUNG (PeerJS) + TURN-RELAY                                 ║
@@ -202,6 +215,7 @@ const PEER_BROKERS = [
   { host: "1.peerjs.com", port: 443, path: "/", secure: true, label: "Cloud-1" },
 ];
 let activeBrokerIdx = 0;
+let roomBrokerIdx = 0;   // Spiel-Server, auf dem der Raum zuletzt wirklich erreichbar war
 const JOIN_MAX_TRIES = 4; // 2 Broker × (normal + Relay)
 const ROOM_SEARCH_MS = 9000; // „suche Raum“ — danach klarer Fehler / nächster Broker (nicht ewig hängen)
 const ICE_WAIT_MS = 16000;   // Datenkanal/ICE nach gefundenem Host
@@ -248,7 +262,8 @@ function makePeerConfig(forceRelay, brokerIdx) {
 // WebRTC-DataChannels vertragen grosse Nachrichten schlecht: alles ueber ~64 KB wird
 // fragmentiert und kann bei schwaecheren Verbindungen zu Stau oder Abbruch fuehren.
 // 16 KB ist der Wert, den auch Browser-Implementierungen empfehlen.
-const CHUNK_SIZE = 16 * 1024;
+// 15 KB, weil PeerJS ab 16.300 Byte (samt Verpackung) jedes Stück noch einmal in zwei Nachrichten teilt.
+const CHUNK_SIZE = 15 * 1024;
 // Rueckstau-Grenze: frueher 4 MB. So viel Puffer heisst, dass Steuer-Nachrichten
 // (Zustand, "again", Premiere-Start) MINUTEN hinter den Videodaten in der Schlange stehen
 // -- genau das fuehlt sich als "laggy" an. 256 KB haelt die Leitung reaktionsfaehig.
@@ -277,10 +292,11 @@ function applyLogicalHostLabels() {
 // weiß, WER da wieder anklopft, hat jeder Spieler einen eigenen Schlüssel, der im
 // Browser gespeichert bleibt. Nur so kann jemand seine Rolle und seine schon
 // aufgenommenen Lines behalten.
+const newKey = () => Math.random().toString(36).slice(2) + "-" + Date.now().toString(36);
 let myKey = null;
-try { myKey = localStorage.getItem("ss_key"); } catch {}
+try { myKey = sessionStorage.getItem("ss_key") || localStorage.getItem("ss_key"); } catch {}
 if (!myKey) {
-  myKey = Math.random().toString(36).slice(2) + "-" + Date.now().toString(36);
+  myKey = newKey();
   try { localStorage.setItem("ss_key", myKey); } catch {}
 }
 let raumCode = null;              // aktueller Raum, für den Wiederverbindungs-Versuch
@@ -298,9 +314,11 @@ function gnadenfristMs() {
 }
 let scene = null;
 let localVideoBuf = null, videoBlobUrl = null;
+let localVideoId = null;      // Host: Kennung des eigenen Videos. Gast: Kennung des fertig übertragenen Videos
 let fetchedVideoBlobUrl = null;   // Blob-URL vom CDN-Download (nicht Host-Upload)
 let sceneVideoLoadToken = 0;
 let sceneVideoController = null;
+let sceneVideoBusy = false;       // Download der Szene läuft gerade
 let mixLoadToken = 0;
 let sceneChoiceToken = 0;
 let pendingDuelGo = false;
@@ -330,6 +348,32 @@ let premPlayerGainNodes = new Map();         // roleIdStr -> GainNode (live)
 let premPlayerVolBound = false;
 let premPlayerVolToggleBound = false;
 
+/**
+ * Bildschirm anlassen. Gemerkt wird nur, WOFÜR er an bleiben soll; einer kümmert sich darum. Vorher forderte
+ * jeder selbst an: kam das Loslassen, bevor das Handy bestätigt hatte, blieb der Bildschirm für immer an.
+ */
+const wakeReasons = new Set();
+let wakeLock = null, wakeBusy = false;
+async function syncWakeLock() {
+  if (wakeBusy || !navigator.wakeLock || !navigator.wakeLock.request) return;
+  wakeBusy = true;
+  try {
+    while (wakeReasons.size > 0 !== !!wakeLock) {
+      if (wakeLock) { const lock = wakeLock; wakeLock = null; await lock.release(); continue; }
+      if (document.visibilityState !== "visible") break;   // im Hintergrund lehnt der Browser ab, beim Zurückkommen nochmal
+      const lock = wakeLock = await navigator.wakeLock.request("screen");
+      lock.addEventListener("release", () => { if (wakeLock === lock) wakeLock = null; });
+    }
+  } catch {} finally { wakeBusy = false; }
+}
+function keepAwake(reason, on) {
+  if (on) wakeReasons.add(reason); else wakeReasons.delete(reason);
+  syncWakeLock();
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") syncWakeLock(); });
+// iPhone/iPad erlauben das erste Mal nur kurz nach einem Fingertipp. Startet der Host, gab es keinen → beim nächsten Tippen nochmal
+document.addEventListener("click", () => { if (wakeReasons.size && !wakeLock) setTimeout(syncWakeLock, 0); });
+
 const $ = (id) => document.getElementById(id);
 let show = (id) => {
   const el = $(id); if (!el) return;
@@ -345,11 +389,19 @@ let show = (id) => {
     }
   }
 };
+const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);   // Object.hasOwn fehlt auf älteren iPhones
 const status = (id, msg, isErr) => {
   const el = $(id); if (!el) return;
   el.textContent = msg; el.style.color = isErr ? "var(--hot)" : "";
+  // Diese Zeile steckt in der Szenen-Karte. Ohne geladene Szene ist die versteckt → Fehler oben einblenden, sonst sieht sie niemand
+  if (isErr && msg && id === "lobby-status" && $("scene-card").style.display === "none" && aktuellePhase() === "scr-lobby") showToast(msg, "leave");
 };
-function onlinePlayers() { return players.filter(p => !p.offline); }
+function onlinePlayers() { return players.filter(p => !p.offline && !ohnePack(p)); }
+/** Pack-Modus: Wer das Pack (noch) nicht hat, kann Premiere und Bewertung nicht mitmachen — auf den wird nicht gewartet. */
+function ohnePack(p) { return packMode && !!packRefFp && packPeers[p.id]?.fp !== packRefFp; }
+function sendHello(wiederkehr) {
+  return sendHost({ t: "hello", wiederkehr: !!wiederkehr, name: stripHostTag(myName), avatar: myAvatar, accessory: myAccessory, key: myKey, micState: currentMicState(), showId, videoId: localVideoId, ot: outtakes.length });
+}
 function sendHost(msg) {
   if (isHost || !hostConn || !hostConn.open) return false;
   try { hostConn.send(msg); return true; } catch (e) { console.warn("sendHost:", e); return false; }
@@ -358,13 +410,30 @@ function sendHost(msg) {
 // (z. B. Host kurz offline), gingen sie sonst verloren — die Premiere hinge dann ewig.
 // Nach dem Wiederverbinden schickt nachreichen() sie nochmal (der Host ignoriert Doppelte).
 let meineAbgaben = [];
+let rundenNr = 0;   // vom Host bei jedem Start vergeben — Takes einer früheren Runde nimmt er nicht mehr an
+const naechsteNr = () => (rundenNr = Math.max(Date.now(), rundenNr + 1));
+/** Host: Aufnahme für alle starten. */
+function starteRunde(t) {
+  naechsteNr();
+  collected.clear(); collectedOuttakes.clear(); korrekturDa.clear();
+  broadcast({ t, rid: rundenNr });
+}
+const szenenKennung = () => scene ? String(scene.id || scene.title || scene.videoUrl || "") : "";
 function abgeben(msg) {
+  msg.szene = szenenKennung();   // nachgereicht zählt nur für dieselbe Szene …
+  if (rundenNr) msg.rid = rundenNr;   // … und dieselbe Runde
   meineAbgaben.push(msg);
   return sendHost(msg);
 }
+const alteAbgabe = msg => (msg.rid != null && msg.rid !== rundenNr) || !!(msg.resend && msg.szene && msg.szene !== szenenKennung());   // war länger weg: gehört zu einer früheren Runde
+/** Host: Hat dieser Spieler die Rolle, für die er eine Aufnahme schickt? Sonst überschriebe er die eines anderen. */
+const hatRolle = (pid, role) => rolesOfPlayer(players.find(p => p.id === pid)).includes(role);
+const korrekturDa = new Set();   // Host: schon übernommene Nachbesserungen (kommen nach einer Trennung doppelt)
 function nachreichen() {
   if (isHost) return;
   const ph = aktuellePhase();
+  // Nachgebesserte Lines auch noch vor dem Start der Premiere: war die Leitung beim Abschicken gerade weg, blieb der alte Take im Mix
+  if (ph === "scr-playback" && !premiereLocked) for (const m of meineAbgaben) if (m.t === "trackUpdate") sendHost(Object.assign({}, m, { resend: true }));
   if (!["scr-booth", "scr-wait", "scr-record"].includes(ph)) return;
   if (ph === "scr-booth" && myLines.length) sendProgress(true);
   else if (meineAbgaben.length) sendHost({ t: "progress", done: myLines.length, total: myLines.length });
@@ -386,6 +455,7 @@ function clearSceneCaches() {
   try { voiceTrackCache.clear(); } catch {}
   try { voiceTrackLoading.clear(); } catch {}
   try { refPeaksCache.clear(); } catch {}
+  try { takeCache.clear(); } catch {}
 }
 // 5 Ziffern — leichter tippbar als 6, deutlich sicherer als 4 (nur Freunde mit Code, kein Lobby-Browser)
 const randCode = () => String(Math.floor(10000 + Math.random() * 90000));
@@ -414,8 +484,8 @@ function waitCanPlay(v, timeoutMs = 30000, signal) {
   return StudioReliability.waitMedia(v, { timeoutMs, signal });
 }
 
-function loadFailure(statusId, retry) {
-  status(statusId, tt("Loading failed. Check your connection and try again.", "Laden fehlgeschlagen. Verbindung prüfen und erneut versuchen."), true);
+function loadFailure(statusId, retry, text) {
+  status(statusId, text || tt("Loading failed. Check your connection and try again.", "Laden fehlgeschlagen. Verbindung prüfen und erneut versuchen."), true);
   const button = document.createElement("button");
   button.type = "button";
   button.textContent = tt("↻ Retry", "↻ Erneut laden");
@@ -427,8 +497,16 @@ function loadFailure(statusId, retry) {
 // Mobile browsers may require a fresh tap after a countdown or a remote start.
 // Keep waiting for real playback; never start recording silence behind this panel.
 let pendingMediaTap = null;
-async function playMedia(v) {
-  try { return await v.play(); }
+/** Das Gerät hat den Film angehalten (Kopfhörer raus, Medientaste, Anruf) — im Kinosaal gibt es sonst keinen Weg zurück. */
+function offerPremContinue(v, alive) {
+  playMedia(v, true).catch(() => {
+    if (!alive() || !v.paused || premPaused) return;
+    stopPremPlayback(); invalidatePremCache(); exitCinemaMode();   // Durchgang beenden, sonst kam die Tafel nach „Abbrechen“ sofort wieder
+    loadFailure("play-status", () => playMix(false), tt("⏸ The film was stopped on this device.", "⏸ Der Film wurde auf diesem Gerät angehalten."));
+  });
+}
+async function playMedia(v, needTap) {
+  try { if (!needTap) return await v.play(); }
   catch (error) {
     if (error.name !== "NotAllowedError") throw error;
   }
@@ -469,6 +547,7 @@ async function playMedia(v) {
       error ? reject(error) : resolve();
     };
     request.cancel = () => finish(Object.assign(new Error("Playback cancelled"), { name: "AbortError" }));
+    request.done = () => finish();
     const watch = setInterval(() => {
       if (v.src !== source || aktuellePhase() !== phase) request.cancel();
     }, 250);
@@ -510,12 +589,19 @@ function clearSceneVideoState() {
   sceneVideoLoadToken++;
   sceneVideoController?.abort();
   sceneVideoController = null;
+  sceneVideoBusy = false;
   revokeFetchedVideo();
   if (videoBlobUrl) {
     try { if (String(videoBlobUrl).startsWith("blob:")) URL.revokeObjectURL(videoBlobUrl); } catch {}
   }
   videoBlobUrl = null;
-  localVideoBuf = null;
+  // Alten Film aus allen Playern nehmen: Sonst läuft er unter dem neuen Titel weiter und bleibt (bis zu 98 MB) im Speicher
+  for (const id of ["preview", "booth-video", "rec-video", "play-video", "outtakes-video"]) {
+    const v = $(id);
+    if (v && v.getAttribute("src")) try { v.pause(); v.removeAttribute("src"); v.load(); } catch {}
+  }
+  localVideoBuf = null; localVideoId = null;
+  rxBuf = null; rxTransferId = null;   // halb empfangenes eigenes Video loslassen
   myLoadPct = 0;
   myVideoReady = false;
   pendingGoLines = false;
@@ -552,12 +638,12 @@ function reportLoadProgress(pct, ready) {
   myVideoReady = !!ready;
   const me = players.find(p => p.id === myId);
   if (me) { me.loadPct = myLoadPct; me.videoReady = myVideoReady; }
-  renderPlayers();
-  renderBoothPlayers();
   if (isHost) {
-    broadcastState({ throttle: !ready });
+    broadcastState({ throttle: !ready });   // zeichnet selbst
     checkStartable();
   } else {
+    renderPlayers();
+    renderBoothPlayers();
     sendHost({ t: "loadProg", pct: myLoadPct, ready: myVideoReady });
   }
 }
@@ -608,6 +694,21 @@ function clearLoadReassure(key) {
   if (tip) tip.classList.remove("show");
 }
 
+/** „Nochmal“ nach einem Ladefehler: Der schon gegebene Start bleibt stehen — sonst saß man danach allein in der Lobby. */
+function retrySceneVideoLoad(src) {
+  const lines = pendingGoLines, realtime = pendingGoRealtime;
+  beginSceneVideoLoad(src);
+  pendingGoLines = lines; pendingGoRealtime = realtime;
+}
+
+/** Film ist da — was jetzt zu tun ist, hängt vom Modus ab (Rolle wählen kann man nur im freien Spiel). */
+function videoDaText() {
+  if (match.mode === "duell" || match.mode === "team") return tt("✅ Video loaded — the host starts in a moment.", "✅ Video geladen — der Host startet gleich.");
+  if (match.mode === "free") return tt("✅ Video loaded — pick a role & “I’m ready”.", "✅ Video geladen — Rolle wählen & „Bin bereit“.");
+  return players.some(p => p.id === myId && p.role != null)
+    ? tt("✅ Video loaded — press “I’m ready”.", "✅ Video geladen — jetzt „Bin bereit“ drücken.")
+    : tt("✅ Video loaded — you’re watching this round 🍿", "✅ Video geladen — diese Runde schaust du zu 🍿");
+}
 /** Szene-Video laden: Remote per Blob-Download (Fortschritt + MIME-Fix), Blob-URLs direkt. */
 function beginSceneVideoLoad(src) {
   sceneVideoController?.abort();
@@ -618,6 +719,7 @@ function beginSceneVideoLoad(src) {
   pendingGoRealtime = false;
   myLoadPct = 0;
   myVideoReady = false;
+  sceneVideoBusy = false;
   if (src !== fetchedVideoBlobUrl) revokeFetchedVideo();
   reportLoadProgress(0, false);
   clearLoadReassure("lobby");
@@ -635,15 +737,17 @@ function beginSceneVideoLoad(src) {
       if (token !== sceneVideoLoadToken) return;
       reportLoadProgress(100, true);
       setBar("download-bar", 100);
+      status("lobby-status", videoDaText());
       flushPendingStart();
     }).catch(e => {
       if (signal.aborted) return;
       reportLoadProgress(0, false);
-      loadFailure("lobby-status", () => beginSceneVideoLoad(src));
+      loadFailure("lobby-status", () => retrySceneVideoLoad(src));
     });
     return;
   }
 
+  sceneVideoBusy = true;
   setBar("download-bar", 0);
   armLoadReassure("lobby");
   status("lobby-status", tt("📥 Loading scene video … long scenes can take a bit.", "📥 Szene-Video wird geladen … bei langen Szenen kann das etwas dauern."));
@@ -654,7 +758,7 @@ function beginSceneVideoLoad(src) {
         if (token !== sceneVideoLoadToken) return;
         setBar("download-bar", pct);
         reportLoadProgress(pct, false);
-        status("lobby-status", tt("📥 Video loading … ", "📥 Video lädt … ") + pct + "%" + (pct < 100 ? tt(" — please wait", " — bitte warten") : ""));
+        status("lobby-status", tt("📥 Video loading … ", "📥 Video lädt … ") + pct + "%" + (pct >= 100 ? "" : pendingGoLines || pendingGoRealtime ? tt(" — you’ll jump in automatically", " — du springst automatisch rein") : tt(" — please wait", " — bitte warten")));
       }, signal);
       if (token !== sceneVideoLoadToken) {
         try { URL.revokeObjectURL(blobUrl); } catch {}
@@ -665,12 +769,13 @@ function beginSceneVideoLoad(src) {
       if (preview) preview.src = blobUrl;
       await waitCanPlay(preview, 30000, signal);
       if (token !== sceneVideoLoadToken) return;
+      sceneVideoBusy = false;
       myLoadPct = 100;
       myVideoReady = true;
       setBar("download-bar", 100);
       clearLoadReassure("lobby");
       reportLoadProgress(100, true);
-      status("lobby-status", tt("✅ Video loaded — pick a role & “I’m ready”.", "✅ Video geladen — Rolle wählen & „Bin bereit“."));
+      status("lobby-status", videoDaText());
       SFX.ok();
       flushPendingStart();
     } catch (e) {
@@ -681,20 +786,22 @@ function beginSceneVideoLoad(src) {
         if (preview) preview.src = src;
         await waitCanPlay(preview, 30000, signal);
         if (token !== sceneVideoLoadToken) return;
+        sceneVideoBusy = false;
         myLoadPct = 100;
         myVideoReady = true;
         setBar("download-bar", 100);
         clearLoadReassure("lobby");
         reportLoadProgress(100, true);
-        status("lobby-status", tt("✅ Video ready — pick a role & “I’m ready”.", "✅ Video bereit — Rolle wählen & „Bin bereit“."));
+        status("lobby-status", videoDaText());
         flushPendingStart();
       } catch (e2) {
         if (token !== sceneVideoLoadToken) return;
         console.warn("Video-Fallback auch fehlgeschlagen:", e2);
+        sceneVideoBusy = false;
         myVideoReady = false;
         clearLoadReassure("lobby");
         reportLoadProgress(myLoadPct, false);
-        loadFailure("lobby-status", () => beginSceneVideoLoad(src));
+        loadFailure("lobby-status", () => retrySceneVideoLoad(src));
         SFX.err();
       }
     }
@@ -722,9 +829,53 @@ document.addEventListener("visibilitychange", () => {
   }, { capture: true, passive: true });
 });
 
+// iPhone/iPad ignorieren „volume“ bei Videos und Songs: Musik- und Kabinen-Regler wirkten dort nicht, alles
+// lief auf voller Lautstärke. Dort geht der Ton deshalb durch den AudioContext und wird dort geregelt.
+// Safari zeigt den neuen Wert erst an und nimmt ihn einen Moment später zurück — deshalb danach nochmal nachsehen.
+let VOLUME_FIXED = /iPhone|iPod/.test(navigator.userAgent);
+try {
+  const probe = new Audio(); probe.volume = 0.5;
+  if (probe.volume !== 0.5) VOLUME_FIXED = true;
+  // erst nach dem Laden der Seite messen: Solange sie noch arbeitet, wäre die Uhr sonst schon abgelaufen, bevor Safari den Wert zurücksetzt
+  setTimeout(() => setTimeout(() => { const fest = probe.volume !== 0.5; if (fest !== VOLUME_FIXED) { VOLUME_FIXED = fest; applyMusicVol(); } }, 300), 0);
+} catch {}
+const volumeNodes = new WeakMap();
+function setVolume(el, vol) {
+  try { el.volume = vol; } catch {}
+  if (!VOLUME_FIXED) return;
+  try {
+    let g = volumeNodes.get(el);
+    if (!g) {
+      const ctx = getCtx();
+      g = ctx.createGain();
+      elementSource(ctx, el).connect(g); g.connect(ctx.destination);
+      volumeNodes.set(el, g);
+    }
+    g.gain.value = vol;
+  } catch (e) { console.warn("Lautstärke:", e); }
+}
+// Safari erlaubt Ton je Video erst nach einem Fingertipp. Startet der Host die Premiere, tippt der Gast aber gerade
+// nicht. Beim allerersten Tippen einmal load() auf den noch leeren Playern schaltet sie für später frei.
+document.addEventListener("click", () => {
+  for (const id of ["preview", "booth-video", "rec-video", "play-video", "outtakes-video", "outtakes-transition"]) {
+    const v = $(id);
+    if (v && !v.getAttribute("src")) { try { v.load(); } catch {} }
+  }
+}, { once: true, capture: true });
+
 // Datei speichern — am PC immer echter Download in den Downloads-Ordner.
 // Teilen-Menü nur auf iPhone/iPad, weil dort der normale Download oft gar nicht geht.
-async function saveBlob(blob, dateiname) {
+function askSaveTap() {
+  return new Promise(res => {
+    const p = document.createElement("div");
+    p.className = "media-tap-overlay"; p.setAttribute("role", "dialog"); p.setAttribute("aria-modal", "true");
+    p.innerHTML = `<div class="card"><p>${tt("Your file is ready.", "Deine Datei ist fertig.")}</p><button type="button">${tt("💾 Save now", "💾 Jetzt speichern")}</button><button type="button">${tt("Cancel", "Abbrechen")}</button></div>`;
+    const [ja, nein] = p.querySelectorAll("button"), zu = ok => { p.remove(); res(ok); };
+    ja.onclick = () => zu(true); nein.onclick = () => zu(false);
+    document.body.append(p); ja.focus();
+  });
+}
+async function saveBlob(blob, dateiname, neuerTipp) {
   const ios = /iPad|iPhone|iPod/.test(navigator.userAgent)
     || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   if (ios) {
@@ -737,7 +888,10 @@ async function saveBlob(blob, dateiname) {
         }
       }
     } catch (e) {
-      if (e && e.name === "AbortError") return "abort";
+      if (e && (e.name === "AbortError" || e.name === "InvalidStateError")) return "abort";   // InvalidState: Teilen-Menü ist schon offen (Doppeltipp)
+      // Safari öffnet das Teilen-Menü nur bis 5 s nach einem Tippen. Nach langem Rechnen einmal um einen neuen Tipp bitten —
+      // sonst landet die Datei unbemerkt in „Dateien“ statt in „Fotos“
+      if (e && e.name === "NotAllowedError" && !neuerTipp) return (await askSaveTap()) ? saveBlob(blob, dateiname, true) : "abort";
     }
   }
   const url = URL.createObjectURL(blob);
@@ -753,6 +907,7 @@ async function saveBlob(blob, dateiname) {
 // ═════════════════════════════════════════════════════════════
 const SFX = (() => {
   function tone(f, dur = 0.08, type = "square", vol = 0.1, when = 0, slide = 0) {
+    if (premPaused && ctxAsleep()) return;   // „Pause für alle“ hält den Ton an — die Töne stauten sich und kamen beim Weiterlaufen alle auf einmal
     try {
       const a = getCtx(), o = a.createOscillator(), g = a.createGain();
       const t = a.currentTime + when;
@@ -767,18 +922,49 @@ const SFX = (() => {
   // Echte Samples aus /sfx — überlappen erlaubt (jedes Mal neues Audio)
   const active = new Set();
   function sample(file, vol = 0.55) {
+    if (VOLUME_FIXED) return ctxSample(file, vol);
     try {
       const a = new Audio("sfx/" + file);
       a.volume = Math.max(0, Math.min(1, vol));
       active.add(a);
       a.addEventListener("ended", () => active.delete(a), { once: true });
       const p = a.play();
-      if (p && p.catch) p.catch(() => { active.delete(a); });
+      // Safari am Mac spielt ein neues <audio> nur direkt nach einem Klick — der Applaus beim Finale kam nie
+      if (p && p.catch) p.catch(e => { active.delete(a); if (e && e.name === "NotAllowedError") a.instead = ctxSample(file, vol); });
       return a;
     } catch { return null; }
   }
+  // Dasselbe über den AudioContext: lässt sich auch auf dem iPhone leiser stellen und braucht keinen Fingertipp
+  const decoded = new Map();
+  function ctxSample(file, vol) {
+    let src = null, gain = null;
+    const s = {
+      paused: false,
+      get volume() { return vol; },
+      set volume(v) { vol = v; if (gain) gain.gain.value = v; },
+      pause() { s.paused = true; try { if (src) src.stop(); } catch {} },
+    };
+    if (!decoded.has(file)) {
+      const job = fetch("sfx/" + file)
+        .then(r => r.ok ? r.arrayBuffer() : Promise.reject(new Error("HTTP " + r.status)))
+        .then(ab => getCtx().decodeAudioData(ab));
+      decoded.set(file, job);
+      job.catch(e => { decoded.delete(file); console.warn("Sound:", file, e); });
+    }
+    decoded.get(file).then(buf => {
+      const ctx = getCtx();
+      if (s.paused || ctx.state !== "running") { s.paused = true; return; }   // Ton noch gesperrt oder angehalten: weglassen statt später nachholen
+      src = ctx.createBufferSource(); gain = ctx.createGain();
+      src.buffer = buf; gain.gain.value = vol;
+      src.connect(gain); gain.connect(ctx.destination);
+      src.onended = () => { s.paused = true; };
+      src.start();
+    }).catch(() => { s.paused = true; });
+    return s;
+  }
   function fadeStop(a, ms = 800) {
-    if (!a) return;
+    if (a && a.instead) a = a.instead;
+    if (!a || a.paused) return;
     const steps = 8, step = ms / steps, start = a.volume;
     let i = 0;
     const iv = setInterval(() => {
@@ -863,13 +1049,48 @@ document.body.insertAdjacentHTML("beforeend",
      <div style="max-width:520px;width:100%;max-height:80vh;overflow-y:auto;background:#14141b;border:1px solid var(--line);border-radius:16px;padding:22px">
        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
          <h2 style="margin:0">📋 Patch Notes</h2>
-         <span style="display:flex;gap:8px"><button type="button" class="ghost bug-open" style="padding:4px 12px">🐞 ${tt("Report a problem", "Problem melden")}</button><button id="patchnotes-close" class="ghost" style="padding:4px 12px">✕</button></span>
+         <span style="display:flex;gap:8px"><button type="button" class="ghost bug-open" style="padding:4px 12px" data-i18n="bug.open">${t("bug.open")}</button><button id="patchnotes-close" class="ghost" style="padding:4px 12px">✕</button></span>
        </div>
        <div id="patchnotes-body" style="display:flex;flex-direction:column;gap:16px;font-size:.9rem;line-height:1.5"></div>
      </div>
    </div>`);
 
 const PATCH_NOTES = [
+  { v: "9.37.0", items: [
+    "🧹 Großputz: Das ganze Spiel Stück für Stück durchgeprüft und mehrere hundert Fehler behoben — auf Handy, Tablet und PC",
+    "🔁 „Neue Runde (gleiche Szene)“ lässt sich wieder starten, und ein zweites Match oder Battle Royale im selben Raum fängt sauber von vorne an",
+    "🔌 Handy gesperrt, WLAN kurz weg, Seite neu geladen oder später dazugekommen: Du landest wieder da, wo die anderen sind — mit deinen Aufnahmen, Sternen und dem Film",
+    "🥊 Duell und Team-Battle bleiben nicht mehr hängen, wenn jemand geht, nicht abstimmt oder die Host-Rolle wechselt",
+    "🎙 Aufnahme: abgeschnittene Satzenden, Knackser und stumme Takes behoben, und der Rauschfilter verschluckt leise Stimmen nicht mehr",
+    "🎛 Effekte: Monster, Titan, Helium und Co. bleiben lippensynchron, der Stärke-Regler wirkt wirklich von 0 bis 100 %, und die Vorschau klingt wie später die Premiere",
+    "🍿 Premiere: Alle starten gemeinsam, Pause gilt für alle, und Video oder Ton speichern klappt zuverlässiger",
+    "⭐ Bewertung und Podest: Es gehen keine Sterne mehr verloren, bei Gleichstand teilt man sich den Platz, und lange Namen passen aufs Treppchen",
+    "😂 Outtakes: Bild und Stimme passen zusammen, Schließen stoppt wirklich alles, und im Querformat erreicht man wieder alle Knöpfe",
+    "🖼 Rund 290 falsche, schwarze oder abgeschnittene Figurenbilder ersetzt oder ergänzt — die Suche bei den Profilbildern findet mehr und ist schneller",
+    "📱 iPhone, iPad und Android: Lautstärke-Regler wirken, Runterwischen lädt nicht mehr mitten im Spiel die Seite neu, „Zurück“ fragt erst nach, und in der Kabine verdeckt kein Knopf mehr einen anderen",
+    "⚡ Schneller: Beim ersten Besuch wird nur noch halb so viel geladen, einige der größten Szenen-Videos sind kleiner, und Lobby, Kabine und Bildauswahl laufen flüssiger — das merkt man vor allem am Handy",
+    "📝 Über 700 Texte und Übersetzungen überarbeitet und rund 200 Zeilen-Zeiten korrigiert",
+    "📦 Eigene Packs: Dasselbe Pack nochmal ablegen, Umlaute in Dateinamen oder ein Spieler ohne Pack blockieren den Raum nicht mehr",
+    "🕹 Warteraum-Spiele: faire Ergebnisse bei Reaktion, Tippen und Klicken, Plätze werden wieder frei, und Malen bremst das Spiel nicht mehr aus",
+    "✂️ Szenen-Editor: Auch große Szenen lassen sich komplett exportieren, gespeicherte Projekte verschwinden nicht mehr, und auf dem Tablet öffnet langes Drücken das Zeilen-Menü"
+  ], itemsEn: [
+    "🧹 Big clean-up: the whole game checked piece by piece and several hundred bugs fixed — on phone, tablet and PC",
+    "🔁 “New round (same scene)” can be started again, and a second match or Battle Royale in the same room starts from scratch",
+    "🔌 Phone locked, Wi-Fi gone for a moment, page reloaded or joined late: you end up where the others are — with your takes, your stars and the film",
+    "🥊 Duel and team battle no longer get stuck when somebody leaves, does not vote or the host role changes hands",
+    "🎙 Recording: cut-off endings, clicks and silent takes fixed, and the noise gate no longer swallows quiet voices",
+    "🎛 Effects: monster, titan, helium and friends stay in lip sync, the strength slider really works from 0 to 100 %, and the preview sounds like the premiere",
+    "🍿 Premiere: everybody starts together, pause counts for all, and saving the video or the sound is more reliable",
+    "⭐ Rating and podium: no more lost stars, a tie shares the place, and long names fit on the podium",
+    "😂 Outtakes: picture and voice match, closing really stops everything, and all buttons can be reached again in landscape",
+    "🖼 About 290 wrong, black or cut-off character pictures replaced or added — the profile picture search finds more and is faster",
+    "📱 iPhone, iPad and Android: volume sliders work, pulling down no longer reloads the page in the middle of a game, “Back” asks first, and no button covers another one in the booth",
+    "⚡ Faster: the first visit downloads only half as much, some of the biggest scene videos are smaller, and lobby, booth and picture list run smoother — most of all on phones",
+    "📝 More than 700 texts and translations revised and about 200 line timings corrected",
+    "📦 Custom packs: dropping the same pack again, umlauts in file names or a player without the pack no longer block the room",
+    "🕹 Waiting room games: fair results in reaction, typing and clicking, seats become free again, and drawing no longer slows the game down",
+    "✂️ Scene editor: big scenes can be exported completely, saved projects no longer disappear, and on a tablet a long press opens the line menu"
+  ]},
   { v: "9.36.3", items: [
     "🎬 Die beiden neuen KonoSuba-Szenen: passende Charakterbilder und bessere Übersetzungen"
   ], itemsEn: [
@@ -1143,14 +1364,14 @@ const PATCH_NOTES = [
     "🔧 Zeilen, die sich zeitlich überschnitten, enthielten das Ende einer anderen Stimme — behoben",
     "🛠 Editor: „Cancel Export“ stoppt jetzt immer sofort (vorher hing es manchmal und lud trotzdem herunter)",
     "🛠 Editor: Warnung, wenn Zeilen an ihrer Stelle in der Vocals-Spur fast still sind",
-    "📦 Szenen-Import: Google-Drive-Links, „als <id>“ ersetzt eine Szene, HEVC-Videos werden automatisch (fast verlustfrei) umgewandelt",
+    "📦 Szenen-Import: Google-Drive-Links, „als &lt;id&gt;“ ersetzt eine Szene, HEVC-Videos werden automatisch (fast verlustfrei) umgewandelt",
     "⚡ Ersetzte Szenen sind sofort aktuell (CDN-Zwischenspeicher wird automatisch geleert)"
   ], itemsEn: [
     "🎙 Hashira Training now with German voices (new version by Elias, Full HD) — original lines re-cut from the voice track, English subtitles matching the German version",
     "🔧 Lines that overlapped in time contained the tail of another voice — fixed",
     "🛠 Editor: “Cancel Export” now always stops right away (it sometimes hung and still downloaded)",
     "🛠 Editor: warning when lines are almost silent at their position in the vocals track",
-    "📦 Scene import: Google Drive links, “als <id>” replaces a scene, HEVC videos are converted automatically (near-lossless)",
+    "📦 Scene import: Google Drive links, “als &lt;id&gt;” replaces a scene, HEVC videos are converted automatically (near-lossless)",
     "⚡ Replaced scenes are up to date immediately (CDN cache is cleared automatically)"
   ]},
   { v: "9.27.1", items: [
@@ -1376,7 +1597,7 @@ const PATCH_NOTES = [
     "📂 Import: Choicer-Voicer-Packs und fertige Szenen-Exporte lassen sich wieder öffnen (vorher „nicht kompatibel“)",
     "💾 „Weiterbearbeiten“ nach dem Neuladen öffnete ein leeres Projekt und überschrieb das gespeicherte — behoben; Speichern läuft verzögert, Timeline ruckelt beim Ziehen nicht mehr",
     "〰 Wellenform verschwand bei langen Videos oder starkem Zoom — behoben; Auto-Split erkennt Sprechpausen deutlich zuverlässiger",
-    "📦 Lokale Packs im Spiel lesen jetzt auch .ini-Zeilendateien und <name>_avatar-Bilder; Anführungszeichen in Untertiteln bleiben erhalten"
+    "📦 Lokale Packs im Spiel lesen jetzt auch .ini-Zeilendateien und &lt;name&gt;_avatar-Bilder; Anführungszeichen in Untertiteln bleiben erhalten"
   ], itemsEn: [
     "🛠 Scene editor: export failed after reloading the page (saved image files were broken) — fixed, projects can always be exported again",
     "🎬 Export cut the video short when the backing track was shorter — the full video length is now kept; “Cancel” really stops video encoding",
@@ -1385,7 +1606,7 @@ const PATCH_NOTES = [
     "📂 Import: Choicer Voicer packs and finished scene exports can be opened again (previously “not compatible”)",
     "💾 “Continue editing” after a reload opened an empty project and overwrote the saved one — fixed; saving is debounced, dragging on the timeline no longer stutters",
     "〰 Waveform disappeared on long videos or strong zoom — fixed; auto-split detects speech pauses much more reliably",
-    "📦 Local packs in the game now also read .ini line files and <name>_avatar pictures; quotation marks in captions are kept"
+    "📦 Local packs in the game now also read .ini line files and &lt;name&gt;_avatar pictures; quotation marks in captions are kept"
   ]},
   { v: "9.21.0", items: [
     "⚡ Schneller auf dem Handy: Filmkorn-Ebene 16× kleiner, Pegelanzeigen und Spielerliste zeichnen nur noch neu, wenn sich wirklich etwas ändert",
@@ -2150,14 +2371,14 @@ const PATCH_NOTES = [
   { v: "4.8–4.9", items: ["🌊 Dual-Waveform in der Booth: Original (lila) + eigene Stimme (blau) live überlagert", "🏆 Finale als echtes Podium (1./2./3. Platz) statt einfacher Liste", "⭐ Bewertungs-Screen optisch aufgewertet"] },
   { v: "4.7", items: ["✂️ Frame-genaues Timing im Editor, Wellenform-Vorschau beim Line-Setzen", "🔁 Einzelne Lines nachträglich neu einsprechen (Redo), ohne die ganze Szene zu wiederholen"] }
 ];
-$("patchnotes-btn").onclick = () => {
+function renderPatchNotes() {
   $("patchnotes-body").innerHTML = PATCH_NOTES.map(g => `
     <div>
       <div style="font-family:var(--font-display);color:var(--amber);margin-bottom:6px">v${g.v}</div>
       <ul style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px">${(getLang() === "en" && g.itemsEn ? g.itemsEn : g.items).map(i => `<li>${i}</li>`).join("")}</ul>
     </div>`).join("");
-  $("patchnotes-overlay").style.display = "flex";
-};
+}
+$("patchnotes-btn").onclick = () => { renderPatchNotes(); $("patchnotes-overlay").style.display = "flex"; };
 $("patchnotes-close").onclick = () => $("patchnotes-overlay").style.display = "none";
 $("patchnotes-overlay").onclick = e => { if (e.target.id === "patchnotes-overlay") $("patchnotes-overlay").style.display = "none"; };
 
@@ -2785,6 +3006,88 @@ const AVATAR_CHARS = [
   { img: "scenes/konosuba_please_identify_yourself_master/creator.png", label: "Creator · KonoSuba — Please Identify Yourself, Master" },
   { img: "scenes/kayuma/kazuma.png", label: "Kazuma · KonoSuba — Stall & Riesenkröten (Deutsch)" },
   { img: "scenes/kayuma/aqua.png", label: "Aqua · KonoSuba — Stall & Riesenkröten (Deutsch)" },
+  { img: "scenes/spongebob/phone.png", label: "Anrufer (Telefon) · Spongebob — Is this the Krusty Krab?" },
+  { img: "scenes/bigsmoke/cashier.png", label: "Cashier (Sprechanlage) · GTA — Big Smoke's Order" },
+  { img: "scenes/bigsmoke/rider.png", label: "Rider · GTA — Big Smoke's Order" },
+  { img: "scenes/familyguy/brian.png", label: "Brian · Family Guy — Peter Does Crack" },
+  { img: "scenes/familyguy/peter.png", label: "Peter · Family Guy — Peter Does Crack" },
+  { img: "scenes/oppenheimer/oppenheimer.png", label: "Oppenheimer · Oppenheimer — Final Conversation (Oppenheimer & Einstein)" },
+  { img: "scenes/oppenheimer/einstein.png", label: "Einstein · Oppenheimer — Final Conversation (Oppenheimer & Einstein)" },
+  { img: "scenes/tojigojo/curse.png", label: "Curse · Jujutsu Kaisen — Toji vs Gojo" },
+  { img: "scenes/notmywallet/bob.png", label: "Spongebob · Spongebob — It's Not My Wallet" },
+  { img: "scenes/notmywallet/pat.png", label: "Patrick · Spongebob — It's Not My Wallet" },
+  { img: "scenes/ablaze/akaza.png", label: "Akaza · Demon Slayer — Set Your Heart Ablaze" },
+  { img: "scenes/meinpack_announcer.png", label: "Announcer · Blue Lock — Sae vs Rin Final Matchup" },
+  { img: "scenes/meinpack_shidou.png", label: "Shidou · Blue Lock — Sae vs Rin Final Matchup" },
+  { img: "scenes/meinpack_niko.png", label: "Niko · Blue Lock — Sae vs Rin Final Matchup" },
+  { img: "scenes/meinpack_otoya.png", label: "Otoya · Blue Lock — Sae vs Rin Final Matchup" },
+  { img: "scenes/meinpack_chigiri.png", label: "Chigiri · Blue Lock — Sae vs Rin Final Matchup" },
+  { img: "scenes/meinpack_isagi.png", label: "Isagi · Blue Lock — Sae vs Rin Final Matchup" },
+  { img: "scenes/meinpack_barou.png", label: "Barou · Blue Lock — Sae vs Rin Final Matchup" },
+  { img: "scenes/meinpack_nagi.png", label: "Nagi · Blue Lock — Sae vs Rin Final Matchup" },
+  { img: "scenes/entdistrict/daki.png", label: "Daki · Demon Slayer — Entertainment District Finale" },
+  { img: "scenes/entdistrict/gyutaro.png", label: "Gyutaro · Demon Slayer — Entertainment District Finale" },
+  { img: "scenes/entdistrict/inosuke.png", label: "Inosuke · Demon Slayer — Entertainment District Finale" },
+  { img: "scenes/entdistrict/tanjiro.png", label: "Tanjiro · Demon Slayer — Entertainment District Finale" },
+  { img: "scenes/entdistrict/tengen.png", label: "Tengen · Demon Slayer — Entertainment District Finale" },
+  { img: "scenes/entdistrict/zenitsu.png", label: "Zenitsu · Demon Slayer — Entertainment District Finale" },
+  { img: "scenes/mayonnaise/patrick.png", label: "Patrick · SpongeBob — Ist Mayonnaise ein Instrument?" },
+  { img: "scenes/mayonnaise/spongebob.png", label: "SpongeBob · SpongeBob — Ist Mayonnaise ein Instrument?" },
+  { img: "scenes/whatstype/takada.png", label: "Takada · Jujutsu Kaisen — Was ist dein Typ, Itadori?" },
+  { img: "scenes/hsgirls/tomo.png", label: "Tomo · Azumanga Daioh — Cause I like high school girls" },
+  { img: "scenes/hsgirls/mrkimura.png", label: "Mr Kimura · Azumanga Daioh — Cause I like high school girls" },
+  { img: "scenes/lmisalight/light.png", label: "Light · Death Note — L, Misa and Light" },
+  { img: "scenes/lmisalight/l.png", label: "L · Death Note — L, Misa and Light" },
+  { img: "scenes/irobot_canyou/will_smith.png", label: "Will Smith · I, Robot — Can You?" },
+  { img: "scenes/irobot_canyou/sonny_roboter.png", label: "Sonny (Roboter) · I, Robot — Can You?" },
+  { img: "scenes/backrooms/clark.png", label: "Clark · Backrooms — Clark & Dr. Mary Kline" },
+  { img: "scenes/backrooms/dr_mary_kline.png", label: "Dr. Mary Kline · Backrooms — Clark & Dr. Mary Kline" },
+  { img: "scenes/obsession/bear.png", label: "Bear · Obsession — Bear und Fettsack" },
+  { img: "scenes/obsession/fettsack.png", label: "Fettsack · Obsession — Bear und Fettsack" },
+  { img: "scenes/spongebobkasse/randomassfisch.png", label: "RandomAssFisch · Spongebob Kasse — Thaddäus & Mr. Krabs" },
+  { img: "scenes/spongebobkasse/thaddaeus.png", label: "Thaddäus · Spongebob Kasse — Thaddäus & Mr. Krabs" },
+  { img: "scenes/spongebobkasse/mr_krabs.png", label: "Mr. Krabs · Spongebob Kasse — Thaddäus & Mr. Krabs" },
+  { img: "scenes/szenenf_rsynchrongame_12/verkaeufer.png", label: "Verkäufer · Transformers — Szene Auto Verkauf" },
+  { img: "scenes/szenenf_rsynchrongame_12/vater.png", label: "Vater · Transformers — Szene Auto Verkauf" },
+  { img: "scenes/szenenf_rsynchrongame_12/sohn.png", label: "Sohn · Transformers — Szene Auto Verkauf" },
+  { img: "scenes/deathnote/l.png", label: "L · Death Note — Light, L & Misa" },
+  { img: "scenes/deathnote/misa.png", label: "Misa · Death Note — Light, L & Misa" },
+  { img: "scenes/deathnote/light.png", label: "Light · Death Note — Light, L & Misa" },
+  { img: "scenes/scarymovieszene/ghostface.png", label: "GhostFace · Scary Movie — Ghostface, Shorty, Greg und Dookie" },
+  { img: "scenes/scarymovieszene/shorty.png", label: "Shorty · Scary Movie — Ghostface, Shorty, Greg und Dookie" },
+  { img: "scenes/scarymovieszene/greg.png", label: "Greg · Scary Movie — Ghostface, Shorty, Greg und Dookie" },
+  { img: "scenes/scarymovieszene/dookie.png", label: "Dookie · Scary Movie — Ghostface, Shorty, Greg und Dookie" },
+  { img: "scenes/ahauntedhousecompressed/malcolm.png", label: "Malcolm · A Haunted House — Kisha und Malcolm" },
+  { img: "scenes/ahauntedhousecompressed/kisha.png", label: "Kisha · A Haunted House — Kisha und Malcolm" },
+  { img: "scenes/ahauntedhousecompressed/geist.png", label: "Geist · A Haunted House — Kisha und Malcolm" },
+  { img: "scenes/hiphophoodszene/ray.png", label: "Ray · Hip Hop Hood — Haben wir ein Problem?" },
+  { img: "scenes/hiphophoodszene/toothpick.png", label: "ToothPick · Hip Hop Hood — Haben wir ein Problem?" },
+  { img: "scenes/hiphophoodszene/loc_dog.png", label: "Loc Dog · Hip Hop Hood — Haben wir ein Problem?" },
+  { img: "scenes/superbadmclovin/mc_lovin.png", label: "Mc Lovin · Superbad — McLovin, Evan und Seth" },
+  { img: "scenes/superbadmclovin/evan.png", label: "Evan · Superbad — McLovin, Evan und Seth" },
+  { img: "scenes/superbadmclovin/seth.png", label: "Seth · Superbad — McLovin, Evan und Seth" },
+  { img: "scenes/dexterdoakesamhafen/dexter.png", label: "Dexter · Dexter — Doakes Konfrontation" },
+  { img: "scenes/dexterdoakesamhafen/doakes.png", label: "Doakes · Dexter — Doakes Konfrontation" },
+  { img: "scenes/meinpack_reo.png", label: "Reo · Blue Lock — Sae vs Rin Final Matchup" },
+  { img: "scenes/meinpack_nanase.png", label: "Nanase · Blue Lock — Sae vs Rin Final Matchup" },
+  { img: "scenes/meinpack_raichi.png", label: "Raichi · Blue Lock — Sae vs Rin Final Matchup" },
+  { img: "scenes/meinpack_karasu.png", label: "Karasu · Blue Lock — Sae vs Rin Final Matchup" },
+  { img: "scenes/saevsrin/rin.png", label: "Rin · Blue Lock — Sae vs Rin Final Matchup" },
+  { img: "scenes/saevsrin/sae.png", label: "Sae · Blue Lock — Sae vs Rin Final Matchup" },
+  { img: "scenes/saevsrin/young_sae.png", label: "Young Sae · Blue Lock — Sae vs Rin Final Matchup" },
+  { img: "scenes/saevsrin/kid.png", label: "Kid · Blue Lock — Sae vs Rin Final Matchup" },
+  { img: "scenes/akaza_backstory/akaza_hakuji.png", label: "Akaza/Hakuji · Demon Slayer — Hakuji x Koyuki" },
+  { img: "scenes/akaza_backstory/tanjiro.png", label: "Tanjiro · Demon Slayer — Hakuji x Koyuki" },
+  { img: "scenes/akaza_backstory/giyu.png", label: "Giyu · Demon Slayer — Hakuji x Koyuki" },
+  { img: "scenes/akaza_backstory/koyuki.png", label: "Koyuki · Demon Slayer — Hakuji x Koyuki" },
+  { img: "scenes/akaza_backstory/muzan.png", label: "Muzan · Demon Slayer — Hakuji x Koyuki" },
+  { img: "scenes/akaza_backstory/hakuji_s_vater.png", label: "Hakuji's Vater · Demon Slayer — Hakuji x Koyuki" },
+  { img: "scenes/akaza_backstory/keizo.png", label: "Keizo · Demon Slayer — Hakuji x Koyuki" },
+  { img: "scenes/allmightnomu/deku.png", label: "Deku · My Hero Academia — All Might vs. Nomu" },
+  { img: "scenes/todoflash/itadori.png", label: "Itadori · Jujutsu Kaisen — Todos Black Flash" },
+  { img: "scenes/whatstype/todo.png", label: "Todo · Jujutsu Kaisen — Was ist dein Typ, Itadori?" },
+  { img: "scenes/lmisalight/misa.png", label: "Misa · Death Note — L, Misa and Light" },
+  { img: "scenes/erwin_s_speech/erwin.png", label: "Erwin · Attack on Titan — Erwin's Speech" },
 ];
 // ── Schwebende Hintergrund-Punkte: Mix aus Farbverlauf-Kreisen und ganz dezenten Charakterbildern aus unseren Szenen ──
 (function buildFloaties() {
@@ -2815,85 +3118,85 @@ let myAvatar = null;
 try { const a = localStorage.getItem("ss_avatar"); if (a) myAvatar = JSON.parse(a); } catch {}
 // Ein gespeichertes Charakterbild kann auf eine Datei zeigen, die es nicht mehr gibt
 // (Szene entfernt oder umbenannt) — sonst schleppt man ein kaputtes Bild dauerhaft mit.
-if (myAvatar && myAvatar.img && !AVATAR_CHARS.some(c => c.img === myAvatar.img)) {
+if (myAvatar && !cleanAvatar(myAvatar)) {
   myAvatar = null;
   try { localStorage.removeItem("ss_avatar"); } catch {}
 }
 
 // ── Profil-Accessoires: selbst gezeichnete SVGs, überlagern den Avatar (kein externes Bildmaterial nötig) ──
 const ACCESSORIES = {
-  catears: { label: "🐱 Katzenohren", svg: `<svg viewBox="0 0 100 60" style="position:absolute;top:-28%;left:0;width:100%;height:70%;overflow:visible">
+  catears: { label: "🐱 Katzenohren", en: "Cat ears", svg: `<svg viewBox="0 0 100 60" style="position:absolute;top:-28%;left:0;width:100%;height:70%;overflow:visible">
     <path d="M8,42 L20,4 L34,34 Z" fill="#3a3a46" stroke="#1a1a22" stroke-width="2"/>
     <path d="M66,34 L80,4 L92,42 Z" fill="#3a3a46" stroke="#1a1a22" stroke-width="2"/>
     <path d="M13,36 L21,14 L29,30 Z" fill="#f691b3"/>
     <path d="M71,30 L79,14 L87,36 Z" fill="#f691b3"/>
   </svg>` },
-  bearears: { label: "🐻 Bärenohren", svg: `<svg viewBox="0 0 100 60" style="position:absolute;top:-26%;left:0;width:100%;height:65%;overflow:visible">
+  bearears: { label: "🐻 Bärenohren", en: "Bear ears", svg: `<svg viewBox="0 0 100 60" style="position:absolute;top:-26%;left:0;width:100%;height:65%;overflow:visible">
     <circle cx="20" cy="20" r="16" fill="#8a5a3c" stroke="#5c3a24" stroke-width="2"/>
     <circle cx="80" cy="20" r="16" fill="#8a5a3c" stroke="#5c3a24" stroke-width="2"/>
     <circle cx="20" cy="20" r="8" fill="#e8c9a8"/>
     <circle cx="80" cy="20" r="8" fill="#e8c9a8"/>
   </svg>` },
-  bunny: { label: "🐰 Hasenohren", svg: `<svg viewBox="0 0 100 70" style="position:absolute;top:-42%;left:0;width:100%;height:80%;overflow:visible">
+  bunny: { label: "🐰 Hasenohren", en: "Bunny ears", svg: `<svg viewBox="0 0 100 70" style="position:absolute;top:-42%;left:0;width:100%;height:80%;overflow:visible">
     <ellipse cx="28" cy="28" rx="11" ry="28" fill="#f0e6da" stroke="#c4b5a4" stroke-width="2" transform="rotate(-18 28 28)"/>
     <ellipse cx="72" cy="28" rx="11" ry="28" fill="#f0e6da" stroke="#c4b5a4" stroke-width="2" transform="rotate(18 72 28)"/>
     <ellipse cx="28" cy="30" rx="5" ry="16" fill="#f691b3" transform="rotate(-18 28 30)"/>
     <ellipse cx="72" cy="30" rx="5" ry="16" fill="#f691b3" transform="rotate(18 72 30)"/>
   </svg>` },
-  headphones: { label: "🎧 Kopfhörer", svg: `<svg viewBox="0 0 100 100" style="position:absolute;top:-14%;left:0;width:100%;height:100%;overflow:visible">
+  headphones: { label: "🎧 Kopfhörer", en: "Headphones", svg: `<svg viewBox="0 0 100 100" style="position:absolute;top:-14%;left:0;width:100%;height:100%;overflow:visible">
     <path d="M14,52 A36,36 0 0 1 86,52" fill="none" stroke="#e0e0e8" stroke-width="7" stroke-linecap="round"/>
     <rect x="6" y="46" width="16" height="26" rx="7" fill="#c9483a" stroke="#7a1f16" stroke-width="2"/>
     <rect x="78" y="46" width="16" height="26" rx="7" fill="#c9483a" stroke="#7a1f16" stroke-width="2"/>
   </svg>` },
-  sunglasses: { label: "🕶 Sonnenbrille", svg: `<svg viewBox="0 0 100 40" style="position:absolute;top:28%;left:0;width:100%;height:40%;overflow:visible">
+  sunglasses: { label: "🕶 Sonnenbrille", en: "Sunglasses", svg: `<svg viewBox="0 0 100 40" style="position:absolute;top:28%;left:0;width:100%;height:40%;overflow:visible">
     <path d="M8,18 H92" stroke="#1a1a22" stroke-width="3"/>
     <rect x="12" y="8" width="30" height="22" rx="6" fill="#1a1a22" stroke="#f0a830" stroke-width="2"/>
     <rect x="58" y="8" width="30" height="22" rx="6" fill="#1a1a22" stroke="#f0a830" stroke-width="2"/>
     <path d="M42,18 H58" stroke="#1a1a22" stroke-width="3"/>
   </svg>` },
-  glasses: { label: "🤓 Brille", svg: `<svg viewBox="0 0 100 40" style="position:absolute;top:28%;left:0;width:100%;height:40%;overflow:visible">
+  glasses: { label: "🤓 Brille", en: "Glasses", svg: `<svg viewBox="0 0 100 40" style="position:absolute;top:28%;left:0;width:100%;height:40%;overflow:visible">
     <circle cx="28" cy="20" r="14" fill="none" stroke="#c8c8d0" stroke-width="3.5"/>
     <circle cx="72" cy="20" r="14" fill="none" stroke="#c8c8d0" stroke-width="3.5"/>
     <path d="M42,20 H58" stroke="#c8c8d0" stroke-width="3"/>
     <path d="M14,18 L4,12" stroke="#c8c8d0" stroke-width="2.5" stroke-linecap="round"/>
     <path d="M86,18 L96,12" stroke="#c8c8d0" stroke-width="2.5" stroke-linecap="round"/>
   </svg>` },
-  monocle: { label: "🧐 Monokel", svg: `<svg viewBox="0 0 100 50" style="position:absolute;top:22%;left:0;width:100%;height:50%;overflow:visible">
+  monocle: { label: "🧐 Monokel", en: "Monocle", svg: `<svg viewBox="0 0 100 50" style="position:absolute;top:22%;left:0;width:100%;height:50%;overflow:visible">
     <circle cx="68" cy="22" r="16" fill="none" stroke="#f0a830" stroke-width="3.5"/>
     <circle cx="68" cy="22" r="11" fill="rgba(200,220,255,.18)"/>
     <path d="M68,38 Q55,55 48,58" fill="none" stroke="#f0a830" stroke-width="2" stroke-dasharray="3 2"/>
   </svg>` },
-  crown: { label: "👑 Krone", svg: `<svg viewBox="0 0 100 60" style="position:absolute;top:-34%;left:0;width:100%;height:55%;overflow:visible">
+  crown: { label: "👑 Krone", en: "Crown", svg: `<svg viewBox="0 0 100 60" style="position:absolute;top:-34%;left:0;width:100%;height:55%;overflow:visible">
     <path d="M10,50 L10,26 L30,40 L50,14 L70,40 L90,26 L90,50 Z" fill="#ffc95c" stroke="#a87a1a" stroke-width="2.5" stroke-linejoin="round"/>
     <circle cx="50" cy="12" r="5" fill="#ff6b6b"/>
   </svg>` },
-  party: { label: "🎉 Partyhut", svg: `<svg viewBox="0 0 100 70" style="position:absolute;top:-40%;left:0;width:100%;height:70%;overflow:visible">
+  party: { label: "🎉 Partyhut", en: "Party hat", svg: `<svg viewBox="0 0 100 70" style="position:absolute;top:-40%;left:0;width:100%;height:70%;overflow:visible">
     <path d="M28,58 L50,6 L72,58 Z" fill="#e63946" stroke="#8a1a22" stroke-width="2"/>
     <path d="M34,58 L50,18 L66,58 Z" fill="#f0a830"/>
     <circle cx="50" cy="8" r="6" fill="#5fe3a1"/>
     <circle cx="38" cy="40" r="3" fill="#fff"/>
     <circle cx="58" cy="34" r="2.5" fill="#fff"/>
   </svg>` },
-  beanie: { label: "🧢 Mütze", svg: `<svg viewBox="0 0 100 55" style="position:absolute;top:-30%;left:0;width:100%;height:60%;overflow:visible">
+  beanie: { label: "🧢 Mütze", en: "Beanie", svg: `<svg viewBox="0 0 100 55" style="position:absolute;top:-30%;left:0;width:100%;height:60%;overflow:visible">
     <ellipse cx="50" cy="38" rx="38" ry="14" fill="#3d6ea8" stroke="#244a78" stroke-width="2"/>
     <path d="M14,38 Q20,8 50,6 Q80,8 86,38" fill="#4a82c4" stroke="#244a78" stroke-width="2"/>
     <circle cx="50" cy="8" r="5" fill="#e63946"/>
   </svg>` },
-  wizard: { label: "🧙 Zauberhut", svg: `<svg viewBox="0 0 100 80" style="position:absolute;top:-48%;left:0;width:100%;height:80%;overflow:visible">
+  wizard: { label: "🧙 Zauberhut", en: "Wizard hat", svg: `<svg viewBox="0 0 100 80" style="position:absolute;top:-48%;left:0;width:100%;height:80%;overflow:visible">
     <ellipse cx="50" cy="62" rx="36" ry="10" fill="#2a2a38" stroke="#15151e" stroke-width="2"/>
     <path d="M22,58 L50,4 L78,58 Z" fill="#3a3a4e" stroke="#15151e" stroke-width="2"/>
     <path d="M38,40 L62,40" stroke="#f0a830" stroke-width="3"/>
     <circle cx="52" cy="22" r="2.5" fill="#ffe38a"/>
     <circle cx="42" cy="30" r="1.8" fill="#ffe38a"/>
   </svg>` },
-  halo: { label: "😇 Heiligenschein", svg: `<svg viewBox="0 0 100 40" style="position:absolute;top:-38%;left:0;width:100%;height:40%;overflow:visible">
+  halo: { label: "😇 Heiligenschein", en: "Halo", svg: `<svg viewBox="0 0 100 40" style="position:absolute;top:-38%;left:0;width:100%;height:40%;overflow:visible">
     <ellipse cx="50" cy="20" rx="26" ry="9" fill="none" stroke="#ffe38a" stroke-width="6"/>
   </svg>` },
-  horns: { label: "😈 Teufelshörner", svg: `<svg viewBox="0 0 100 60" style="position:absolute;top:-24%;left:0;width:100%;height:55%;overflow:visible">
+  horns: { label: "😈 Teufelshörner", en: "Devil horns", svg: `<svg viewBox="0 0 100 60" style="position:absolute;top:-24%;left:0;width:100%;height:55%;overflow:visible">
     <path d="M22,44 Q10,20 26,6 Q22,26 34,38 Z" fill="#c9312b" stroke="#6e130f" stroke-width="2"/>
     <path d="M78,44 Q90,20 74,6 Q78,26 66,38 Z" fill="#c9312b" stroke="#6e130f" stroke-width="2"/>
   </svg>` },
-  flower: { label: "🌸 Blume", svg: `<svg viewBox="0 0 100 50" style="position:absolute;top:-18%;left:0;width:100%;height:50%;overflow:visible">
+  flower: { label: "🌸 Blume", en: "Flower", svg: `<svg viewBox="0 0 100 50" style="position:absolute;top:-18%;left:0;width:100%;height:50%;overflow:visible">
     <g transform="translate(78,22)">
       <circle cx="0" cy="-10" r="7" fill="#f691b3"/>
       <circle cx="9" cy="-3" r="7" fill="#f691b3"/>
@@ -2903,18 +3206,18 @@ const ACCESSORIES = {
       <circle cx="0" cy="0" r="5" fill="#ffe38a"/>
     </g>
   </svg>` },
-  bow: { label: "🎀 Schleife", svg: `<svg viewBox="0 0 100 50" style="position:absolute;top:-16%;left:0;width:100%;height:50%;overflow:visible">
+  bow: { label: "🎀 Schleife", en: "Bow", svg: `<svg viewBox="0 0 100 50" style="position:absolute;top:-16%;left:0;width:100%;height:50%;overflow:visible">
     <path d="M50,28 L22,10 Q18,28 28,36 Z" fill="#e63946" stroke="#8a1a22" stroke-width="1.5"/>
     <path d="M50,28 L78,10 Q82,28 72,36 Z" fill="#e63946" stroke="#8a1a22" stroke-width="1.5"/>
     <circle cx="50" cy="28" r="7" fill="#c9312b" stroke="#8a1a22" stroke-width="1.5"/>
   </svg>` },
-  mustache: { label: "🥸 Schnurrbart", svg: `<svg viewBox="0 0 100 40" style="position:absolute;top:58%;left:0;width:100%;height:40%;overflow:visible">
+  mustache: { label: "🥸 Schnurrbart", en: "Mustache", svg: `<svg viewBox="0 0 100 40" style="position:absolute;top:58%;left:0;width:100%;height:40%;overflow:visible">
     <path d="M18,22 Q32,6 50,20 Q68,6 82,22 Q68,34 50,24 Q32,34 18,22 Z" fill="#3a2a22" stroke="#1a1210" stroke-width="1.5"/>
   </svg>` },
-  star: { label: "⭐ Stern", svg: `<svg viewBox="0 0 100 50" style="position:absolute;top:-22%;left:0;width:100%;height:50%;overflow:visible">
+  star: { label: "⭐ Stern", en: "Star", svg: `<svg viewBox="0 0 100 50" style="position:absolute;top:-22%;left:0;width:100%;height:50%;overflow:visible">
     <path d="M78,22 L82,10 L86,22 L98,24 L88,32 L92,44 L82,36 L72,44 L76,32 L66,24 Z" fill="#f0a830" stroke="#a87a1a" stroke-width="1.5"/>
   </svg>` },
-  bandana: { label: "🔴 Bandana", svg: `<svg viewBox="0 0 100 50" style="position:absolute;top:-8%;left:0;width:100%;height:50%;overflow:visible">
+  bandana: { label: "🔴 Bandana", en: "Bandana", svg: `<svg viewBox="0 0 100 50" style="position:absolute;top:-8%;left:0;width:100%;height:50%;overflow:visible">
     <path d="M6,28 Q50,6 94,28 L88,38 Q50,18 12,38 Z" fill="#e63946" stroke="#8a1a22" stroke-width="2"/>
     <path d="M50,14 L62,2 L58,16 Z" fill="#c9312b"/>
   </svg>` }
@@ -2933,6 +3236,13 @@ function cleanAvatar(av) {
 function cleanAccessory(a) {
   return typeof a === "string" && Object.prototype.hasOwnProperty.call(ACCESSORIES, a) ? a : null;
 }
+/** Eigener Name — auch schon, bevor ein Raum offen ist (dann steht er erst im Namensfeld). */
+function ownName() { return myName || cleanName($("in-name")?.value) || tt("You", "Du"); }
+/** Erstes sichtbares Zeichen. Emojis bestehen aus mehreren Einheiten und wurden sonst zum „�“ zerschnitten. */
+function firstChar(s) {
+  const text = String(s || "").trim() || "?";
+  try { return [...new Intl.Segmenter().segment(text)][0].segment.toUpperCase(); } catch { return [...text][0].toUpperCase(); }
+}
 function avatarHTML(p) {
   const av = cleanAvatar(p.avatar);
   const accKey = cleanAccessory(p.accessory);
@@ -2940,7 +3250,7 @@ function avatarHTML(p) {
   const wrap = (inner) => acc ? `<div style="position:relative;display:inline-block">${inner}${acc}</div>` : inner;
   if (av && av.type === "char") return wrap(`<div class="pavatar pavatar-img" style="background-image:url('${esc(av.value)}')"></div>`);
   if (av && av.type === "emoji") return wrap(`<div class="pavatar" style="background:${avatarColor(p.name)}">${esc(av.value)}</div>`);
-  const initial = String(p.name || "?").trim().charAt(0).toUpperCase() || "?";
+  const initial = firstChar(p.name);
   return wrap(`<div class="pavatar" style="background:${avatarColor(p.name)}">${esc(initial)}</div>`);
 }
 
@@ -3032,6 +3342,10 @@ function avatarSeries(c) {
   const pre = title.split(" — ");
   return pre.length > 1 && pre[0].trim() ? pre[0].trim() : "Sonstige";
 }
+// Suche verzeiht Umlaute, Akzente und Abkürzungen („thaddaeus“, „cafe“, „jjk“)
+const AVATAR_ALIAS = { "Jujutsu Kaisen": "jjk", "My Hero Academia": "mha bnha", "Attack on Titan": "aot snk", "Marvel": "spiderman spider-man", "Freunde": "friends", "Sonstige": "other" };
+const plainText = s => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+const searchText = s => plainText(s) + " " + plainText(s.replace(/ä/gi, "ae").replace(/ö/gi, "oe").replace(/ü/gi, "ue").replace(/ß/g, "ss"));
 const avatarSeriesLabel = (name) => name === "Sonstige" ? tt("Other", "Sonstige") : name === "Freunde" ? tt("Friends", "Freunde") : name;
 let avatarGroups = null;       // [{ name, chars }] alphabetisch, „Sonstige“ zuletzt
 let avatarFilter = null;       // gewählte Serie, "emoji" oder "" (alle); null = noch nichts gewählt
@@ -3060,7 +3374,9 @@ function renderAvatarPicker() {
     <div id="avatar-list"></div>`;
   const input = $("avatar-search");
   input.value = avatarSearch;
-  input.oninput = () => { avatarSearch = input.value; renderAvatarList(); };
+  // Erst zeichnen, wenn kurz nicht getippt wird: jede Taste baute sonst hunderte Bild-Knöpfe neu (am Handy ruckelte das Tippen)
+  let typing = null;
+  input.oninput = () => { avatarSearch = input.value; clearTimeout(typing); typing = setTimeout(renderAvatarList, 120); };
   const chips = grid.querySelectorAll(".avatarchip");
   chips.forEach(b => b.onclick = () => {
     avatarFilter = b.dataset.series;
@@ -3080,7 +3396,7 @@ function renderAvatarPicker() {
 function renderAvatarList() {
   const list = $("avatar-list");
   if (!list) return;
-  const words = avatarSearch.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const words = plainText(avatarSearch).trim().split(/\s+/).filter(Boolean);
   const isMine = (type, value) => !!myAvatar && myAvatar.type === type && myAvatar.value === value;
   const btn = (type, value, attrs, inner) => `<button type="button" class="avatarbtn${type === "char" ? " avatarbtn-img" : ""}${isMine(type, value) ? " chosen" : ""}" data-type="${type}" data-value="${esc(value)}"${attrs}>${inner}</button>`;
   const section = (title, inner) => `<div class="avatar-section-label">${esc(title)}</div><div class="avatar-row">${inner}</div>`;
@@ -3090,11 +3406,15 @@ function renderAvatarList() {
     if (!words.length && avatarFilter !== "" && avatarFilter !== g.name) continue;
     const name = avatarSeriesLabel(g.name);
     // Gesucht wird immer in allen Serien
-    const chars = words.length ? g.chars.filter(c => { const t = (c.label + " " + name).toLowerCase(); return words.every(w => t.includes(w)); }) : g.chars;
+    const chars = words.length ? g.chars.filter(c => {
+      c.search ||= searchText([c.label, g.name, (c.img.split("/")[1] || "").replace(/_/g, " "), AVATAR_ALIAS[g.name] || ""].join(" "));
+      return words.every(w => c.search.includes(w));
+    }) : g.chars;
     // Bilder erst laden, wenn sie in Sichtweite kommen (mehrere hundert Dateien)
     if (chars.length) html += section(name, chars.map(c => btn("char", c.img, ` data-bg="${esc(c.img)}" title="${esc(c.label)}" aria-label="${esc(c.label)}"`, "")).join(""));
   }
   list.innerHTML = html || `<p class="small">${esc(tt("Nothing found.", "Nichts gefunden."))}</p>`;
+  list.scrollTop = 0;
   lazyBackgrounds(list);
   list.querySelectorAll(".avatarbtn").forEach(b => b.onclick = () => {
     myAvatar = { type: b.dataset.type, value: b.dataset.value };
@@ -3119,7 +3439,7 @@ function lazyBackgrounds(container) {
   if (avatarBgObserver) avatarBgObserver.disconnect();
   avatarBgObserver = new IntersectionObserver(entries => {
     entries.forEach(e => { if (e.isIntersecting) { load(e.target); avatarBgObserver.unobserve(e.target); } });
-  }, { rootMargin: "300px 0px" });
+  }, { root: container, rootMargin: "300px 0px" });   // die Liste scrollt in sich, nicht mit der Seite
   els.forEach(el => avatarBgObserver.observe(el));
 }
 // ── Accessoire-Auswahl: Katzenohren, Kopfhörer & Co. — überlagern das gewählte Profilbild ──
@@ -3127,7 +3447,7 @@ function renderAccessoryPicker() {
   const wrap = $("accessory-grid");
   if (!wrap) return;
   wrap.innerHTML = `<button class="avatarbtn accbtn" data-acc="" title="${esc(tt("No accessory", "Kein Accessoire"))}">🚫</button>` +
-    Object.entries(ACCESSORIES).map(([k, a]) => `<button class="avatarbtn accbtn" data-acc="${k}" title="${esc(a.label)}">${a.label.split(" ")[0]}</button>`).join("");
+    Object.entries(ACCESSORIES).map(([k, a]) => `<button class="avatarbtn accbtn" data-acc="${k}" title="${esc(tt(a.en, a.label.split(" ").slice(1).join(" ")))}">${a.label.split(" ")[0]}</button>`).join("");
   wrap.querySelectorAll(".accbtn").forEach(b => b.onclick = () => {
     myAccessory = b.dataset.acc || null;
     try { localStorage.setItem("ss_accessory", JSON.stringify(myAccessory)); } catch {}
@@ -3143,7 +3463,7 @@ function renderAccessoryPicker() {
 function renderAccessoryPreview() {
   const el = $("accessory-preview");
   if (!el) return;
-  el.innerHTML = avatarHTML({ name: myName || "Du", avatar: myAvatar, accessory: myAccessory });
+  el.innerHTML = avatarHTML({ name: ownName(), avatar: myAvatar, accessory: myAccessory });
 }
 
 function usableMicId(id) {
@@ -3179,8 +3499,18 @@ async function getMicStream(preferredId) {
 // ── iPhone/iPad: Mikro nur offen halten, solange wirklich aufgenommen wird ──
 // Mit offenem Mikro schaltet iOS in den „Telefonmodus“: alles klingt sehr leise und kommt verzögert.
 // Deshalb geben wir das Mikro nach jeder Aufnahme frei und holen es vor der nächsten zurück.
-const IS_PHONE = /iPad|iPhone|iPod|Android/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+// Große Android-Tablets geben sich in Chrome als Linux-PC aus („Desktopwebsite“ ist dort voreingestellt) → an der Finger-Bedienung erkennen
+const IS_PHONE = /iPad|iPhone|iPod|Android/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1
+  && (/Macintosh/.test(navigator.userAgent) || (/X11; Linux/.test(navigator.userAgent) && matchMedia("(pointer: coarse)").matches)));
 if (IS_PHONE) document.body.classList.add("phone");   // weniger Daueranimationen (siehe index.html)
+// Hintergrundpunkte: 20 s nach der letzten Berührung stehen bleiben. Sonst zeichnet das Handy auch
+// unbenutzt in Lobby, Warteraum und Finale dauernd 60–120 Bilder/s (Wärme, Akku).
+if (IS_PHONE) {
+  let restT = 0;
+  const wach = () => { const f = $("floaties"); if (!f) return; f.classList.remove("rest"); clearTimeout(restT); restT = setTimeout(() => f.classList.add("rest"), 20000); };
+  document.addEventListener("pointerdown", wach, { passive: true, capture: true });
+  wach();
+}
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 let micParked = false;     // absichtlich freigegeben (Erlaubnis ist da)
 let rtMicHold = false;     // Aufnahme am Stück läuft / wird vorbereitet
@@ -3188,44 +3518,82 @@ function setAudioMode(type) {
   if (!IS_IOS) return;
   try { if (navigator.audioSession && navigator.audioSession.type !== type) navigator.audioSession.type = type; } catch (e) { console.warn("audioSession:", e); }
 }
+// Android macht dasselbe: Solange das Mikro offen ist, läuft das ganze Handy im Anruf-Modus (Bluetooth-Kopfhörer nur
+// noch in Telefonqualität). Dort bleibt es aber für die ganze Kabine offen. Firefox fragt evtl. jedes Mal neu → ausgenommen.
+const MIC_ANDROID = IS_PHONE && !IS_IOS && /Chrome\//.test(navigator.userAgent);
 function micNeeded() {
-  return recording || !!recBusy || micTestBusy || rtMicHold || !!document.querySelector("#scr-mic.active");
+  return recording || !!recBusy || micTestBusy || rtMicHold || !!document.querySelector("#scr-mic.active")
+    || (MIC_ANDROID && !!document.querySelector("#scr-booth.active, #scr-record.active"));
 }
 function parkMic() {
-  if (!IS_IOS || !micStream) return;
+  if (!micStream || recording || recBusy || !(IS_IOS || (MIC_ANDROID && !micNeeded()))) return;   // iPhone: ein zu Ende gehender Mikro-Test schaltete sonst der nächsten Aufnahme das Mikro ab
   micStream.getTracks().forEach(t => t.stop());
   micStream = null;
   micParked = true;
   if (micSrcNode) { try { micSrcNode.disconnect(); } catch {} micSrcNode = null; }
-  stopGateLoop();
+  stopGateLoop(); pegelAus();
   setAudioMode("playback");
   if (audioCtx) getCtx();   // iOS pausiert den Ton beim Umschalten manchmal
 }
-if (IS_IOS) {
+if (IS_IOS || MIC_ANDROID) {
   let idle = 0;
   setInterval(() => {
     idle = micStream && !micNeeded() ? idle + 1 : 0;
     if (idle >= 2) { idle = 0; parkMic(); }
   }, 700);
 }
-async function buildMic() {
+// Nur EIN Mikro-Aufbau gleichzeitig. Liefen zwei parallel (Klick auf „Test aufnehmen“ plus Erst-Klick-
+// Starter, oder zwei Schalter schnell hintereinander), blieb der erste Mikro-Kanal für immer offen:
+// Mikro-Lämpchen an, auf dem iPhone dauerhaft leiser „Telefon-Ton“, in Firefox zwei Nachfragen.
+let micRun = null, micRunNext = null, micGen = 0;
+let micFehler = "", micLiveId = null;   // micLiveId: was gerade aufnimmt — gespeichert wird allein die Wahl des Spielers
+const micWish = () => JSON.stringify([micSettings.deviceId || null, !!micSettings.ns, !!micSettings.ec, !!micSettings.agc]);
+function buildMic() {
+  if (!micRun) {
+    const run = micRun = { wish: micWish(), promise: null };
+    run.promise = buildMicNow().finally(() => { if (micRun === run) micRun = null; });
+    return run.promise;
+  }
+  if (!micRunNext && micRun.wish === micWish()) return micRun.promise;   // genau das läuft schon
+  if (!micRunNext) micRunNext = micRun.promise.then(() => { micRunNext = null; return buildMic(); });
+  return micRunNext;
+}
+/** Mikro ganz loslassen (Raum verlassen) — auch wenn der Browser gerade noch um Erlaubnis fragt. */
+function releaseMic() {
+  micGen++;
+  if (micStream) { try { micStream.getTracks().forEach(t => t.stop()); } catch {} micStream = null; }
+  pegelAus(); setAudioMode("playback");
+}
+async function buildMicNow() {
+  const gen = micGen;
   const quiet = micParked && localMicState === "ready";   // nur zurückgeholt — nicht jedes Mal allen melden
   if (!quiet) reportMicState("pending");
   try {
     setAudioMode("play-and-record");
     if (micStream) micStream.getTracks().forEach(t => t.stop());
     micStream = null;
-    micStream = await getMicStream(micSettings.deviceId);
-    const acquired=micStream;
-    acquired.getAudioTracks().forEach(track=>track.addEventListener('ended',()=>{if(micStream===acquired)reportMicState('unknown');},{once:true}));
+    const acquired = await getMicStream(micSettings.deviceId || micLiveId);
+    if (gen !== micGen) {   // inzwischen den Raum verlassen
+      acquired.getTracks().forEach(t => t.stop());
+      setAudioMode("playback");
+      reportMicState("unknown");
+      return false;
+    }
+    micStream = acquired;
+    acquired.getAudioTracks().forEach(track => track.addEventListener("ended", () => {
+      if (micStream !== acquired) return;
+      reportMicState("unknown");
+      if (recording || rtMicHold) showToast(tt("🎤 Microphone disconnected — this take is silent from here on.", "🎤 Mikro getrennt — der Take ist ab hier stumm."), "leave");
+    }, { once: true }));
     try {
       const liveId = micStream.getAudioTracks()[0]?.getSettings?.().deviceId;
-      if (usableMicId(liveId)) micSettings.deviceId = liveId;
+      micLiveId = usableMicId(liveId) ? liveId : null;
     } catch {}
     const ctx = getCtx();
     if (!recDest) {
       recDest = ctx.createMediaStreamDestination();
       micHP = ctx.createBiquadFilter(); micHP.type = "highpass";
+      micHP.channelCount = 1; micHP.channelCountMode = "explicit";   // Audio-Interface mit Mikro auf Eingang 1: sonst nur links
       micGateNode = ctx.createGain();   // wird NICHT mehr ins Signal eingebunden — nur noch Analyse-Wert fürs Lämpchen
       micGain = ctx.createGain();
       vizAn = ctx.createAnalyser(); vizAn.fftSize = 1024; vizAn.smoothingTimeConstant = 0.75;
@@ -3249,22 +3617,31 @@ async function buildMic() {
     return true;
   } catch (e) {
     const n = e && e.name;
+    if (micStream) { micStream.getTracks().forEach(t => t.stop()); micStream = null; }   // offen, aber nicht angeschlossen → nächster Take wäre stumm
     micParked = false;
     setAudioMode("playback");
     reportMicState(n === "NotAllowedError" || n === "SecurityError" ? "blocked" : "error");
     let msg;
     if (n === "NotAllowedError" || n === "SecurityError")
-      msg = tt("🚫 Microphone is blocked. In the address bar click the lock icon → Microphone → Allow, then click “Test record”. (Brave: also try Shields ↓ for this site.)", "🚫 Mikrofon ist blockiert. In der Adressleiste aufs Schloss klicken → Mikrofon → Zulassen, danach auf „Test aufnehmen“. (Brave: Shields für diese Seite runterdrehen.)");
+      msg = IS_IOS   // dort gibt es kein Schloss zum Antippen
+        ? tt("🚫 Microphone is blocked. Reload the page and tap “Allow”. No question appears? Tap the button in the address bar → Website Settings → Microphone → Allow. Opened inside another app (e.g. Instagram)? Open the link in Safari.", "🚫 Mikrofon ist gesperrt. Seite neu laden und „Erlauben“ tippen. Kommt keine Frage? Knopf in der Adressleiste → Website-Einstellungen → Mikrofon → Erlauben. In einer anderen App geöffnet (z. B. Instagram)? Dann den Link in Safari öffnen.")
+        : /; wv\)/.test(navigator.userAgent)   // Link in einer anderen App geöffnet (Instagram …): Dort gibt es weder die Frage noch das Symbol neben der Adresse
+        ? tt("🚫 This app does not allow the microphone. Open the link in Chrome (usually: menu ⋮ → Open in browser).", "🚫 Diese App gibt das Mikrofon nicht frei. Öffne den Link in Chrome (meist: Menü ⋮ → Im Browser öffnen).")
+        : tt("🚫 Microphone is blocked. Click the icon left of the address → Microphone → Allow, then click “Test record”. (Brave: also try Shields ↓ for this site.)", "🚫 Mikrofon ist blockiert. Auf das Symbol links neben der Adresse klicken → Mikrofon → Zulassen, danach auf „Test aufnehmen“. (Brave: Shields für diese Seite runterdrehen.)");
     else if (n === "NotFoundError" || n === "OverconstrainedError")
       msg = tt("🎤 No microphone found. Is one plugged in? Otherwise pick another device below.", "🎤 Kein Mikrofon gefunden. Ist eins angeschlossen? Sonst unten ein anderes Gerät auswählen.");
     else if (n === "NotReadableError")
       msg = tt("🎤 Microphone is in use by another program (Discord, OBS, Teams …). Close it there and try again.", "🎤 Mikrofon ist von einem anderen Programm belegt (Discord, OBS, Teams …). Dort schließen und nochmal versuchen.");
     else if (n === "NotSupportedError")
-      msg = tt("🎤 This browser blocked microphone access. Try Chrome or Edge, or turn Brave Shields down for this site.", "🎤 Dieser Browser blockiert das Mikrofon. Versuch Chrome/Edge, oder in Brave die Shields für diese Seite lockern.");
+      msg = IS_IOS ? tt("🎤 There is no microphone access here. Open this link in Safari.", "🎤 Hier gibt es keinen Mikrofon-Zugriff. Öffne den Link in Safari.")
+        : tt("🎤 This browser blocked microphone access. Try Chrome or Edge, or turn Brave Shields down for this site.", "🎤 Dieser Browser blockiert das Mikrofon. Versuch Chrome/Edge, oder in Brave die Shields für diese Seite lockern.");
     else
       msg = tt("🎤 Mic access failed", "🎤 Mikro-Zugriff fehlgeschlagen") + (n ? " (" + n + ")" : "") + tt(" — click “Test record” once, or reload.", " — einmal auf „Test aufnehmen“ klicken, oder neu laden.");
+    micFehler = msg;
     status("mic-status", msg, true);
-      SFX.err();
+    const feld = { "scr-lobby": "lobby-status", "scr-booth": "booth-status", "scr-record": "rec-status" }[document.querySelector(".screen.active")?.id];
+    if (feld) status(feld, msg, true);
+    SFX.err();
     if (n === "OverconstrainedError" || n === "NotFoundError") {
       micSettings.deviceId = null;
       try { saveMic(); } catch {}
@@ -3313,7 +3690,13 @@ function updateVuMeter(rms) {
   }
 }
 
+/** Mikro zu → alle Pegelanzeigen dunkel, sonst bleibt der letzte Ausschlag stehen */
+function pegelAus() {
+  vuPeak = 0; updateVuMeter(0);
+  [...micDots, $("gate-lamp"), $("booth-gate-lamp")].forEach(el => setBgIfChanged(el, "#3a3a46"));
+}
 let gateRAF = null, gateSlowT = null;
+const micDots = document.getElementsByClassName("mic-live-dot");   // eigene Karte steht in Lobby, Kabine und Warteraum
 function setBgIfChanged(el, bg) {
   if (el && el.__bg !== bg) { el.style.background = bg; el.__bg = bg; }
 }
@@ -3336,10 +3719,10 @@ function startGateLoop() {
     const now = performance.now();
 
     // Lobby-Mikro-Live-Anzeige: unabhängig vom Gate, zeigt einfach "kommt gerade Ton an"
-    setBgIfChanged($("mic-live-dot"), rms > 0.02 ? "var(--ok)" : "#3a3a46");
+    for (const dot of micDots) setBgIfChanged(dot, rms > 0.02 ? "var(--ok)" : "#3a3a46");
     updateVuMeter(rms);
 
-    const thr = micSettings.gate * 0.16;            // Slider 0..1 → Schwelle 0..0.16 RMS (deutlich stärker)
+    const thr = micSettings.gate * 0.02 / (micSettings.gain || 1);   // unterste Schwelle von applyGateToBuffer (dort nach dem Regler „Lautstärke“)
     if (thr <= 0) {
       if (!gateOpen) { micGateNode.gain.setTargetAtTime(1, audioCtx.currentTime, 0.01); gateOpen = true; }
       setBgIfChanged($("gate-lamp"), "var(--ok)");
@@ -3404,7 +3787,17 @@ async function setupPcmTap(ctx) {
 function startPcmCapture() {
   if (!pcmTap) return null;
   const blocks = [];
-  const fn = b => blocks.push(b);
+  blocks.peak = 0;
+  // 16 statt 32 Bit und der Spitzenwert gleich mit: bei „ganze Szene“ waren das sonst über 100 MB plus eine Kopie am Ende
+  const fn = b => {
+    const d = new Int16Array(b.length);
+    for (let i = 0; i < b.length; i++) {
+      const v = Math.max(-1, Math.min(1, b[i])), a = Math.abs(v);
+      if (a > blocks.peak) blocks.peak = a;
+      d[i] = v * 32767;
+    }
+    blocks.push(d);
+  };
   if (!pcmListeners.size) pcmTap.active(true);
   pcmListeners.add(fn);
   return () => { pcmListeners.delete(fn); if (!pcmListeners.size) pcmTap.active(false); return blocks; };
@@ -3412,12 +3805,16 @@ function startPcmCapture() {
 function pcmToWav(blocks, rate, seconds) {
   const total = blocks.reduce((n, b) => n + b.length, 0);
   const len = Math.min(total, Math.ceil((seconds + 0.05) * rate));
-  const data = new Float32Array(len);
-  let o = 0;
-  for (const b of blocks) { if (o >= len) break; data.set(b.subarray(0, Math.min(b.length, len - o)), o); o += b.length; }
-  let peak = 0;
-  for (let i = 0; i < len; i++) { const a = Math.abs(data[i]); if (a > peak) peak = a; }
-  return { peak, seconds: len / rate, blob: () => audioBufferToWav({ numberOfChannels: 1, sampleRate: rate, length: len, getChannelData: () => data }) };
+  return { peak: blocks.peak, seconds: len / rate, blob: () => {   // erst bauen, wenn die normale Aufnahme unbrauchbar ist
+    const data = new Float32Array(len);
+    let o = 0;
+    for (const b of blocks) {
+      if (o >= len) break;
+      for (let i = 0, n = Math.min(b.length, len - o); i < n; i++) data[o + i] = b[i] / 32767;
+      o += b.length;
+    }
+    return audioBufferToWav({ numberOfChannels: 1, sampleRate: rate, length: len, getChannelData: () => data });
+  } };
 }
 /** Die normale Aufnahme prüfen; ist sie leer, unlesbar, stumm oder viel zu kurz, den Mitschnitt nehmen. */
 async function bestTake(chunks, blocks, seconds) {
@@ -3451,6 +3848,7 @@ function takeRecorder() {
     onstop: null,
     get state() { return state; },
     start() {
+      if (state === "recording") return;
       endPcm = startPcmCapture();
       if (rec) {
         rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
@@ -3503,12 +3901,15 @@ async function populateDevices() {
       const label = d.label || tt("Microphone", "Mikrofon") + " " + (i + 1);
       return `<option value="${esc(d.deviceId)}">${esc(label)}</option>`;
     }).join("");
-    if (usableMicId(micSettings.deviceId)) sel.value = micSettings.deviceId;
+    // Zeigen, was wirklich aufnimmt: die gespeicherte Wahl, oder — wenn es sie nicht mehr gibt — das laufende Gerät
+    let live = null; try { live = micStream?.getAudioTracks()[0]?.getSettings?.().deviceId; } catch {}
+    const id = [live, micSettings.deviceId].find(x => x && devs.some(d => d.deviceId === x));
+    if (id) sel.value = id;
   } catch {
     sel.innerHTML = `<option value="">${esc(tt("Click “Test record” to choose a microphone", "Klick auf „Test aufnehmen“, dann erscheint die Mikro-Auswahl"))}</option>`;
   }
 }
-try { navigator.mediaDevices.addEventListener("devicechange", () => { populateDevices(); }); } catch {}
+try { navigator.mediaDevices.addEventListener("devicechange", () => { micLiveId = null; populateDevices(); }); } catch {}
 
 
 // ── Dual-Waveform: lila = Original-Referenz-Peaks (statisch), blau = eigene Stimme (live während Aufnahme) ──
@@ -3562,7 +3963,7 @@ function recWindowFor(l) {
   const room = nextL ? Math.max(0.2, nextL.t - l.end) : 0.75;
   const speak = lineSpeakSeconds(l);
   const pad = Math.min(0.85, Math.max(0.3, room * 0.7));
-  return Math.min(16, Math.max(0.7, speak + pad));
+  return Math.min(60, Math.max(0.7, speak + pad));
 }
 
 // Gefüllte Wellenform als Treppenzug — liest sich als zusammenhängende Welle
@@ -3668,7 +4069,7 @@ function drawTakeViz() {
     g.fillStyle = "rgba(240,180,255,.95)";
     g.textBaseline = "top"; g.fillText("ORIGINAL", 6 * dpr, padY + dpr);
     g.fillStyle = "rgba(170,225,255,.95)";
-    g.textBaseline = "bottom"; g.fillText("DU", 6 * dpr, H - padY);
+    g.textBaseline = "bottom"; g.fillText(tt("YOU", "DU"), 6 * dpr, H - padY);
   }
 
   // ── Laufmarke + Hinweise während der Aufnahme ──
@@ -3700,7 +4101,7 @@ function startDualViz(canvasId, l, recMaxSec) {
   liveVoicePeaks = new Float32Array(VIZ_COLS);
   liveVoiceIdx = -1;
   currentRefPeaks = null;
-  getRefPeaks(l, VIZ_COLS).then(r => { currentRefPeaks = r; if (!recording && myLines[curLine] === l) drawTakeViz(); });
+  getRefPeaks(l, VIZ_COLS).then(r => { if (myLines[curLine] !== l) return; currentRefPeaks = r; if (!recording) drawTakeViz(); });
   const wave = new Float32Array(vizAn.fftSize);
   cancelAnimationFrame(vizRAF);
   const t0 = performance.now();
@@ -3727,6 +4128,11 @@ function startDualViz(canvasId, l, recMaxSec) {
   })();
 }
 
+// Handy gedreht / Fenster geändert: sonst wird das alte Bild nur verzerrt
+window.addEventListener("resize", () => {
+  if (!recording && (currentRefPeaks || liveVoicePeaks) && document.querySelector("#scr-booth.active")) drawTakeViz();
+});
+
 // ── Vorschau, bevor man überhaupt aufnimmt: nur das Original, volle Breite ──
 function drawStaticRefViz() { drawTakeViz(); }
 function previewRefViz(l) {
@@ -3738,8 +4144,8 @@ function previewRefViz(l) {
   vizWindowSec = Math.max(0.7, l.end - l.t);
   drawTakeViz();
   getRefPeaks(l, VIZ_COLS).then(r => {
-    currentRefPeaks = r;
     if (myLines[curLine] !== l) return;
+    currentRefPeaks = r;
     if (r && r.duration > 0.25) vizWindowSec = r.duration;
     else vizWindowSec = recWindowFor(l);
     showLineDuration(l);
@@ -3755,7 +4161,7 @@ async function showTakeWave(l) {
     const buf = await boothTakeBuffer(l);
     if (recording || recBusy || myLines[curLine] !== l || takes[l.idx] !== take) return;
     currentRefPeaks = ref;
-    vizWindowSec = Math.max(recWindowFor(l), Math.min(16, buf.duration));
+    vizWindowSec = Math.max(recWindowFor(l), Math.min(60, buf.duration));
     const d = buf.getChannelData(0), step = vizWindowSec * buf.sampleRate / VIZ_COLS;
     const peaks = new Float32Array(VIZ_COLS);
     let last = -1, loud = 0;
@@ -3775,7 +4181,7 @@ function lineSpeakSeconds(l) {
   const win = Math.max(0.3, (l.end || 0) - (l.t || 0));
   const ref = currentRefPeaks && currentRefPeaks.duration || 0;
   if (!ref) return win;
-  if (ref > win * 2.8) return win;   // Orig verdächtig lang → Szenen-Fenster
+  if (ref > Math.max(win * 2.8, 12)) return win;   // Orig verdächtig lang → Szenen-Fenster (kurze Fenster entstehen auch, wenn zwei gleichzeitig reden)
   return Math.max(0.3, Math.min(Math.max(ref, win * 0.85), ref + 0.2));
 }
 function showLineDuration(l) {
@@ -3820,7 +4226,7 @@ function startVizOn(canvasId) {
     // Runden: bei krummen Pixeldichten (z. B. 2,625 auf Android) war W nie gleich
     // canvas.width — die Leinwand wurde dadurch JEDES Bild neu angelegt.
     const W = Math.round(canvas.clientWidth * dpr), H = Math.round(canvas.clientHeight * dpr);
-    if (!W || !H) return;
+    if (!W || !H) { cancelAnimationFrame(vizRAF); vizRAF = null; return; }   // Bildschirm gewechselt
     if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
     g.clearRect(0, 0, W, H);
 
@@ -3887,8 +4293,8 @@ function startVizOn(canvasId) {
 }
 
 // Setup-Screen
-async function initMicScreen() {
-  const ok = await buildMic();
+async function initMicScreen() { return initMicAnzeige(await buildMic()); }
+async function initMicAnzeige(ok) {
   await populateDevices();
   if (!ok) return false;
   // Gespeicherte Einstellungen in die UI übernehmen
@@ -3896,14 +4302,14 @@ async function initMicScreen() {
   $("mic-agc").checked = micSettings.agc; $("mic-lowcut").checked = micSettings.lowcut;
   $("mic-gain").value = micSettings.gain; $("mic-gain-val").textContent = Math.round(micSettings.gain * 100) + "%";
   $("mic-gate").value = micSettings.gate; $("mic-gate-val").textContent = micSettings.gate <= 0 ? tt("Off", "Aus") : Math.round(micSettings.gate * 100) + "%";
-  startVizOn("mic-viz");
+  if (document.querySelector("#scr-mic.active")) startVizOn("mic-viz");
   $("btn-mic-done").disabled = false;
   status("mic-status", tt("Speak into the mic — bars should move. Then do a test record!", "Sprich rein — die Bars sollen ausschlagen. Dann Test aufnehmen!"));
 }
 // Test-Aufnahme (3 s) — gemeinsam für Mikro-Setup und Lobby. Sperre gegen Doppelklick:
 // vorher liefen dann zwei Recorder gleichzeitig und die Wiedergabe überlagerte sich.
 let micTestBusy = false;
-async function runMicTest(statusId, playback) {
+async function runMicTest(statusId, playback, role = { effect: "none" }) {
   if (micTestBusy) return;
   if (typeof MediaRecorder === "undefined") {
     status(statusId, tt("🎤 This browser can’t record audio. Please update it or use Chrome, Edge, Firefox or Safari 14.1+.", "🎤 Dieser Browser kann keinen Ton aufnehmen. Bitte aktualisieren oder Chrome, Edge, Firefox bzw. Safari ab 14.1 nutzen."), true);
@@ -3911,6 +4317,8 @@ async function runMicTest(statusId, playback) {
     return;
   }
   micTestBusy = true;
+  $("btn-mic-done").disabled = true;       // sonst läuft der Test auf dem nächsten Bildschirm weiter
+  lobbyAudio.pause();                      // über Lautsprecher käme die Musik mit in die Test-Aufnahme
   try {
     status(statusId, tt("🎤 Speak for 3 seconds …", "🎤 Sprich jetzt 3 Sekunden …"));
     const rec = takeRecorder();
@@ -3922,8 +4330,10 @@ async function runMicTest(statusId, playback) {
     const take = await stopped;
     if (!take) throw new Error("empty");
     const ctx = getCtx();
-    const buf = await ctx.decodeAudioData(take);
+    const roh = await ctx.decodeAudioData(take);
     parkMic();   // iPhone: sonst käme die Test-Wiedergabe viel zu leise
+    const buf = await processTake(ctx, roh, micSettings.gate, role.effect, role.fxAmount);   // genau wie später der Take
+    await prepareFxTrim(buf, role);
     // Sicherheitsnetz, falls das Ende-Signal ausbleibt (z. B. Ton pausiert) — Knopf nie dauerhaft sperren
     await Promise.race([playback(ctx, buf), new Promise(r => setTimeout(r, (buf.duration || 3) * 2000 + 2000))]);
   } catch (e) {
@@ -3932,11 +4342,13 @@ async function runMicTest(statusId, playback) {
     SFX.err();
   } finally {
     micTestBusy = false;
+    $("btn-mic-done").disabled = false;
+    updateLobbyMusic();
     if (micParked && document.querySelector("#scr-mic.active")) ensureMic();   // Pegelanzeige soll weiterlaufen
   }
 }
 $("btn-mic-record").onclick = async () => {
-  if (!micStream) { await initMicScreen(); if (!micStream) return; }
+  if (!micStream?.getAudioTracks().some(t => t.readyState === "live")) { if (await initMicScreen() === false) return; }
   await runMicTest("mic-status", (ctx, buf) => new Promise(res => {
     status("mic-status", tt("This is how you sound in the take:", "So klingst du in der Aufnahme:"));
     const src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination);
@@ -3952,32 +4364,37 @@ $("btn-mic-done").onclick = () => {
 };
 $("btn-avatar-done").onclick = () => { show("scr-start"); SFX.ok(); };
 $("btn-mic-settings").onclick = () => {
-  micReturnScreen = document.querySelector(".screen.active")?.id || "scr-start";
-  if (micReturnScreen === "scr-mic") return;
+  const von = document.querySelector(".screen.active")?.id || "scr-start";
+  if (von === "scr-mic") return;   // schon offen: Rückweg nicht überschreiben
+  if (recording || recBusy || rtMicHold) return showToast(tt("🔴 Finish or cancel the take first.", "🔴 Erst den Take beenden oder abbrechen."), "leave");
+  micReturnScreen = von;
   show("scr-mic");
   initMicScreen();
 };
 $("mic-device").onchange = e => {
   const id = e.target.value;
-  if (!usableMicId(id)) return;
-  micSettings.deviceId = id;
-  buildMic();
+  if (!id) return;
+  micSettings.deviceId = usableMicId(id) ? id : null;   // „Standard“ gewählt = keine feste Wahl mehr
+  micLiveId = null;
+  micNeu();
 };
-$("mic-ns").onchange = e => { micSettings.ns = e.target.checked; buildMic(); };
-$("mic-ec").onchange = e => { micSettings.ec = e.target.checked; buildMic(); };
-$("mic-agc").onchange = e => { micSettings.agc = e.target.checked; buildMic(); };
+/** Einstellung geändert: Mikro neu holen, Balken/Hinweis/„Weiter“ auffrischen (auch nach einem Fehler) */
+async function micNeu() { return initMicAnzeige(await buildMic()); }
+$("mic-ns").onchange = e => { micSettings.ns = e.target.checked; micNeu(); };
+$("mic-ec").onchange = e => { micSettings.ec = e.target.checked; micNeu(); };
+$("mic-agc").onchange = e => { micSettings.agc = e.target.checked; micNeu(); };
 $("mic-lowcut").onchange = e => { micSettings.lowcut = e.target.checked; applyMicTuning(); };
 $("btn-mic-raw").onclick = () => {
   Object.assign(micSettings, { ns: false, ec: false, agc: false, lowcut: false, gate: 0 });
   $("mic-ns").checked = $("mic-ec").checked = $("mic-agc").checked = $("mic-lowcut").checked = false;
   $("mic-gate").value = 0; $("mic-gate-val").textContent = tt("Off", "Aus");
-  buildMic();
-  status("mic-status", tt("🎙 Raw mode: all filters off — pure mic sound. (Headphones required or you'll get echo!)", "🎙 Roh-Modus: Alle Filter aus — pur wie dein Mikro klingt. (Kopfhörer Pflicht, sonst Echo!)"));
+  micNeu().then(ok => { if (ok !== false) status("mic-status", tt("🎙 Raw mode: all filters off — pure mic sound. (Headphones required or you'll get echo!)", "🎙 Roh-Modus: Alle Filter aus — pur wie dein Mikro klingt. (Kopfhörer Pflicht, sonst Echo!)")); });
 };
 $("mic-gain").oninput = e => { micSettings.gain = parseFloat(e.target.value); $("mic-gain-val").textContent = Math.round(micSettings.gain * 100) + "%"; applyMicTuning(); };
 $("mic-gate").oninput = e => {
   micSettings.gate = parseFloat(e.target.value);
   $("mic-gate-val").textContent = micSettings.gate <= 0 ? tt("Off", "Aus") : Math.round(micSettings.gate * 100) + "%";
+  saveMic();
   syncBoothGateUI();
 };
 function syncBoothGateUI() {
@@ -3997,7 +4414,8 @@ $("booth-gate").oninput = e => {
 // Kein { once: true } — sonst verbraucht sich der Listener am ersten Klick, auch wenn dabei nichts passiert ist.
 function micKickstart() {
   if (micStream) { document.removeEventListener("click", micKickstart); return; }
-  if (document.querySelector("#scr-mic.active")) initMicScreen();
+  if (micRun || micTestBusy || localMicState === "blocked") return;   // läuft schon, oder der Browser sagt ohnehin nein
+  if (document.querySelector("#scr-mic.active")) initMicScreen().catch(() => {});
 }
 document.addEventListener("click", micKickstart);
 
@@ -4012,29 +4430,76 @@ function clearHostCreateTimer() {
   if (hostCreateTimer) { clearTimeout(hostCreateTimer); hostCreateTimer = null; }
 }
 let hostPeerStable = false; // erst nach erfolgreichem open — verhindert Close-Races beim Retry
-function wireHostPeerLifecycle() {
-  peer.on("connection", (conn) => setupHostConn(conn));
-  peer.on("disconnected", () => {
-    if (absichtlichWeg || hostHandoffActive || !peer || peer.destroyed) return;
-    wvBanner(tt("📴 Lost the line to the game server — re-registering …", "📴 Leitung zum Vermittlungsserver weg — melde neu an …"));
-    try { peer.reconnect(); } catch {}
-    setTimeout(() => { if (peer && !peer.disconnected) wvBannerAus(); }, 2500);
+
+// Es gibt immer nur EINEN geplanten nächsten Versuch. Erstellen, Beitreten, Wiederkommen und
+// Verlassen brechen vorher alles ab, was noch unterwegs ist — sonst schloss ein alter
+// Beitritts-Versuch Sekunden später den gerade erstellten Raum (und umgekehrt).
+let connectRetryTimer = null;
+function planConnectRetry(run, ms) {
+  clearTimeout(connectRetryTimer);
+  connectRetryTimer = setTimeout(() => { connectRetryTimer = null; run(); }, ms);
+}
+function cancelConnectAttempts() {
+  clearTimeout(connectRetryTimer); connectRetryTimer = null;
+  wvStop();
+  clearHostCreateTimer();
+  clearJoinFailTimers();
+  if (iceWatchTimer) { clearInterval(iceWatchTimer); iceWatchTimer = null; }
+}
+// Erst vergessen, dann schließen: die „close“-Meldungen der alten Leitung zählen dann nicht mehr
+// als Abbruch der aktuellen Verbindung.
+function dropPeer() {
+  const old = peer;
+  peer = null; hostConn = null;
+  if (old) { try { old.destroy(); } catch {} }
+}
+// Anmeldung beim Vermittlungsserver halten. Nie sofort im Ereignis neu anmelden: destroy() meldet
+// „disconnected“, bevor es fertig ist — ein reconnect() mittendrin öffnete eine Geister-Leitung, die
+// den Raumcode weiter besetzt hielt. Ohne Netz wird der Abstand größer statt dauerhaft zu feuern.
+function keepPeerRegistered(p, onLost, onBack) {
+  let tries = 0, timer = null, wacht = null;
+  const anmelden = p.neuAnmelden = () => {
+    if (p !== peer || p.destroyed || !p.disconnected || absichtlichWeg) return;
+    try { p.reconnect(); } catch (e) { console.warn("Neu anmelden:", e); return; }
+    // Kennt der Server die alte Leitung noch, hängt er die neue stillschweigend dran und schickt KEIN „open“ — der Hinweis
+    // „Leitung weg“ blieb dann für immer stehen, obwohl alles wieder ging. Hängt der Versuch ganz, nach 15 s von vorn.
+    let sek = 0, offen = 0;
+    clearInterval(wacht);
+    wacht = setInterval(() => {
+      if (p !== peer || p.destroyed || p.disconnected || p.open) { clearInterval(wacht); return; }
+      const ws = p.socket && p.socket._socket;
+      if (ws && ws.readyState === 1 && ++offen > 1) { p._open = true; p.emit("open", p.id); }
+      else if (++sek >= 15) p.disconnect();
+    }, 1000);
+  };
+  p.on("disconnected", () => {
+    if (p !== peer || absichtlichWeg || hostHandoffActive) return;
+    if (onLost) onLost();
+    clearTimeout(timer);
+    timer = setTimeout(anmelden, Math.min(10000, 200 * Math.pow(2, Math.min(tries++, 6))));
   });
+  p.on("open", () => { tries = 0; clearTimeout(timer); if (p === peer && onBack) onBack(); });
+}
+function wireHostPeerLifecycle(p) {
+  p.on("connection", (conn) => setupHostConn(conn));
+  keepPeerRegistered(p,
+    () => { if (hostPeerStable) wvBanner(tt("📴 Lost the line to the game server — re-registering …", "📴 Leitung zum Vermittlungsserver weg — melde neu an …")); },
+    () => { if (hostPeerStable) wvBannerAus(); });
   // Peer komplett tot → Raum-ID neu anmelden (sonst können Freunde nicht mehr rein)
-  peer.on("close", () => {
-    if (!hostPeerStable || absichtlichWeg || hostHandoffActive || !isHost || !raumCode) return;
+  p.on("close", () => {
+    if (p !== peer || !hostPeerStable || absichtlichWeg || hostHandoffActive || !isHost || !raumCode) return;
     hostPeerStable = false;
     wvBanner(tt("📴 Game server connection lost — reopening the room …", "📴 Spiel-Server-Verbindung weg — öffne Raum neu …"));
-    setTimeout(() => {
+    planConnectRetry(() => {
       if (absichtlichWeg || hostHandoffActive || !isHost || !raumCode) return;
       startHostPeer(0, true);
     }, 900);
   });
 }
 function startHostPeer(attempt, reopenOnly) {
-  clearHostCreateTimer();
+  cancelConnectAttempts();
   hostPeerStable = false;
-  if (peer) { try { peer.destroy(); } catch {} peer = null; }
+  dropPeer();
   const tryNr = Math.max(0, attempt | 0);
   const brokerIdx = tryNr % PEER_BROKERS.length;
   activeBrokerIdx = brokerIdx;
@@ -4053,8 +4518,7 @@ function startHostPeer(attempt, reopenOnly) {
   hostCreateTimer = setTimeout(() => {
     if (opened || finished) return;
     finished = true;
-    try { peer && peer.destroy(); } catch {}
-    peer = null;
+    dropPeer();
     if (tryNr + 1 < HOST_CREATE_MAX) {
       startHostPeer(tryNr + 1, !!reopenOnly);
       return;
@@ -4067,15 +4531,15 @@ function startHostPeer(attempt, reopenOnly) {
     SFX.err();
   }, 11000);
 
-  peer = new Peer(PEER_PREFIX + code, makePeerConfig(false, brokerIdx));
-  wireHostPeerLifecycle();
-  peer.on("open", () => {
-    if (finished) return;
+  const p = peer = new Peer(PEER_PREFIX + code, makePeerConfig(false, brokerIdx));
+  wireHostPeerLifecycle(p);
+  p.on("open", () => {
+    if (finished || p !== peer) return;
     opened = true;
     finished = true;
     clearHostCreateTimer();
-    myId = peer.id;
-    activeBrokerIdx = brokerIdx;
+    myId = p.id;
+    activeBrokerIdx = roomBrokerIdx = brokerIdx;
     hostPeerStable = true;
     if (reopenOnly) {
       // Spielerliste behalten, nur ID aktualisieren
@@ -4090,18 +4554,17 @@ function startHostPeer(attempt, reopenOnly) {
     enterLobby(code);
     loadSceneList();
   });
-  peer.on("error", (e) => {
+  p.on("error", (e) => {
     console.error("host peer error", e);
-    if (finished) return;
+    if (finished || p !== peer) return;
     if (e.type === "unavailable-id") {
       finished = true;
       clearHostCreateTimer();
       hostPeerStable = false;
-      try { peer.destroy(); } catch {}
-      peer = null;
+      dropPeer();
       if (reopenOnly) {
         // ID noch belegt — kurz warten und gleichen Code nochmal
-        setTimeout(() => startHostPeer(tryNr, true), 1200);
+        planConnectRetry(() => startHostPeer(tryNr, true), 1200);
         return;
       }
       raumCode = randCode();
@@ -4118,10 +4581,9 @@ function startHostPeer(attempt, reopenOnly) {
     if (!opened) {
       finished = true;
       clearHostCreateTimer();
-      try { peer && peer.destroy(); } catch {}
-      peer = null;
+      dropPeer();
       if (tryNr + 1 < HOST_CREATE_MAX) {
-        setTimeout(() => startHostPeer(tryNr + 1, !!reopenOnly), 700);
+        planConnectRetry(() => startHostPeer(tryNr + 1, !!reopenOnly), 700);
         return;
       }
       if (reopenOnly) {
@@ -4162,7 +4624,7 @@ function withPeerLib(run, tries = 0) {
 // Namen begrenzen: extrem lange Namen sprengen sonst Spielerliste und Podium
 const NAME_MAX = 24;
 function cleanName(raw) {
-  return String(raw || "").replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, NAME_MAX).trim();
+  return String(raw || "").replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, NAME_MAX).replace(/[\uD800-\uDBFF]$/, "").trim();   // kein halbes Emoji am Ende
 }
 
 $("btn-create").onclick = () => {
@@ -4170,6 +4632,8 @@ $("btn-create").onclick = () => {
   if (!myName) return status("start-status", tt("Enter a name first 😄", "Erst Namen eingeben, digga 😄"), true), SFX.err();
   saveName();
   withPeerLib(() => {
+    cancelConnectAttempts();
+    wvVersuch = 0; warSchonDrin = false; wvBannerAus();
     isHost = true;
     logicalHostKey = myKey;
     absichtlichWeg = false;
@@ -4186,6 +4650,8 @@ $("btn-join").onclick = () => {
   if (!isRoomCode(code)) return status("start-status", tt("The room code has 5 digits.", "Der Raumcode hat 5 Ziffern."), true), SFX.err();
   saveName();
   withPeerLib(() => {
+    cancelConnectAttempts();
+    wvBannerAus();
     absichtlichWeg = false; wvVersuch = 0; warSchonDrin = false; hostHandoffActive = false;
     logicalHostKey = null;
     gastBeitreten(code, false, 0);
@@ -4196,6 +4662,16 @@ let hostHandoffActive = false; // Host-Wechsel läuft — kein Doppel-Reconnect 
 
 function stripHostTag(name) {
   return String(name || "").replace(/\s*\(Host\)\s*$/i, "").trim();
+}
+/** Host: Name eines Gastes. Gibt es ihn im Raum schon, kommt eine Zahl dran — zwei „Max“ konnte vorher niemand auseinanderhalten. */
+function roomName(raw, self) {
+  const name = cleanName(stripHostTag(raw)) || (self && stripHostTag(self.name)) || "?";
+  const taken = new Set(players.filter(p => p !== self).map(p => stripHostTag(p.name).toLowerCase()));
+  if (!taken.has(name.toLowerCase())) return name;
+  for (let n = 2; ; n++) {
+    const next = name.slice(0, NAME_MAX - 3).trim() + " " + n;
+    if (!taken.has(next.toLowerCase())) return next;
+  }
 }
 function withHostTag(name) {
   return stripHostTag(name) + " (Host)";
@@ -4211,19 +4687,20 @@ function clearJoinFailTimers() {
   joinFailTimers = [];
 }
 function gastBeitreten(code, wiederkehr, attempt, preferBroker) {
+  cancelConnectAttempts();
   isHost = false;
   raumCode = code;
   const tryNr = Math.max(0, attempt | 0);
   const nBrokers = PEER_BROKERS.length;
-  const brokerIdx = (preferBroker != null && tryNr === 0)
-    ? (preferBroker | 0) % nBrokers
+  // Wiederkehr: Der Raum steht noch da, wo er war — nur jeder vierte Versuch fragt den anderen Server. Vorher galt nach jedem
+  // Fehlversuch der falsche als „zuletzt benutzt“: Kam der Host zurück, suchten die Gäste noch bis zu 20 Sekunden woanders
+  const brokerIdx = wiederkehr && preferBroker != null
+    ? (preferBroker + (tryNr % 4 === 2 ? 1 : 0)) % nBrokers
     : tryNr % nBrokers;
   const forceRelay = !wiederkehr && tryNr >= nBrokers;
   activeBrokerIdx = brokerIdx;
   const broker = PEER_BROKERS[brokerIdx];
-  if (iceWatchTimer) { clearInterval(iceWatchTimer); iceWatchTimer = null; }
-  clearJoinFailTimers();
-  if (peer) { try { peer.destroy(); } catch {} peer = null; }
+  dropPeer();
   let opened = false, joined = false, finished = false;
   let sawPeerUnavailable = false;
   let iceFailed = false;
@@ -4238,7 +4715,7 @@ function gastBeitreten(code, wiederkehr, attempt, preferBroker) {
     if (!wiederkehr && !noRetry && tryNr < JOIN_MAX_TRIES - 1) {
       const next = tryNr + 1;
       melde(tt("🔄 Trying the connection again… (", "🔄 Verbindung wird nochmal versucht… (") + (next + 1) + "/" + JOIN_MAX_TRIES + ")");
-      setTimeout(() => gastBeitreten(code, false, next), 700 + tryNr * 400);
+      planConnectRetry(() => gastBeitreten(code, false, next), 700 + tryNr * 400);
       return;
     }
     const tip = ((opts && opts.skipTip) || /Hotspot|blockiert|Tipp|blocked|Tip:|firewall/i.test(msg)) ? "" : " " + NETZ_TIP();
@@ -4258,21 +4735,26 @@ function gastBeitreten(code, wiederkehr, attempt, preferBroker) {
   } else {
     melde(tt("① Connecting to the game server …", "① Verbinde zum Spiel-Server …"));
   }
-  peer = new Peer(makePeerConfig(forceRelay, brokerIdx));
+  const p = peer = new Peer(makePeerConfig(forceRelay, brokerIdx));
+  keepPeerRegistered(p);
 
   // Schritt 1: Broker/WebSocket — wenn das schon scheitert, kann er auch keine Lobby hosten
   joinFailTimers.push(setTimeout(() => {
     if (!opened) failJoin(tt("❌ Game server unreachable (signaling blocked). ", "❌ Spiel-Server nicht erreichbar (Vermittlung blockiert). ") + SERVER_BUSY_TIP() + " " + BROKER_TIP(), { skipTip: true });
   }, 12000));
 
-  peer.on("open", () => {
-    if (finished || joined) return;
+  p.on("open", () => {
+    if (finished || joined || p !== peer) return;
     opened = true;
-    myId = peer.id;
+    // Den eigenen Eintrag mitnehmen: Bis der Host antwortet, stand er noch unter der alten Adresse und myRoles() war leer.
+    // Eine Aufnahme, die genau dann fertig wurde, ging verloren (am Stück) oder ließ eine übersprungene Rolle für immer offen
+    const ich = players.find(q => q.id === myId);
+    myId = p.id;
+    if (ich) ich.id = myId;
     // Alten „Broker öffnen“-Timer weg — sonst kann er später stören
     clearJoinFailTimers();
     melde(tt("② Game server OK (", "② Spiel-Server OK (") + broker.label + tt(") — looking for room ", ") — suche Raum ") + code + " …");
-    const myConn = hostConn = peer.connect(PEER_PREFIX + code, { reliable: true });
+    const myConn = hostConn = p.connect(PEER_PREFIX + code, { reliable: true });
     const aktuell = () => myConn === hostConn;   // alte, ersetzte Verbindungen ignorieren
 
     // Schritt 2: Host finden / verbinden — kein endloses „suche Raum“ ohne Meldung
@@ -4314,11 +4796,12 @@ function gastBeitreten(code, wiederkehr, attempt, preferBroker) {
       clearJoinFailTimers();
       if (iceWatchTimer) { clearInterval(iceWatchTimer); iceWatchTimer = null; }
       warSchonDrin = true;
-      activeBrokerIdx = brokerIdx;
-      if (handoffBrokerIdx != null || hostHandoffActive) handoffBrokerIdx = brokerIdx;
+      try { myConn.dataChannel.addEventListener("message", () => { letztesZeichen = Date.now(); }); } catch {}   // auch Teile einer großen Nachricht sind ein Lebenszeichen
+      activeBrokerIdx = roomBrokerIdx = brokerIdx;
       // Handoff-Disconnect vorbei — ab hier bei Abbruch wieder normal nachfassen
       hostHandoffActive = false;
-      sendHost({ t: "hello", name: stripHostTag(myName), avatar: myAvatar, accessory: myAccessory, key: myKey, micState: currentMicState() });
+      leitungTot(myConn);
+      sendHello(wiederkehr);
       if (wiederkehr) nachreichen();
       if (wiederkehr) {
         wvBanner(tt("🔌 Reconnected — catching up …", "🔌 Wieder verbunden — hole den Stand …"));
@@ -4329,45 +4812,44 @@ function gastBeitreten(code, wiederkehr, attempt, preferBroker) {
       }
     });
     let iceTicks = 0;
-    iceWatchTimer = setInterval(() => {
+    if (iceWatchTimer) clearInterval(iceWatchTimer);
+    const iceWatch = iceWatchTimer = setInterval(() => {
+      const stopWatch = () => { clearInterval(iceWatch); if (iceWatchTimer === iceWatch) iceWatchTimer = null; };
+      if (!aktuell()) { stopWatch(); return; }
       iceTicks++;
-      const pc = hostConn && hostConn.peerConnection;
+      const pc = myConn.peerConnection;
       if (!pc) {
-        if (iceTicks > 20) { clearInterval(iceWatchTimer); iceWatchTimer = null; }
+        if (iceTicks > 20) stopWatch();
         return;
       }
       const st = pc.iceConnectionState;
       if (!joined && (st === "failed" || st === "closed")) {
         iceFailed = true;
-        clearInterval(iceWatchTimer); iceWatchTimer = null;
+        stopWatch();
         failJoin(tt("❌ Game server OK, but direct connection AND relay are blocked. ", "❌ Spiel-Server ok, aber Direktverbindung UND Relay blockiert. ") + BROKER_TIP(), { skipTip: true });
         return;
       }
       if (joined && (st === "failed" || st === "closed")) {
-        clearInterval(iceWatchTimer); iceWatchTimer = null;
+        stopWatch();
         verbindungWeg();
         return;
       }
-      if (joined && iceTicks > 90) {
-        clearInterval(iceWatchTimer); iceWatchTimer = null;
-      }
+      if (joined && iceTicks > 90) stopWatch();
     }, 2000);
-    myConn.on("data", (msg) => { if (aktuell()) handleMsg(msg, myConn); });
-    myConn.on("close", () => { if (aktuell()) verbindungWeg(); });
+    // PeerJS meldet einen Abbruch oft doppelt (erst „error“, dann „close“) — nur einmal zählen
+    const abbruch = () => { hostConn = null; verbindungWeg(); };
+    myConn.on("data", (msg) => { if (aktuell()) { letztesZeichen = Date.now(); handleMsg(msg, myConn); } });
+    myConn.on("close", () => { if (aktuell()) abbruch(); });
     myConn.on("error", (e) => {
       console.error("conn error", e);
       if (!aktuell()) return;
       if (!joined) failJoin(tt("Connection error to the host: ", "Verbindungsfehler zum Host: ") + (e.type || e));
-      else verbindungWeg();
+      else if (!myConn.open) abbruch();
     });
   });
-  peer.on("disconnected", () => {
-    if (!absichtlichWeg && !hostHandoffActive && peer && !peer.destroyed) {
-      try { peer.reconnect(); } catch {}
-    }
-  });
-  peer.on("error", (e) => {
+  p.on("error", (e) => {
     console.error("peer error", e);
+    if (p !== peer) return;
     if (e.type === "peer-unavailable") {
       sawPeerUnavailable = true;
       // Wiederkehr / Host-Handoff: Broker rotieren, nicht ewig auf Cloud-0 hängen
@@ -4375,7 +4857,7 @@ function gastBeitreten(code, wiederkehr, attempt, preferBroker) {
         finished = true;
         clearJoinFailTimers();
         if (tryNr < JOIN_MAX_TRIES - 1) {
-          setTimeout(() => gastBeitreten(code, true, tryNr + 1, preferBroker != null ? preferBroker : activeBrokerIdx), 450);
+          planConnectRetry(() => gastBeitreten(code, true, tryNr + 1, preferBroker != null ? preferBroker : roomBrokerIdx), 450);
           return;
         }
         planeWiederverbindung();
@@ -4401,46 +4883,78 @@ function gastBeitreten(code, wiederkehr, attempt, preferBroker) {
 }
 
 // ── Automatisch wieder reinkommen ────────────────────────────
+// Handy entsperrt oder Netz gewechselt: Die Leitung sieht noch bis zu 40 Sekunden „offen“ aus, obwohl nichts mehr ankommt —
+// alle Klicks gingen so lange ins Leere. Kurz anklopfen; kommt gar nichts zurück, sofort neu verbinden.
+let letztesZeichen = 0, klopfTimer = null, pongConn = null, geklopft = null;   // pongConn: dieser Host antwortet auf „ping“ (ältere Versionen nicht)
+function leitungPruefen() {
+  if (isHost || absichtlichWeg || !raumCode) return;
+  if (wvTimer) { wvStop(); gastBeitreten(raumCode, true, 0, roomBrokerIdx); return; }   // wartet auf den nächsten Versuch: jetzt gleich, nicht erst in 8–15 s
+  if (!hostConn?.open && warSchonDrin && wvVersuch >= WV_MAX) { wvVersuch = 0; planeWiederverbindung(); return; }   // hatte schon aufgegeben
+  if (!hostConn || !hostConn.open) return;
+  const c = hostConn, seit = Date.now();
+  const stau = () => (c.dataChannel?.bufferedAmount || 0) + (c.bufferSize || 0) * CHUNK_SIZE;
+  let rest = stau();
+  sendHost({ t: "ping" });
+  if (pongConn !== c) return;
+  clearTimeout(klopfTimer);
+  const nachsehen = () => {
+    if (c !== hostConn || letztesZeichen >= seit) return;
+    // Gehen gerade die eigenen Takes raus, steht das „ping“ dahinter an: Solange der Stapel kleiner wird, lebt die Leitung
+    const jetzt = stau();
+    if (jetzt < rest) { rest = jetzt; klopfTimer = setTimeout(nachsehen, 4000); return; }
+    hostConn = null; try { c.close(); } catch {} verbindungWeg();
+  };
+  klopfTimer = setTimeout(nachsehen, 4000);
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) leitungPruefen(); });
+window.addEventListener("online", () => {
+  if (peer && peer.neuAnmelden) peer.neuAnmelden();
+  leitungPruefen();
+});
+// Lädt der Host die Seite neu, ist der Raum für alle weg → vorher nachfragen
+window.addEventListener("beforeunload", e => {
+  if (isHost && !absichtlichWeg && players.length > 1) { e.preventDefault(); e.returnValue = ""; }
+});
 function verbindungWeg() {
   if (isHost || absichtlichWeg || !raumCode || hostHandoffActive) return;
   planeWiederverbindung();
 }
 
-let handoffBrokerIdx = null; // nach Host-Wechsel: zuerst denselben Spiel-Server wie der neue Host
 function planeWiederverbindung() {
   // hostHandoffActive bewusst erlaubt — sonst stirbt der Rejoin nach „Host geben“
   if (isHost || absichtlichWeg || !raumCode || !warSchonDrin) return;
   // Während Aufnahme/Premiere knackt die Leitung öfter (große Audio-Pakete) —
   // deshalb mehr Versuche, bevor wir aufgeben.
-  const maxVersuche = 25;
-  if (wvVersuch >= maxVersuche) {
+  if (wvVersuch >= WV_MAX) {
     // Mitten in einer Runde nicht aufgeben: Hat der Host länger kein Internet, sollen die
     // fertigen Takes ankommen, sobald er zurück ist — also alle 15 s weiter anklopfen.
     if (["scr-booth", "scr-wait", "scr-record", "scr-playback"].includes(aktuellePhase())) {
       wvBanner(tt("📴 Host unreachable — your takes are safe, still trying to get back in …", "📴 Host nicht erreichbar — deine Takes sind sicher, versuche weiter reinzukommen …"), true);
-      clearTimeout(wvTimer);
-      const prefer = (handoffBrokerIdx != null) ? handoffBrokerIdx : activeBrokerIdx;
-      wvTimer = setTimeout(() => gastBeitreten(raumCode, true, wvVersuch % JOIN_MAX_TRIES, prefer), 15000);
+      versucheIn(15000, 0);
       return;
     }
     wvBanner(tt("❌ Can’t get back in. Is the host still running? ", "❌ Komme nicht mehr rein. Läuft der Host noch? ") + NETZ_TIP(), true);
     return;
   }
-  clearTimeout(wvTimer);
   wvVersuch++;
   // Erst schnell probieren, dann in immer größeren Abständen — so ist ein kurzes
   // WLAN-Zucken sofort überbrückt, ohne den Host mit Anfragen zu überschütten.
   const warten = Math.min(8000, Math.round(500 * Math.pow(1.45, wvVersuch - 1)));
-  wvBanner(tt("📴 Connection lost — trying to get back in … (", "📴 Verbindung weg — versuche wieder reinzukommen … (") + wvVersuch + "/" + maxVersuche + ")");
-  const prefer = (handoffBrokerIdx != null) ? handoffBrokerIdx : activeBrokerIdx;
-  const attempt = (wvVersuch - 1) % JOIN_MAX_TRIES;
-  wvTimer = setTimeout(() => gastBeitreten(raumCode, true, attempt, prefer), warten);
+  wvBanner(tt("📴 Connection lost — trying to get back in … (", "📴 Verbindung weg — versuche wieder reinzukommen … (") + wvVersuch + "/" + WV_MAX + ")");
+  versucheIn(warten, (wvVersuch - 1) % JOIN_MAX_TRIES);
 }
+const WV_MAX = 25;
+function versucheIn(ms, attempt) {
+  wvStop();
+  wvTimer = setTimeout(() => { wvTimer = null; gastBeitreten(raumCode, true, attempt, roomBrokerIdx); }, ms);
+}
+function wvStop() { clearTimeout(wvTimer); wvTimer = null; }
 
 function wvBanner(text, dauerhaft) {
   const el = $("wv-banner");
   if (!el) return;
-  el.textContent = text;
+  el.textContent = text + "  ✕";   // antippen schließt: auf dem Handy lag er sonst dauerhaft über Sprache, Musik und Mikro-Knopf
+  el.onclick = wvBannerAus; el.style.cursor = "pointer";
   el.style.display = "";
   el.style.background = dauerhaft ? "var(--hot)" : "#c9821f";
 }
@@ -4478,7 +4992,11 @@ lobbyAudio.volume = musicVol;
 const MUSIC_SCREENS = new Set(["scr-mic", "scr-avatar", "scr-start", "scr-lobby", "scr-wait", "scr-final"]);
 
 // ── Lobby-Musik-Visualizer: kleine EQ-Bars, solange Musik läuft ──
-let lobbyAn = null, lobbyVizRAF = null;
+let lobbyAn = null, lobbyGain = null, lobbyVizRAF = null;
+function applyMusicVol() {
+  lobbyAudio.volume = musicVol;
+  if (lobbyGain) lobbyGain.gain.value = VOLUME_FIXED ? musicVol : 1;
+}
 let lobbyVizData = null;
 function ensureLobbyAnalyser() {
   if (lobbyAn) return lobbyAn;
@@ -4486,7 +5004,9 @@ function ensureLobbyAnalyser() {
     const ctx = getCtx();
     const src = ctx.createMediaElementSource(lobbyAudio);
     lobbyAn = ctx.createAnalyser(); lobbyAn.fftSize = 64;
-    src.connect(lobbyAn); lobbyAn.connect(ctx.destination);
+    lobbyGain = ctx.createGain();
+    src.connect(lobbyAn); lobbyAn.connect(lobbyGain); lobbyGain.connect(ctx.destination);
+    applyMusicVol();
   } catch (e) { /* schon verbunden (z.B. via elementSource) oder AudioContext noch nicht bereit */ }
   return lobbyAn;
 }
@@ -4534,12 +5054,12 @@ function drawLobbyViz() {
 
 function updateLobbyMusic() {
   const active = document.querySelector(".screen.active")?.id;
-  const want = musicOn && MUSIC_SCREENS.has(active);
+  const want = musicOn && MUSIC_SCREENS.has(active) && !BG.running && !micTestBusy && !(IS_PHONE && document.hidden);   // nie zwei Lieder übereinander
   if (want) {
     ensureLobbySrc();
     try { getCtx().resume(); } catch {}
     ensureLobbyAnalyser();
-    lobbyAudio.volume = musicVol;
+    applyMusicVol();
     lobbyAudio.play().catch(() => {});
     drawLobbyViz();
   } else {
@@ -4559,12 +5079,17 @@ function stopLobbyPreview() {
 // show() um Musik-Update erweitern
 const _origShow = show;
 show = function(id) {
+  // Premiere geht mitten im Klick-Battle auf: der nächste schnelle Klick darf dort nicht „Neue Runde“ treffen
+  const gehaemmert = cbActive && id !== "scr-wait" && aktuellePhase() === "scr-wait" ? $(id) : null;
   _origShow(id);
+  if (gehaemmert) { gehaemmert.style.pointerEvents = "none"; setTimeout(() => { gehaemmert.style.pointerEvents = ""; }, 700); }
   // Vorschau aus der Lobby weiterlaufen lassen = Geister-Ton in Booth/Premiere
   if (id !== "scr-lobby") stopLobbyPreview();
   // Siegerehrung: Wiederholung stoppen, aber ein laufendes Video-Speichern nicht abbrechen
-  if (id === "scr-final" && $("dl-progress")?.style.display === "none") stopPremPlayback();
+  if (id === "scr-final" && $("dl-progress")?.style.display === "none") { stopPremPlayback(); if (premPaused) { premPaused = false; if (ctxAsleep()) getCtx(); } }
   updateLobbyMusic();
+  if (id === "scr-wait") renderRedoPanel("redo-panel-wait");   // wer diesmal nur zuschaut, sah hier noch seine Zeilen der letzten Runde und konnte damit fremde überschreiben
+  if (id === "scr-lobby") syncHostUi();   // außerhalb der Lobby aufgerufen blendet es die Host-Karten aus: Der Raum-Besitzer bekam sie danach nie zurück
   if (id === "scr-lobby" || id === "scr-wait") { startTipRotation(); renderSettingsView(); } else clearInterval(tipTimer);
   // Ingame (Booth/Aufnahme) ruhig halten: keine Ablenkung
   const calm = id === "scr-booth" || id === "scr-record";
@@ -4576,8 +5101,14 @@ show = function(id) {
   const spL = document.getElementById("side-panel-left"), spR = document.getElementById("side-panel-right");
   [spL, spR].forEach(sp => { if (sp) sp.style.visibility = showPanels ? "visible" : "hidden"; });
   if (showPanels) setTimeout(renderDrawBoard, 30);   // Canvas war ggf. gerade erst sichtbar -> Größe neu berechnen & zeichnen
+  // Handy/Tablet: während einer Runde nicht einschlafen lassen — mit dem Bildschirm ging auch die
+  // Verbindung aus, z. B. beim Warten auf die anderen
+  if (IS_PHONE) keepAwake("runde", !!raumCode && id !== "scr-start");   // auch in der Lobby: schläft das Handy des Hosts ein, ist der Raum für alle weg
   document.body.classList.toggle("ingame", calm);
+  // Nach unten wischen lädt auf dem Handy sonst die Seite neu — mitten in der Runde
+  document.documentElement.classList.toggle("im-raum", id !== "scr-start");
   document.body.classList.toggle("booth-on", id === "scr-booth");
+  document.body.classList.toggle("final-on", id === "scr-final");
   document.body.classList.toggle("still", id === "scr-avatar");   // hunderte Bilder: Hintergrund steht still
 };
 
@@ -4590,7 +5121,7 @@ window.addEventListener("DOMContentLoaded", () => {
   };
   $("music-vol").oninput = e => {
     musicVol = parseFloat(e.target.value);
-    lobbyAudio.volume = musicVol;
+    applyMusicVol();
     try { localStorage.setItem("ss_musicvol", musicVol); } catch {}
     if (musicVol > 0 && !musicOn) { musicOn = true; updateLobbyMusic(); }
   };
@@ -4603,6 +5134,7 @@ document.addEventListener("click", () => {
 }, { once: true });
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
+    if (IS_PHONE) updateLobbyMusic();   // sonst spielt die Lobby-Musik über Messenger und Sperrbildschirm weiter
     stopLobbyViz();
     stopGateLoop();
   } else {
@@ -4615,7 +5147,7 @@ document.addEventListener("visibilitychange", () => {
 document.addEventListener("ss-langchange", () => {
   try { renderAchButtons(); renderDaily(); if ($("ach-overlay") && $("ach-overlay").style.display !== "none") renderAchList(); if ($("profile-overlay") && $("profile-overlay").style.display !== "none") renderProfile(); } catch {}
   try {
-    if ($("scr-booth")?.classList.contains("active") && typeof renderLine === "function") renderLine();
+    if (!recording && !recBusy && $("scr-booth")?.classList.contains("active")) renderLine();
     if (typeof renderRedoPanel === "function") {
       renderRedoPanel("redo-panel-wait");
       renderRedoPanel("redo-panel-prem");
@@ -4655,7 +5187,7 @@ function emojiBroadcast(pid, char) {
 }
 function showEmoji(pid, char) {
   const layer = document.getElementById("emoji-layer");
-  if (!layer) return;
+  if (!layer || document.hidden || layer.childElementCount >= 40) return;   // Dauerfeuer bremst sonst alle Geräte im Raum
   const el = document.createElement("div");
   el.className = "flyemoji";
   el.style.left = (10 + Math.random() * 80) + "%";
@@ -4711,6 +5243,8 @@ document.addEventListener("ss-langchange", () => {
     // Sprachwechsel unnötig die ganze Bildersammlung)
     try { if (typeof renderAvatarPicker === "function" && $("avatar-grid")?.childElementCount) renderAvatarPicker(); } catch {}
     renderPlayers();
+    renderSceneTitle(); populateTeamSceneSelect(); renderPackUi(); renderPackList();
+    if ($("patchnotes-overlay").style.display !== "none") renderPatchNotes();
     try { if (typeof renderBoothPlayers === "function") renderBoothPlayers(); } catch {}
     try { if (typeof checkStartable === "function") checkStartable(); } catch {}
     try { if (typeof renderRoles === "function") renderRoles(); } catch {}
@@ -4719,6 +5253,7 @@ document.addEventListener("ss-langchange", () => {
     try { if (typeof renderSceneGrid === "function") renderSceneGrid(); } catch {}
     try { rotateTip(); } catch {}
     try { rotateFunFact(); } catch {}
+    try { renderTTT(); renderRPS(); renderDice(); renderWins(); } catch {}
     try {
       const link = $("btn-copy-link");
       if (link && !/✅/.test(link.textContent || "")) link.textContent = t("lobby.link");
@@ -4763,10 +5298,15 @@ const BG = {
   keyDown: [false, false],
   startedAt: 0, countdownUntil: 0, vol: 0.5,
   parts: [], flash: [0, 0], shake: 0, ringPop: [0, 0], pulse: 0, lastBeat: -1,
+  clkT: -1, clkAt: 0, drawAt: 0,
 };
 const BG_APPROACH = 0.62;                      // Sekunden von oben bis zur Linie -- kurz = die Noten schießen runter
 const BG_WINDOWS = [[0.075, "perfect", 300], [0.13, "good", 180], [0.2, "ok", 80]];
 const BG_KEYS = { f: 0, j: 1 };
+// Buchstabe laut Tastaturbelegung, sonst die Taste an der Stelle von F/J (kyrillisch, griechisch …)
+const bgLane = e => BG_KEYS[(e.key || "").toLowerCase()] ?? { KeyF: 0, KeyJ: 1 }[e.code];
+// Fensterwechsel mit gedrückter Taste: das Loslassen kommt nie an, die Spur blieb sonst „gedrückt“
+window.addEventListener("blur", () => [0, 1].forEach(L => { if (BG.keyDown[L]) { BG.keyDown[L] = false; if (BG.running) bgRelease(L); } }));
 
 async function bgLoadChart() {
   if (BG.chart) return BG.chart;
@@ -4818,7 +5358,10 @@ function bgAddHit(kind, points) {
 
 function bgNow() {
   if (!BG.audio) return 0;
-  return BG.audio.currentTime;
+  // Firefox zählt currentTime nur alle ~40 ms weiter → dazwischen mit der Uhr weiterrechnen, sonst ruckeln die Noten
+  const t = BG.audio.currentTime, now = performance.now();
+  if (t !== BG.clkT || BG.audio.paused) { BG.clkT = t; BG.clkAt = now; return t; }
+  return t + Math.min(0.05, (now - BG.clkAt) / 1000);
 }
 
 function bgHitAttempt(lane) {
@@ -4867,17 +5410,20 @@ function bgDraw() {
   const hitY = H - 52;
   const laneW = W / 2;
   const t = bgNow();
+  // Effekte nach Zeit statt pro Bild: auf 144/240-Hz-Bildschirmen waren Blitz und Funken sonst nach 0,1–0,2 s weg
+  const jetzt = performance.now(), k = Math.min(4, Math.max(0, (jetzt - (BG.drawAt || jetzt)) / 16.67));
+  BG.drawAt = jetzt;
 
   // Kamerawackler nach einem Treffer
   g.setTransform(1, 0, 0, 1, 0, 0);
   if (BG.shake > 0.1) {
     g.translate((Math.random() - .5) * BG.shake, (Math.random() - .5) * BG.shake);
-    BG.shake *= 0.82;
+    BG.shake *= 0.82 ** k;
   }
   g.clearRect(-10, -10, W + 20, H + 20);
 
   // Hintergrund pulsiert im Takt
-  BG.pulse *= 0.9;
+  BG.pulse *= 0.9 ** k;
   const bpmSec = 60 / ((BG.chart && BG.chart.bpm) || 235) * 2;
   const beatIdx = Math.floor(t / bpmSec);
   if (beatIdx !== BG.lastBeat) { BG.lastBeat = beatIdx; BG.pulse = 1; }
@@ -4902,7 +5448,7 @@ function bgDraw() {
     if (BG.flash[L] > 0.02) {
       g.fillStyle = `rgba(255,255,255,${BG.flash[L] * 0.13})`;
       g.fillRect(x + 5, 0, laneW - 10, hitY);
-      BG.flash[L] *= 0.84;
+      BG.flash[L] *= 0.84 ** k;
     }
   }
 
@@ -4948,7 +5494,7 @@ function bgDraw() {
         g.fillRect(cx - 14, hitY + 26, 28 * p, 3);
         g.fillStyle = "rgba(255,255,255,.14)";
         g.fillRect(cx - 14 + 28 * p, hitY + 26, 28 * (1 - p), 3);
-        if (Math.random() < 0.5) BG.parts.push({ lane: n.lane, x: (Math.random()-.5)*18, y: 0,
+        if (Math.random() < 0.5 * k) BG.parts.push({ lane: n.lane, x: (Math.random()-.5)*18, y: 0,
           vx: (Math.random()-.5)*1.6, vy: -1.4 - Math.random()*1.6, life: .8, col: "#5fe3a1", r: 1.3 + Math.random()*1.5 });
       }
     }
@@ -4983,7 +5529,7 @@ function bgDraw() {
     if (BG.ringPop[L] > 0.02) {              // Ring, der beim Treffer aufploppt
       g.beginPath(); g.arc(cx, hitY, 19 + (1 - BG.ringPop[L]) * 20, 0, Math.PI * 2);
       g.strokeStyle = `rgba(${base},${BG.ringPop[L] * .7})`; g.lineWidth = 2.5; g.stroke();
-      BG.ringPop[L] *= 0.88;
+      BG.ringPop[L] *= 0.88 ** k;
     }
     const pressed = BG.keyDown[L];
     g.save();
@@ -5001,7 +5547,7 @@ function bgDraw() {
   // Funken
   for (let i = BG.parts.length - 1; i >= 0; i--) {
     const p = BG.parts[i];
-    p.x += p.vx; p.y += p.vy; p.vy += 0.16; p.life -= 0.035;
+    p.x += p.vx * k; p.y += p.vy * k; p.vy += 0.16 * k; p.life -= 0.035 * k;
     if (p.life <= 0) { BG.parts.splice(i, 1); continue; }
     const px = p.lane * laneW + laneW / 2 + p.x;
     g.globalAlpha = Math.max(0, p.life);
@@ -5027,7 +5573,11 @@ function bgTick() {
     return;
   } else if (cd && cd.classList.contains("show")) {
     cd.classList.remove("show");
-    BG.audio.play().catch(() => {});
+    BG.audio.play().catch(e => {
+      if (!BG.running || (e && e.name === "AbortError")) return;
+      bgStop(false);
+      status("bg-result", tt("🔇 The song couldn’t start — please press Start again.", "🔇 Das Lied konnte nicht starten — bitte nochmal auf Start."), true);
+    });
   }
 
   // Verpasste Noten einsammeln
@@ -5042,7 +5592,10 @@ function bgTick() {
 }
 
 async function bgStart() {
+  // Noch im Klick anlegen: der Song startet erst nach dem Countdown, und dann sperrte Safari ihn — das Spiel stand still
+  if (!BG.audio) { BG.audio = new Audio("beatgame.mp3"); BG.audio.preload = "auto"; BG.audio.load(); }
   const chart = await bgLoadChart();
+  if (!["scr-lobby", "scr-wait"].includes(aktuellePhase())) return;   // inzwischen ging die Runde los
   if (!chart) { status("bg-result", tt("Beat chart not found.", "Beat-Chart nicht gefunden."), true); return; }
   bgStop(false);
 
@@ -5054,9 +5607,10 @@ async function bgStart() {
   $("bg-score").textContent = "0"; $("bg-combo").textContent = "0";
   $("bg-result").textContent = "";
   $("bg-start").style.display = "none"; $("bg-stop").style.display = "";
+  status("bg-result", "");
+  const c = $("bg-canvas"); if (c && c.clientWidth) c.width = c.clientWidth;   // sonst werden die runden Noten oval gezogen
 
-  if (!BG.audio) { BG.audio = new Audio("beatgame.mp3"); BG.audio.preload = "auto"; }
-  BG.audio.volume = BG.vol;
+  setVolume(BG.audio, BG.vol);
   BG.audio.currentTime = 0;
 
   lobbyAudio.pause();                       // Lobby-Musik aus, sonst hört man zwei Songs übereinander
@@ -5087,9 +5641,27 @@ function bgStop(showResult, aborted) {
   updateLobbyMusic();                       // Lobby-Musik ggf. wieder an
 }
 
+/** Liegt ein Fenster über der Seite (Patch Notes, Profil, Nachfrage …)? Dann gehören die Tasten dorthin. */
+function windowOpen() {
+  return [...document.querySelectorAll("#patchnotes-overlay,#leave-confirm-overlay,.ss-modal")].find(o => o.style.display !== "none");
+}
+// Tab springt innerhalb des Fensters im Kreis — sonst landete man auf Knöpfen dahinter, die man nicht sieht
 document.addEventListener("keydown", e => {
+  const box = e.key === "Tab" && windowOpen();
+  if (!box) return;
+  const stops = [...box.querySelectorAll("button,a[href],input,select,textarea")].filter(x => !x.disabled && x.getClientRects().length && getComputedStyle(x).visibility !== "hidden");
+  if (!stops.length) return;
+  const first = stops[0], last = stops[stops.length - 1], at = document.activeElement;
+  if (!box.contains(at) || at === (e.shiftKey ? first : last)) { e.preventDefault(); (e.shiftKey ? last : first).focus(); }
+});
+// Fenster schmaler gezogen → Panel samt Stopp-Knopf ist weg; wieder breit → Tafel neu zeichnen
+try { matchMedia("(min-width:1600px)").addEventListener("change", e => { if (!e.matches) { if (BG.running) bgStop(false); } else renderDrawBoard(); }); } catch {}
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") { $("patchnotes-overlay").style.display = "none"; $("btn-leave-cancel").onclick(); }
   const tag = (e.target && e.target.tagName) || "";
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.target.isContentEditable) return;
+  // Schieberegler behalten nach dem Ziehen den Fokus — dort tippt niemand: F/J und die Leertaste sollen weiter gehen
+  if ((tag === "INPUT" && e.target.type !== "range") || tag === "TEXTAREA" || tag === "SELECT" || e.target.isContentEditable) return;
+  if (windowOpen()) return;   // sonst startete die Leertaste dahinter eine Aufnahme
 
   // Leertaste in der Booth = Aufnehmen / Stoppen (wie der große Aufnahme-Knopf)
   if ((e.code === "Space" || e.key === " ") && document.querySelector("#scr-booth.active")) {
@@ -5103,14 +5675,14 @@ document.addEventListener("keydown", e => {
   }
 
   if (!BG.running) return;
-  const lane = BG_KEYS[e.key.toLowerCase()];
+  const lane = bgLane(e);
   if (lane === undefined || BG.keyDown[lane]) return;
   e.preventDefault();
   BG.keyDown[lane] = true;
   bgHitAttempt(lane);
 });
 document.addEventListener("keyup", e => {
-  const lane = BG_KEYS[(e.key || "").toLowerCase()];
+  const lane = bgLane(e);
   if (lane === undefined) return;
   BG.keyDown[lane] = false;
   if (BG.running) bgRelease(lane);
@@ -5130,7 +5702,7 @@ function showToast(text, kind) {
   if (!host) {
     host = document.createElement("div");
     host.id = "toast-host";
-    host.style.cssText = "position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:120;display:flex;flex-direction:column;gap:8px;align-items:center;pointer-events:none";
+    host.style.cssText = "position:fixed;top:calc(14px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);width:max-content;max-width:min(92vw,560px);z-index:120;display:flex;flex-direction:column;gap:8px;align-items:center;pointer-events:none";
     document.body.appendChild(host);
   }
   const t = document.createElement("div");
@@ -5166,7 +5738,7 @@ function burstConfetti(mega) {
     p.style.animationDelay = (Math.random() * (mega ? 0.45 : 0.15)) + "s";
     p.style.animationDuration = (1.2 + Math.random() * 1.1) + "s";
     layer.appendChild(p);
-    setTimeout(() => p.remove(), 2200);
+    setTimeout(() => p.remove(), 2800);
   }
 }
 
@@ -5197,18 +5769,20 @@ const duelVotes = {};         // Host: voterId -> "a" | "b"
 // RAUM VERLASSEN — sauberer Reset ohne Seiten-Reload
 // ═════════════════════════════════════════════════════════════
 function leaveRoom(statusMsg) {
+  pendingConfirm = null; $("leave-confirm-overlay").style.display = "none";   // eine offene Rückfrage gehört zum alten Raum
   closeLibraryPreview();
   // Bewusst gegangen: kein Wiederverbinden versuchen, und der Host soll den Platz
   // sofort räumen statt ihn zwei Minuten freizuhalten.
   absichtlichWeg = true;
   hostHandoffActive = false;
-  handoffBrokerIdx = null;
   logicalHostKey = null;
   raumCode = null;
-  clearTimeout(wvTimer); wvVersuch = 0; wvBannerAus();
-  clearJoinFailTimers();
-  if (iceWatchTimer) { clearInterval(iceWatchTimer); iceWatchTimer = null; }
-  if (!isHost && hostConn && hostConn.open) { try { sendHost({ t: "bye" }); } catch {} }
+  cancelConnectAttempts();
+  wvVersuch = 0; warSchonDrin = false; wvBannerAus();
+  // Abmelden: der Host räumt den Platz sofort, und geht der Host selbst, wissen alle, dass der Raum
+  // zu ist — sonst versuchten die Gäste minutenlang, in einen geschlossenen Raum zurückzukommen.
+  if (isHost) broadcast({ t: "kicked", closed: true });
+  else sendHost({ t: "bye" });
   rueckkehrTimer.forEach(t => clearTimeout(t)); rueckkehrTimer.clear();
   try { if (lineRec && lineRec.state === "recording") lineRec.stop(); } catch {}
   clearInterval(recTimer); clearInterval(cbTimer);
@@ -5217,20 +5791,22 @@ function leaveRoom(statusMsg) {
   stopLobbyViz();
   clearTimeout(stateBroadcastTimer); stateBroadcastTimer = null;
   ["preview","booth-video","play-video","rec-video"].forEach(id => { const v = $(id); if (v) { v.pause(); v.removeAttribute("src"); v.load(); } });
-  try { peer && peer.destroy(); } catch {}
+  // Kurz warten, damit die Abmeldung noch rausgeht; ab hier ist die alte Leitung schon vergessen
+  const oldPeer = peer;
   peer = null; hostConn = null; conns.clear();
+  if (oldPeer) setTimeout(() => { try { oldPeer.destroy(); } catch {} }, 300);
   isHost = false; players = []; scene = null;
   clearSceneCaches();
   resetDrawBoard();
   pendingPremGo = false; myPremLocalReady = false;
   clearTimeout(premGoRetryTimer); premGoRetryTimer = null;
-  if (micStream) { try { micStream.getTracks().forEach(t => t.stop()); } catch {} micStream = null; }
+  releaseMic();
   localVideoBuf = null; clearSceneVideoState();
   takes = {}; myLines = []; curLine = 0; outtakes = []; mixItems = []; collected.clear(); collectedOuttakes.clear();
   meineAbgaben = [];   // sonst würden Takes aus diesem Raum beim nächsten Raum nachgereicht
-  ttt = { p: [], board: Array(9).fill(null), turn: 0, winner: null };
+  resetArena();
   match = { mode: "free", rounds: 3, round: 1, totals: {}, autoRoulette: true, buddyGivers: {} };
-  myBuddyUsed = false;
+  myBuddyUsed = false; matchLeute.clear();
   Object.keys(mgWins).forEach(k => delete mgWins[k]);
   $("host-settings").style.display = "none";
   match.mode = "free";
@@ -5246,6 +5822,21 @@ function leaveRoom(statusMsg) {
   show("scr-start");
   SFX.stop();
 }
+/** Gast: Der Host hat den Raum absichtlich geschlossen — nicht mehr anklopfen. */
+function roomClosedByHost() {
+  const text = tt("The host closed the room.", "Der Host hat den Raum geschlossen.");
+  // Premiere ist schon da? Dann niemanden rauswerfen: ansehen und speichern geht auch ohne Raum.
+  if (aktuellePhase() === "scr-playback" && mixItems.length) {
+    absichtlichWeg = true;
+    cancelConnectAttempts();
+    dropPeer();
+    if (isRatingCardOpen() && !roundOutcome) $("rate-card").style.display = "none";   // ein Ergebnis kommt nicht mehr
+    renderPremState();
+    wvBanner("🚪 " + text + tt(" You can still watch and save here.", " Ansehen und speichern kannst du hier weiter."), true);
+    return;
+  }
+  leaveRoom(text);
+}
 // Alles beenden, was nach dem Verlassen noch laufen oder sichtbar sein könnte. Vorher blieb
 // z. B. nach dem Gehen mitten in der Premiere der abgedunkelte Kinosaal stehen, und
 // Premiere-/Bewertungs-/Duell-Reste wanderten in den nächsten Raum mit.
@@ -5253,27 +5844,21 @@ function resetRoomLeftovers() {
   const safe = fn => { try { fn(); } catch (e) { console.warn("Aufräumen:", e); } };
   safe(() => { cancelAnimationFrame(vizRAF); vizRAF = null; });
   safe(() => { if (pendingMediaTap) pendingMediaTap.cancel(); });
+  safe(stopBoothSound);
   safe(() => {
-    stopRecCue();
-    if (origSrc) { try { origSrc.stop(); } catch {} origSrc = null; }
-    if (previewSrc) { try { previewSrc.stop(); } catch {} previewSrc = null; }
-    stopFxPreview();
-    if (sceneStopHandler) { $("booth-video").removeEventListener("timeupdate", sceneStopHandler); sceneStopHandler = null; }
-  });
-  safe(() => {
-    outtakeAbort = true; premWatched = false;
+    abortOuttakes(); premWatched = false;
     clearTimeout(outtakesPrecacheTimer); outtakesPrecacheTimer = null;
-    silenceOuttakesTransBus();
     resolveOuttakesCachePending(null);
     outtakesCache = null; outtakesSaveWhenReady = false;
-    const ov = $("outtakes-overlay"); if (ov) ov.classList.remove("show");
-    const ov2 = $("outtakes-video"); if (ov2) { ov2.pause(); ov2.removeAttribute("src"); ov2.load(); }
+    const ov2 = $("outtakes-video"); if (ov2) { ov2.removeAttribute("src"); ov2.load(); }
   });
   safe(() => invalidatePremCache());
   safe(() => {
-    premiereLocked = false; premPaused = false; finalTracksData = null; redoMode = null;
-    pendingRate = false; rateSent = false; ratingDone = false; allRatings.clear(); myStars = {}; myBuddy = null;
-    duelInfo = null; duelStagedScene = null;
+    premiereLocked = false; premPaused = premPauseAndere = false; finalTracksData = null; redoMode = null;
+    premOrigOn = true; premOrigUnfilled = []; premOrigMuted = new Set();
+    pendingRate = false; rateSent = false; myStars = {}; myBuddy = null;
+    clearShow(); stopFinalShow();
+    duelInfo = null; duelStagedScene = null; $("duel-pickers").style.display = "none"; status("duel-setup-status", "");
     Object.keys(duelSubs).forEach(k => delete duelSubs[k]);
     Object.keys(duelVotes).forEach(k => delete duelVotes[k]);
     clearTimeout(forceMixTimer); clearTimeout(offlineNachpruefTimer); clearTimeout(rateForceTimer);
@@ -5286,7 +5871,9 @@ function resetRoomLeftovers() {
   safe(() => { const c = $("cinema-curtains"); if (c) c.classList.remove("show", "open"); });
   safe(() => {
     $("rate-card").style.display = "none"; $("rate-rows").innerHTML = ""; $("rate-result").innerHTML = "";
-    $("btn-next-round").style.display = "none";
+    $("btn-next-round").style.display = "none"; nextRoundArmed = false;
+    $("btn-go-round").style.display = "none"; $("btn-start").style.display = "";
+    ["lobby-status", "duel-setup-status", "team-setup-status", "wait-status"].forEach(id => status(id, ""));
     $("countdown").classList.remove("show");
     const pop = $("prem-orig-panel"); if (pop) pop.style.display = "none";
   });
@@ -5321,6 +5908,11 @@ $("leave-btn").onclick = () => {
     { type: "leave" }
   );
 };
+// Zurück-Geste/-Taste am Handy verließ die Seite sofort: erst nachfragen, wie beim Knopf „Raum verlassen“
+const imRaum = () => !!raumCode && (isHost ? players.length > 0 : warSchonDrin);   // raumCode steht auch nach einem falschen Code noch da
+function guardBack() { if (imRaum() && !(history.state && history.state.ss)) history.pushState({ ss: 1 }, ""); }
+document.addEventListener("click", () => setTimeout(guardBack, 0));   // Chrome überspringt Einträge, die ohne Tippen entstanden sind
+window.addEventListener("popstate", () => { if (imRaum()) $("leave-btn").click(); });
 $("btn-leave-cancel").onclick = () => { pendingConfirm = null; $("leave-confirm-overlay").style.display = "none"; };
 $("leave-confirm-overlay").onclick = e => {
   if (e.target.id === "leave-confirm-overlay") { pendingConfirm = null; $("leave-confirm-overlay").style.display = "none"; }
@@ -5329,6 +5921,7 @@ $("btn-leave-confirm").onclick = () => {
   $("leave-confirm-overlay").style.display = "none";
   const a = pendingConfirm; pendingConfirm = null;
   if (!a) return;
+  if (a.key) a.pid = (players.find(p => p.key === a.key) || {}).id || a.pid;   // während der Frage neu verbunden: neue Adresse, gleicher Schlüssel
   if (a.type === "kick") kickPlayer(a.pid);
   else if (a.type === "hostgive") transferHostTo(a.pid);
   else leaveRoom();
@@ -5343,7 +5936,7 @@ document.addEventListener("click", (e) => {
     showConfirmDialog(
       (p.name || tt("This player", "Diesen Spieler")) + tt(" — really kick from the room?", " wirklich aus dem Raum kicken?"),
       tt("🚪 Yes, kick", "🚪 Ja, kicken"),
-      { type: "kick", pid }
+      { type: "kick", pid, key: p.key }
     );
     SFX.click();
     return;
@@ -5362,7 +5955,7 @@ document.addEventListener("click", (e) => {
     showConfirmDialog(
       tt("Really pass host to ", "Host wirklich an ") + stripHostTag(p.name || tt("this player", "diesen Spieler")) + tt("? You’ll become a normal player.", " weitergeben? Du wirst dann normaler Mitspieler."),
       tt("👑 Yes, give host", "👑 Ja, Host geben"),
-      { type: "hostgive", pid }
+      { type: "hostgive", pid, key: p.key }
     );
     SFX.click();
   }
@@ -5396,7 +5989,7 @@ $("btn-copy-code") && ($("btn-copy-code").onclick = async () => {
     $("btn-copy-code").textContent = "✅";
     setTimeout(() => { $("btn-copy-code").textContent = "📋"; }, 1500);
     SFX.click();
-  } catch { status("lobby-status", tt("Can't copy — select the code manually: ", "Kopieren nicht möglich — Code von Hand markieren: ") + code, true); }
+  } catch { prompt(tt("Copying is blocked here — copy the code yourself:", "Kopieren ist hier gesperrt — Code selbst kopieren:"), code); }
 });
 
 // ── Einladungs-Link: Raumcode steckt in der Adresse, ein Klick reicht zum Beitreten ──
@@ -5414,7 +6007,7 @@ $("btn-copy-link") && ($("btn-copy-link").onclick = async () => {
     btn.textContent = tt("✅ Link copied — paste it now!", "✅ Link kopiert — jetzt einfügen!");
     setTimeout(() => { btn.textContent = t("lobby.link"); }, 2500);
     SFX.click();
-  } catch { status("lobby-status", tt("Can't copy — copy the link manually: ", "Kopieren nicht möglich — Link von Hand kopieren: ") + link, true); }
+  } catch { prompt(tt("Copying is blocked here — copy the link yourself:", "Kopieren ist hier gesperrt — Link selbst kopieren:"), link); }
 });
 // Wer über einen Einladungs-Link kommt, findet den Code schon eingetragen vor.
 // Kein Auto-Beitritt: das Mikro braucht erst eine Freigabe durch eine echte Nutzergeste.
@@ -5422,6 +6015,16 @@ const invitedCode = (() => {
   const m = /^\d{5}$/.exec(new URLSearchParams(location.search).get("raum") || "");
   return m ? m[0] : null;
 })();
+// Eingefügter Code mit Leerzeichen oder gleich der ganze Einladungs-Link: Das Feld schnitt nach 5 Zeichen ab, bevor der Code überhaupt drin war
+$("in-code").addEventListener("paste", e => {
+  const txt = (e.clipboardData && e.clipboardData.getData("text")) || "";
+  const m = txt.match(/[?&]raum=(\d{5})(?!\d)/) || txt.match(/(?:^|\D)(\d{5})(?!\d)/);
+  if (!m) return;
+  e.preventDefault();
+  e.target.value = m[1];
+  e.target.dispatchEvent(new Event("input", { bubbles: true }));
+});
+$("in-code").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); $("btn-join").click(); } });
 if (invitedCode) whenReady(() => {
   const codeInput = $("in-code");
   const note = $("invite-note");
@@ -5475,13 +6078,21 @@ function enterLobby(code) {
 // ═════════════════════════════════════════════════════════════
 // 2) NACHRICHTEN
 // ═════════════════════════════════════════════════════════════
+/** Reißt die Leitung ohne Abschied (Tab zu, Akku leer, WLAN weg), merkt PeerJS das nicht: Es wartet auf „failed“ von ICE,
+ *  Chromium bleibt dort aber bei „disconnected“ stehen. Die Verbindung als Ganzes meldet den Ausfall nach rund 15 Sekunden. */
+function leitungTot(conn) {
+  const pc = conn && conn.peerConnection;
+  if (pc && pc.addEventListener) pc.addEventListener("connectionstatechange", () => { if (pc.connectionState === "failed") try { conn.close(); } catch {} });
+}
 function setupHostConn(conn) {
   // Sofort merken — sonst verpasst broadcastState den ersten hello (open kommt manchmal zu spät)
-  const track = () => { if (conn && conn.peer) conns.set(conn.peer, conn); };
+  const owner = peer;
+  const track = () => { if (conn && conn.peer && owner === peer) conns.set(conn.peer, conn); };
   track();
-  conn.on("open", track);
-  conn.on("data", (msg) => handleMsg(msg, conn));
+  conn.on("open", () => { track(); leitungTot(conn); });
+  conn.on("data", (msg) => { if (owner === peer) handleMsg(msg, conn); });
   conn.on("close", () => {
+    if (!isHost) return;   // Raum inzwischen verlassen
     // Hat dieselbe Peer-ID schon eine neue Verbindung? Dann nur die alte vergessen —
     // deren eigenes "close" kümmert sich, falls auch die neue scheitert.
     const current = conns.get(conn.peer);
@@ -5514,22 +6125,52 @@ function setupHostConn(conn) {
     // Rolle und den schon aufgenommenen Lines zurückkommen können, statt als neuer
     // Spieler von vorne anzufangen.
     const frist = gnadenfristMs();
-    gone.offline = true;
-    gone.offlineSeit = Date.now();
+    kurzWegAb(gone);
     gone.offlineBis = Date.now() + frist;
     showToast("📴 " + gone.name + tt(" dropped — seat stays free for ", " ist rausgeflogen — Platz bleibt ") + Math.round(frist / 60000) + tt(" min", " Min. frei"), "leave");
     SFX.leave();
     broadcast({ t: "playerOffline", name: gone.name });
+    // War es der weitergegebene Host, kann ohne ihn niemand starten oder weiterschalten → Rechte zurück an den Raum-Besitzer
+    if (gone.key === logicalHostKey) setTimeout(() => { if (gone.offline && players.includes(gone) && logicalHostKey === gone.key) reclaimLogicalHost(); }, 8000);
     clearTimeout(rueckkehrTimer.get(gone.key));
     rueckkehrTimer.set(gone.key, setTimeout(() => endgueltigWeg(gone), frist));
     broadcastState();
     // Notausgang-Knopf für den Host neu bewerten, falls gerade auf diese Spur gewartet wird
     maybeFinishTracks();
+    planeOfflineNachpruefung();
     maybeFinishTeam();
-    if (teamInfo && document.querySelector("#scr-duel-vote.active")) maybeFinishTeamVote();
+    if (teamInfo && aktuellePhase() === "scr-duel-vote") maybeFinishTeamVote();
+    if (duelInfo && aktuellePhase() === "scr-duel-vote") maybeFinishDuelVote();
     syncForceMixBtn();
+    updateRateProgress();
     maybeFinishRating();
   });
+}
+/** Host: Ab jetzt gilt jemand als „gerade rausgeflogen“. Kommt er nicht bald zurück, geht es ohne seine Stimme weiter. */
+function kurzWegAb(p) {
+  p.offline = p.kurzWeg = true;
+  const seit = p.offlineSeit = Date.now();
+  setTimeout(() => {
+    if (!p.offline || p.offlineSeit !== seit || !players.includes(p)) return;
+    p.kurzWeg = false;
+    broadcastState();
+    updateRateProgress(); maybeFinishRating();
+    if (aktuellePhase() !== "scr-duel-vote") return;
+    if (teamInfo) maybeFinishTeamVote(); else if (duelInfo) maybeFinishDuelVote();
+  }, KURZ_WEG_MS);
+}
+/** Host: Sind ALLE anderen gleichzeitig weg, war es fast sicher das eigene Internet → auf sie warten statt ohne sie weiterzumachen.
+ *  Bei Abstimmungen erst ab zwei Leuten: Ein Einzelner kann auch einfach gegangen sein. */
+function alleWeg(abWievielen = 1) {
+  const andere = players.filter(p => p.id !== myId);
+  return isHost && andere.length >= (navigator.onLine === false ? 1 : abWievielen) && andere.every(p => p.offline);
+}
+/** Der Erste ist nach einem Aussetzer des Hosts wieder da, die anderen klopfen erst nach und nach an → ihre Schonzeit beginnt jetzt.
+ *  Sonst galten sie als „lange weg“, und die Premiere lief schon mit der einen Spur los — alle anderen Aufnahmen waren verloren. */
+function hostWiederDa() {
+  if (!alleWeg()) return;
+  players.forEach(p => { if (p.id !== myId) kurzWegAb(p); });
+  planeOfflineNachpruefung();
 }
 
 // Gnadenfrist abgelaufen oder freiwillig gegangen: Platz endgültig räumen. Erst ab hier
@@ -5545,10 +6186,13 @@ function endgueltigWeg(p) {
   SFX.leave();
   if (wasLogical && isHost) reclaimLogicalHost();
   else broadcastState();
+  arenaForget(p.id);
   maybeFinishTracks();
-  if (duelInfo && document.querySelector("#scr-duel-vote.active")) maybeFinishDuelVote();
+  if (niemandSprichtMehr() && ohneAufnahmeZurueck()) return;
+  abortDuelWithout(p);
+  if (duelInfo && aktuellePhase() === "scr-duel-vote") maybeFinishDuelVote();
   maybeFinishTeam();
-  if (teamInfo && document.querySelector("#scr-duel-vote.active")) maybeFinishTeamVote();
+  if (teamInfo && aktuellePhase() === "scr-duel-vote") maybeFinishTeamVote();
   updateRateProgress();
   maybeFinishRating();
   syncForceMixBtn();
@@ -5563,6 +6207,8 @@ function kickPlayer(pid) {
   }
   doKickPlayer(pid);
 }
+// War die Leitung beim Kicken tot (Handy gesperrt), kam „kicked“ nie an und das Handy meldete sich später von selbst wieder
+const gekickt = new Set();
 function doKickPlayer(pid) {
   if (!isHost || !pid || pid === myId) return;
   const p = players.find(x => x.id === pid);
@@ -5571,6 +6217,7 @@ function doKickPlayer(pid) {
   if (c && c.open) {
     try { c.send({ t: "kicked" }); } catch {}
   }
+  if (p.key) gekickt.add(p.key);
   p.gehtFreiwillig = true;
   endgueltigWeg(p);
   if (c) setTimeout(() => { try { c.close(); } catch {} }, 200);
@@ -5583,7 +6230,7 @@ function hostHandoffAllowed() {
   return HOST_HANDOFF_PHASES.has(aktuellePhase());
 }
 function syncHostUi() {
-  const inLobby = !!document.querySelector("#scr-lobby.active");
+  const inLobby = aktuellePhase() === "scr-lobby";
   const hostUi = iAmLogicalHost();
   const rnd = match.mode === "rounds" || match.mode === "elimination";
   const duell = match.mode === "duell";
@@ -5591,7 +6238,7 @@ function syncHostUi() {
   if ($("host-settings")) $("host-settings").style.display = (hostUi && inLobby) ? "" : "none";
   if ($("host-scene")) $("host-scene").style.display = (hostUi && inLobby && !rnd && !duell && !team) ? "" : "none";
   if ($("team-setup")) $("team-setup").style.display = team ? "" : "none";
-  if ($("host-start")) $("host-start").style.display = (hostUi && inLobby) ? "" : "none";
+  if ($("host-start")) $("host-start").style.display = (hostUi && inLobby && !duell && !team) ? "" : "none";
   if ($("duel-setup")) $("duel-setup").style.display = (hostUi && inLobby && duell) ? "" : "none";
   if ($("rounds-opts")) $("rounds-opts").style.display = (hostUi && inLobby && match.mode === "rounds") ? "" : "none";
   if ($("btn-roulette")) $("btn-roulette").style.display = (hostUi && scene) ? "" : "none";
@@ -5608,8 +6255,20 @@ function syncHostUi() {
     syncChaosToggle();
     if (duell) populateDuelSceneSelect();
     if (team) loadSceneList().then(populateTeamSceneSelect).catch(() => {});
-    if (!rnd && !duell && !team) loadSceneList();
+    // Raster steht schon? Dann nicht bei jeder state-Nachricht 169 Kacheln neu bauen
+    if (!rnd && !duell && !team && (!sceneListLoaded || !$("scene-grid").childElementCount)) loadSceneList();
   }
+  // Host-Rolle mitten auf einem Ergebnis-Bildschirm bekommen (oder zurückbekommen): der einzige Knopf zum
+  // Weitermachen wurde dort nur beim Aufbau gezeigt — ohne ihn hing der ganze Raum fest
+  const auf = (id, an) => { const b = $(id); if (b) b.style.display = an ? "" : "none"; };
+  auf("btn-back-lobby", hostUi && aktuellePhase() === "scr-final");
+  if (aktuellePhase() === "scr-duel-vote" && $("duel-result").innerHTML) auf("btn-duel-back", hostUi);
+  else if (aktuellePhase() === "scr-duel-vote" && abstimmungLang) auf("btn-team-vote-force", hostUi);
+  if (isHost && nextRoundArmed) auf("btn-next-round", hostUi);
+  if (window.__duelHostGo) auf("btn-duel-play-start", hostUi);
+  auf("btn-force-mix", hostUi && roundStuck && aktuellePhase() === "scr-wait");   // „Premiere trotzdem starten“ wandert mit
+  // Premiere: Pause, Lautstärken und Original-Stimmen gehören dem, der gerade Host ist — sonst konnte nach einer Rückgabe niemand den angehaltenen Film fortsetzen
+  if (mixItems.length && !versusUi && aktuellePhase() === "scr-playback") { updatePremPauseBtn(); renderPremOrigPanel(); renderPremPlayerVolPanel(); }
   if (team) renderTeamSetup();
   renderSettingsView();
   renderPlayers();
@@ -5646,6 +6305,8 @@ function commitLogicalHost(newKey, newName) {
   if (!isHost || !newKey) return;
   const prev = logicalHostKey;
   logicalHostKey = newKey;
+  const seinPack = packMode && packPeers[players.find(p => p.key === newKey)?.id];
+  if (seinPack && seinPack.fp && seinPack.fp !== packRefFp) { packRefFp = seinPack.fp; applyPackSceneIfReady(); broadcastPackState(); }   // sonst stand der neue Host als „anderes Pack!“ da
   applyLogicalHostLabels();
   const payload = {
     t: "hostHandoff",
@@ -5688,25 +6349,19 @@ async function handleHostCmd(msg, sender) {
     }
     case "settings": {
       const prevMode = match.mode;
-      if (msg.mode) match.mode = msg.mode;
-      if (msg.rounds != null) match.rounds = msg.rounds | 0;
+      if (["free", "rounds", "elimination", "duell", "team"].includes(msg.mode)) match.mode = msg.mode;
+      if (msg.rounds != null) match.rounds = Math.min(50, Math.max(1, msg.rounds | 0));
       match.autoRoulette = !!msg.autoRoulette;
       if ($("set-mode")) $("set-mode").value = match.mode;
       if ($("set-rounds")) $("set-rounds").value = String(match.rounds);
       if ($("set-roulette")) $("set-roulette").checked = !!match.autoRoulette;
       syncModePicker(match.mode);
-      const rnd = match.mode === "rounds" || match.mode === "elimination";
-      const duell = match.mode === "duell";
-      const team = match.mode === "team";
-      if ($("rounds-opts")) $("rounds-opts").style.display = (match.mode === "rounds") ? "" : "none";
-      if ($("host-scene")) $("host-scene").style.display = (rnd || duell || team) ? "none" : "";
-      if ($("duel-setup")) $("duel-setup").style.display = duell ? "" : "none";
-      if ($("team-setup")) $("team-setup").style.display = team ? "" : "none";
-      if (team) { ensureTeams(); populateTeamSceneSelect(); renderTeamSetup(); }
+      if (match.mode === "team") { ensureTeams(); populateTeamSceneSelect(); }
+      syncHostUi();   // blendet nur ein, was dem Raum-Besitzer gerade zusteht (er ist ja nicht mehr Host)
       if (match.mode !== prevMode) {
-        resetTeamRound();
+        resetTeamRound(); resetMatchProgress();
         scene = null; clearSceneVideoState();
-        scenePool = []; duelInfo = null; duelStagedScene = null;
+        scenePool = []; duelInfo = null; duelStagedScene = null; $("duel-pickers").style.display = "none"; status("duel-setup-status", "");
         if (packMode) setPackMode(false);
         players.forEach(p => { p.role = null; p.extraRoles = []; p.ready = false; p.timesSpectated = 0; p.timesPlayed = 0; p.eliminated = false; });
         if ($("scene-card")) $("scene-card").style.display = "none";
@@ -5735,19 +6390,11 @@ async function handleHostCmd(msg, sender) {
       broadcastState();
       break;
     }
-    case "roulette": {
-      if (!scene) break;
-      const shuffledPlayers = mischen(players);
-      const roleIds = mischen(scene.roles.map(r => r.id));
-      const n = Math.min(roleIds.length, shuffledPlayers.length);
-      players.forEach(p => { p.role = null; p.extraRoles = []; p.ready = false; });
-      for (let i = 0; i < n; i++) shuffledPlayers[i].role = roleIds[i];
-      broadcastState();
-      renderRoles();
+    case "roulette":
+      if (scene) diceRoles();
       break;
-    }
     case "pickRandom":
-      pickRandomScene();
+      if (!scene && (match.mode === "rounds" || match.mode === "elimination")) await pickRandomScene();
       break;
     case "start":
       startSession();
@@ -5757,30 +6404,11 @@ async function handleHostCmd(msg, sender) {
       const s = sceneList.find(x => x.id === msg.sceneId);
       if (!s) break;
       if (!await prepareSceneSelection(s, "duel-setup-status", () => isHost && players.includes(sender) && sender.key === logicalHostKey)) break;
-      duelStagedScene = JSON.parse(JSON.stringify(s));
-      duelInfo = { roleId: msg.roleId | 0, aId: msg.aId, bId: msg.bId };
-      scene = JSON.parse(JSON.stringify(duelStagedScene));
-      clearSceneVideoState();
-      players.forEach(p => {
-        p.role = (p.id === msg.aId || p.id === msg.bId) ? duelInfo.roleId : null; p.extraRoles = [];
-        p.ready = true;
-        p.loadPct = 0;
-        p.videoReady = false;
-      });
-      Object.keys(duelSubs).forEach(k => delete duelSubs[k]);
-      Object.keys(duelVotes).forEach(k => delete duelVotes[k]);
-      broadcast({ t: "scene", scene });
-      showScene(sceneVideoSrc());
-      broadcast({ t: "duelSetupInfo", duelInfo });
-      broadcastState();
-      rerollChaos();
-      broadcast({ t: "goLines" });
-      queueOrStartBooth();
+      if (!startDuel(s, msg.roleId | 0, msg.aId, msg.bId)) try { conns.get(sender.id)?.send({ t: "duelFail" }); } catch {}
       break;
     }
     case "forceMix":
-      if (match.mode === "team" && teamInfo) maybeFinishTeam(true);
-      else maybeFinishTracks(true);
+      forceMix();
       break;
     case "teamSet":
       setPlayerTeam(msg.pid, msg.team);
@@ -5792,7 +6420,7 @@ async function handleHostCmd(msg, sender) {
       startTeamBattle(typeof msg.sceneId === "string" ? msg.sceneId : null);
       break;
     case "teamVoteForce":
-      finishTeamVote();
+      if (match.mode === "duell") forceDuelVote(); else finishTeamVote();
       break;
     case "duelPlayGo":
       if (window.__duelHostGo) window.__duelHostGo();
@@ -5804,20 +6432,21 @@ async function handleHostCmd(msg, sender) {
     case "nextRound":
       advanceMatch();
       break;
+    case "rateForce":
+      if (aktuellePhase() === "scr-playback" && isRatingCardOpen()) finishRating();
+      break;
     case "chaos":
       setChaos(!!msg.on);
+      break;
+    case "blind":
+      setBlind(!!msg.on);
       break;
     case "again":
       broadcast({ t: "again" });
       resetForNewRound();
       break;
     case "backScene":
-      SFX.back();
-      if (packMode) setPackMode(false);
-      scene = null;
-      broadcast({ t: "again" });
-      resetForNewRound();
-      if ($("scene-card")) $("scene-card").style.display = "none";
+      zurSzenenwahl();
       break;
     case "packOn":
     case "packOff":
@@ -5828,10 +6457,17 @@ async function handleHostCmd(msg, sender) {
       backToLobby();
       break;
     case "premGo":
+      if (premiereLocked || !myPremLocalReady) break;
       broadcastPremGoReliable();
       premStart();
       break;
     case "premPause":
+      if (premStartLaeuft !== -1) break;   // Countdown läuft noch
+      if (premLeise || !premFilmLaeuft) {   // ich schaue nicht mit (speichere still, mein Film ist zu Ende): nur weitergeben — meine Filmzeit gilt nicht für die anderen
+        premPauseAndere = !premPauseAndere;
+        broadcast({ t: premPauseAndere ? "premPause" : "premResume" });
+        break;
+      }
       if (premPaused) premResumeAll(true);
       else premPauseAll(true);
       break;
@@ -5843,8 +6479,10 @@ async function handleHostCmd(msg, sender) {
       broadcastPremOrig();
       invalidatePremCache();
       break;
-    case "premReplay":
-      broadcast({ t: "premReplay" });
+    case "premPlayerVol": setPremPlayerGain(msg.role, msg.gain); break;
+    case "premAutoBal": setPremAutoBalance(!!msg.on); break;
+    case "premReplay":   // nicht an den, der geklickt hat: bei ihm läuft sie schon, sonst fing der Film dort nochmal von vorn an
+      conns.forEach(c => { if (c.open && c.peer !== sender?.id) try { c.send({ t: "premReplay" }); } catch {} });
       invalidatePremCache();
       playMix(false);
       break;
@@ -5860,7 +6498,7 @@ function onHostHandoffMsg(msg) {
   if (!msg || !msg.newKey) return;
   absichtlichWeg = false;
   hostHandoffActive = false;
-  clearTimeout(wvTimer);
+  wvStop();
   wvBannerAus();
   logicalHostKey = msg.newKey;
   applyLogicalHostLabels();
@@ -5870,9 +6508,9 @@ function onHostHandoffMsg(msg) {
   if (msg.newKey === myKey) {
     showToast(tt("👑 You’re the host now!", "👑 Du bist jetzt Host!"), "join");
     SFX.ok();
-    if (document.querySelector("#scr-lobby.active")) {
+    if (aktuellePhase() === "scr-lobby") {
       status("lobby-status", tt("👑 You’re the host now!", "👑 Du bist jetzt Host!"));
-    } else if (document.querySelector("#scr-wait.active")) {
+    } else if (aktuellePhase() === "scr-wait") {
       status("wait-status", tt("👑 You’re the host now — wait for the others …", "👑 Du bist jetzt Host — warte auf die anderen …"));
     }
   } else {
@@ -5880,24 +6518,45 @@ function onHostHandoffMsg(msg) {
   }
 }
 
+// Alte Adresse → neue: War jemand gerade selbst weg, nennen seine Sterne die anderen noch mit deren alter Adresse
+const alteIds = new Map();
+const jetzigeId = id => { for (let i = 0; alteIds.has(id) && i < 99; i++) id = alteIds.get(id); return id; };
+
 // Beim Wiederkommen hat die Person eine neue Peer-Adresse. Alles, was noch unter der
 // alten Adresse abgelegt ist, muss mitwandern — sonst könnte sie z. B. zweimal abstimmen.
 function idUmschreiben(alt, neu) {
   if (!alt || alt === neu) return;
+  alteIds.set(alt, neu); alteIds.delete(neu);
   const ausMap = (m) => { if (m && m.has && m.has(alt)) { m.set(neu, m.get(alt)); m.delete(alt); } };
   const ausObj = (o) => { if (o && Object.prototype.hasOwnProperty.call(o, alt)) { o[neu] = o[alt]; delete o[alt]; } };
   const ausListe = (a) => Array.isArray(a) ? a.map(id => id === alt ? neu : id) : a;
 
   ausMap(allRatings); ausMap(cbScores); ausMap(rxScores); ausMap(tpScores);
+  // Sterne und Buddys, die schon FÜR diese Person vergeben sind — sonst waren sie nach einem
+  // kurzen Verbindungsabbruch einfach weg
+  allRatings.forEach(r => { ausObj(r && r.scores); if (r && r.buddy === alt) r.buddy = neu; });
+  ausObj(myStars); if (myBuddy === alt) myBuddy = neu;
+  if (myLastVote && myLastVote.scores) { ausObj(myLastVote.scores); if (myLastVote.buddy === alt) myLastVote.buddy = neu; }
+  document.querySelectorAll("#rate-rows .raterow").forEach(el => {
+    if (el.dataset.p === alt) el.dataset.p = neu;
+    const b = el.querySelector(".buddy-btn"); if (b && b.dataset.buddy === alt) b.dataset.buddy = neu;
+  });
+  if (match && match.buddyGivers) for (const k of Object.keys(match.buddyGivers)) if (match.buddyGivers[k] === alt) match.buddyGivers[k] = neu;
   ausObj(duelVotes); ausObj(duelSubs); ausObj(mgWins);
   ausObj(teamSubs); ausObj(teamVotes);
   if (teamInfo) { teamInfo.a = ausListe(teamInfo.a); teamInfo.b = ausListe(teamInfo.b); ausObj(teamInfo.names); }
   if (match && match.totals) ausObj(match.totals);
+  if (match && match.names) ausObj(match.names);
+  matchLeute.forEach(m => { if (m.id === alt) m.id = neu; });
+  if (roundOutcome) {   // sonst steht der Wiederkehrer ohne Bild auf dem Podest und bekommt seinen Sieg nicht
+    for (const e of roundOutcome.list || roundOutcome.results || []) if (e && e.id === alt) e.id = neu;
+    if (roundOutcome.championId === alt) roundOutcome.championId = neu;
+  }
   if (match && match.buddyGivers) ausObj(match.buddyGivers);
-  if (duelInfo) { if (duelInfo.aId === alt) duelInfo.aId = neu; if (duelInfo.bId === alt) duelInfo.bId = neu; }
+  if (duelInfo) { if (duelInfo.aId === alt) duelInfo.aId = neu; if (duelInfo.bId === alt) duelInfo.bId = neu; ausObj(duelInfo.names); }
   if (ttt) ttt.p = ausListe(ttt.p);
-  if (rps) { rps.p = ausListe(rps.p); ausObj(rps.picks); ausObj(rps.wins); }
-  if (dice) { dice.p = ausListe(dice.p); ausObj(dice.rolls); }
+  if (rps) { rps.p = ausListe(rps.p); ausObj(rps.picks); ausObj(rps.wins); if (rps.lastResult && rps.lastResult.winner === alt) rps.lastResult.winner = neu; }
+  if (dice) { dice.p = ausListe(dice.p); ausObj(dice.rolls); if (dice.winner === alt) dice.winner = neu; }
 }
 
 // Hat dieser Spieler seine Takes schon beim Host abgegeben? Dann darf ihn ein kurzer
@@ -5913,8 +6572,9 @@ function takesSchonAbgegeben(p) {
 // In welcher Phase steckt die Runde gerade? Braucht ein Wiederkehrer, der die Seite
 // zwischendurch neu geladen hat und deshalb nichts mehr weiß.
 function aktuellePhase() {
-  const aktiv = document.querySelector(".screen.active");
-  return aktiv ? aktiv.id : "scr-lobby";
+  const aktiv = document.querySelector(".screen.active")?.id || "scr-lobby";
+  // Mikro-Einstellungen (🎚) liegen nur darüber: Die Runde läuft auf dem Bildschirm weiter, von dem man kam
+  return aktiv === "scr-mic" && micReturnScreen !== "scr-start" ? micReturnScreen : aktiv;
 }
 function broadcast(msg) {
   conns.forEach(c => {
@@ -5931,20 +6591,22 @@ function flushStateBroadcast() {
   // Wartet der Host nur noch auf sein Video (Duell/Team starten ohne Bereit-Check), gilt er schon
   // als „in der Kabine“. Sonst hielten Gäste, die schneller geladen haben, die Lobby-Phase für
   // einen verlorenen „again“ und flogen mitten in der Aufnahme aus der Kabine.
-  const _phase = pendingGoLines ? "scr-booth" : ((document.querySelector(".screen.active") || {}).id || null);
+  const _phase = rundenPhase();
   if (match.mode === "team" && _phase === "scr-lobby" && ensureTeams()) { renderPlayers(); }
-  broadcast({ t: "state", players, logicalHostKey, premiereLocked: !!premiereLocked, premPaused: !!premPaused, hostPhase: _phase });
+  broadcast({ t: "state", now: Date.now(), players, logicalHostKey, premiereLocked: !!premiereLocked, premPaused: premPaused || premPauseAndere, hostPhase: _phase, stuck: roundStuck });
   checkStartable();
   checkAllDone();
   if (isHost) renderPremState();
 }
-// opts.throttle: Netzwerk kurz bündeln (z. B. Line-Fortschritt), UI trotzdem sofort
+// opts.throttle: kurz bündeln (z. B. Lade-Prozente): Der erste Stand erscheint sofort, alle weiteren zusammen mit der nächsten Meldung.
+// Sonst zeichnete der Host bei 8 Leuten bis zu 800-mal je Szene alle Karten neu — am Handy hing die Lobby, solange alle luden
 function broadcastState(opts) {
+  if (opts && opts.throttle && stateBroadcastTimer) return;
   renderPlayers();
   renderBoothPlayers();
   if (opts && opts.throttle) {
     // Throttle, not debounce: continuous progress must still reach guests.
-    if (!stateBroadcastTimer) stateBroadcastTimer = setTimeout(flushStateBroadcast, 300);
+    stateBroadcastTimer = setTimeout(() => { renderPlayers(); renderBoothPlayers(); flushStateBroadcast(); }, 300);
     checkStartable();
     if (isHost) renderPremState();
     return;
@@ -5954,15 +6616,15 @@ function broadcastState(opts) {
 
 // Nachrichten, die der Host von Gästen annehmen darf (alles andere ignorieren)
 const HOST_IN = new Set([
-  "hello", "bye", "micState", "pickRole", "ready", "progress", "loadProg", "tracks", "trackUpdate",
+  "hello", "bye", "ping", "micState", "pickRole", "ready", "progress", "loadProg", "tracks", "trackUpdate",
   "ttt", "rps", "dice", "draw", "rate", "mg", "emoji", "premReady", "premProg", "cb",
   "duelSubmit", "duelVote", "hostCmd", "packInfo", "teamSubmit", "teamVote"
 ]);
 // Nachrichten, die Gäste vom Host annehmen dürfen
 const GUEST_IN = new Set([
-  "full", "state", "scene", "playerLeft", "playerOffline", "playerBack", "rejoined", "kicked",
-  "hostHandoff",
-  "settings", "sceneReset", "duelSetupInfo", "duelReady", "duelPlayGo", "duelVoteBroadcast",
+  "full", "pong", "state", "scene", "playerLeft", "playerOffline", "playerBack", "rejoined", "kicked",
+  "hostHandoff", "newKey",
+  "settings", "sceneReset", "duelSetupInfo", "duelFail", "sceneFail", "duelReady", "duelPlayGo", "duelVoteBroadcast",
   "duelResult", "wins", "nextRound", "matchEnd", "matchLobby", "videoMeta", "videoChunk",
   "goLines", "go", "mix", "outtakesPool", "playOuttakes", "tttState", "rpsState", "diceState",
   "drawState", "premGo", "premReplay", "premOrig", "premPlayerVol", "premAutoBal", "premPause", "premResume", "emojiShow", "rateResult",
@@ -5972,6 +6634,90 @@ const GUEST_IN = new Set([
 ]);
 
 let pendingPhaseRestore = null;
+
+// ── Was gerade vorgeführt wird (Premiere-Mix oder die zwei Versionen von Duell/Team-Battle) ──
+// Jede Vorführung hat eine eigene Kennung. Wer nur kurz weg war (WLAN-Zucken, Handy gesperrt), nennt sie
+// beim Zurückkommen und macht genau da weiter. Vorher wurden alle Aufnahmen nochmal verschickt und der
+// Film fing von vorn an — in Duell und Team-Battle landete man sogar in der Lobby.
+let showId = null;
+let versusShow = null;      // Host: { t, dataA, dataB, started }, solange ein Duell/Team-Paar läuft
+let roundOutcome = null;    // letzte Auswertung dieser Runde (Sterne, Duell, Team, Finale)
+let myLastVote = null;      // Gast: eigene Stimme — geht sie im Verbindungsabbruch verloren, nochmal schicken
+function newShowId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+function clearShow() {
+  showId = null; versusShow = null; roundOutcome = null; myLastVote = null;
+  // Sterne HIER löschen, nicht erst wenn der eigene Bewertungs-Bildschirm aufgeht: wer schneller fertig
+  // war als der Host, hatte da schon abgestimmt — seine Stimme ging verloren und alle warteten auf ihn
+  ratingDone = false; allRatings.clear();
+  advanceRun++;   // ein laufender „Nächste Runde in 3 …“-Countdown gilt nicht mehr
+}
+function versusMsg() {
+  const { t, dataA, dataB } = versusShow;
+  const info = t === "teamReady" ? { info: teamInfo } : { duelInfo };
+  return { t, showId, dataA, dataB, ...info, metaA: metaMapsFromTracks(dataA), metaB: metaMapsFromTracks(dataB) };
+}
+/** Host: hat dieser Gast das hochgeladene Video schon komplett? Dann nicht nochmal hunderte MB schicken. */
+function hatEigenesVideo(hello) { return !!(localVideoBuf && localVideoId && hello && hello.videoId === localVideoId); }
+/** Phase, die alle anderen vom Host sehen: Wartet er nur noch auf sein eigenes Video, läuft die Runde schon. */
+function rundenPhase() {
+  if (pendingGoLines) return "scr-booth";
+  if (pendingGoRealtime) return "scr-record";
+  // Der Host bessert gerade eine Line nach: Wer jetzt zurückkommt, soll nicht alles nochmal aufnehmen
+  return redoMode !== null && redoReturnScreen ? redoReturnScreen : aktuellePhase();
+}
+let aufnahmeRollen = "";   // Rollen, für die die laufende Aufnahme gestartet wurde
+/** Host → Wiederkehrer/Nachzügler: der komplette Stand der laufenden Runde. */
+function restoreMsg(role, extra, hello) {
+  const sameShow = !!showId && !!hello && hello.showId === showId;
+  const mix = sameShow ? null : finalTracksData;
+  return {
+    t: "rejoined", phase: rundenPhase(), role, forceRestore: true,
+    // Szene-Metadaten IMMER mitschicken (auch bei eigenem Video) — sonst crasht loadMix
+    scene: scene || null,
+    // players direkt mitschicken — nach Host-Wechsel sonst oft leere Liste beim Ex-Host
+    players, logicalHostKey,
+    hatVideoUebertragung: !!(scene && localVideoBuf) && !hatEigenesVideo(hello),
+    keepReceivedVideo: hatEigenesVideo(hello),
+    match: matchPayload(),
+    duelInfo, teamInfo, mix, ...metaMapsFromTracks(mix),
+    rid: rundenNr, showId, sameShow,
+    versus: versusShow && !sameShow ? versusMsg() : null,
+    versusStarted: !!(versusShow && versusShow.started),
+    outcome: roundOutcome,
+    ...rejoinPlaybackFlags(),
+    ...extra,
+  };
+}
+/** Gast: nur kurz weg gewesen, die Vorführung ist noch komplett da → nichts neu laden. */
+function resumeShow(msg) {
+  pendingPhaseRestore = null;
+  wvBannerAus();
+  seedLocalPlayer(msg.role);
+  if (msg.origOn !== undefined) {   // in der Zwischenzeit verstellt
+    applyPremOrigMsg({ on: msg.origOn, muted: msg.origMuted });
+    applyPremAutoBalMsg({ ...msg, on: msg.autoBal, gains: msg.playerGains });
+  }
+  if (msg.versusStarted) {
+    if (window.__duelRunSequence) window.__duelRunSequence();
+    else pendingDuelGo = true;   // lädt hier noch: danach gleich losspielen
+  } else if (window.__duelRunSequence && versusUi && iAmLogicalHost()) $("btn-duel-play-start").style.display = "";   // Startbefehl ging mit der Leitung verloren: Knopf wieder zeigen
+  if (msg.outcome) applyOutcome(msg.outcome);
+  else if (myLastVote) sendHost(myLastVote);
+  showToast(tt("🔌 Back in — just keep going!", "🔌 Wieder drin — mach einfach weiter!"), "join");
+  SFX.ok();
+}
+/** Auswertung anzeigen — live vom Host oder nach einer Wiederkehr. Schaut jemand noch zu
+ *  (Nachzügler), wird sie gemerkt und erscheint, sobald sein Bewertungs-Bildschirm drankommt. */
+function applyOutcome(msg, force) {
+  const bekannt = !!roundOutcome && !!msg.id && roundOutcome.id === msg.id;
+  roundOutcome = msg;
+  if (bekannt && !force) return;   // nach einer kurzen Trennung nochmal geschickt, wird hier schon gezeigt
+  if (msg.t === "matchEnd") { showFinal(msg.list, msg.rounds, msg.championName, msg.championId); return; }
+  if (msg.t === "rateResult") { if (isRatingCardOpen()) showRateResult(msg.results, msg.eliminatedName); return; }
+  if (aktuellePhase() !== "scr-duel-vote") return;
+  if (msg.t === "duelResult") showDuelResult(msg.result);
+  else if (msg.t === "teamResult") showTeamResult(msg.result);
+}
 
 function seedLocalPlayer(role) {
   let me = players.find(p => p.id === myId);
@@ -5989,7 +6735,38 @@ function seedLocalPlayer(role) {
 }
 
 function matchPayload() {
-  return { mode: match.mode, rounds: match.rounds, round: match.round, autoRoulette: match.autoRoulette };
+  return { mode: match.mode, rounds: match.rounds, round: match.round, autoRoulette: match.autoRoulette,
+    blind: scene ? !!scene.blind : !!$("blind-mode")?.checked, chaos: !!match.chaos, chaosSeed: match.chaosSeed | 0 };
+}
+/**
+ * Host → ein Gast, der gerade dazukommt oder wiederkommt: alles, was sonst nur bei Änderungen
+ * verschickt wird. Ohne die Einstellungen spielte ein Gast, der NACH der Moduswahl beitrat, im
+ * Modus „Frei“ weiter — ein Team-Battle oder Duell blieb dann nach der Aufnahme für alle hängen.
+ */
+function sendRoomStateTo(conn) {
+  conn.send(settingsMsg());
+  if (teamInfo) conn.send({ t: "teamInfo", teamInfo, laufend: true });
+  conn.send({ t: "drawState", drawBoard, drawEpoch, full: true });
+}
+function sendArenaTo(conn) {
+  conn.send({ t: "wins", wins: mgWins });
+  conn.send({ t: "tttState", ttt });
+  conn.send({ t: "rpsState", rps });
+  conn.send({ t: "diceState", dice });
+}
+/** Gast: Match-Stand vom Host übernehmen (Einstellungen oder Wiederkehr). */
+function applyMatchPayload(m) {
+  if (m.mode) match.mode = m.mode;
+  if (m.rounds) match.rounds = m.rounds;
+  if (m.round) match.round = m.round;
+  match.autoRoulette = m.autoRoulette;
+  match.chaos = !!m.chaos; match.chaosSeed = m.chaosSeed | 0;
+  syncChaosToggle();
+  if (scene) scene.blind = !!m.blind;
+  if ($("blind-mode")) $("blind-mode").checked = !!m.blind;
+  renderSettingsView(m);
+  if ($("team-setup")) $("team-setup").style.display = match.mode === "team" ? "" : "none";
+  if (match.mode === "team") renderTeamSetup();
 }
 
 // Nach Reload / Rausflug / Spätbeitritt: auf Host-Phase springen
@@ -5997,11 +6774,7 @@ function gleicheSzene(s) {
   return !!(s && scene && (s.id || s.title || s.videoUrl) === (scene.id || scene.title || scene.videoUrl));
 }
 function applyPhaseRestore(msg) {
-  if (msg.match) {
-    match.mode = msg.match.mode; match.rounds = msg.match.rounds;
-    match.round = msg.match.round; match.autoRoulette = msg.match.autoRoulette;
-    renderSettingsView(msg.match);
-  }
+  if (msg.match) applyMatchPayload(msg.match);
   if (msg.duelInfo) duelInfo = msg.duelInfo;
   if (msg.scene?.localPack && !localPackScene(msg.scene)) {
     // Seite neu geladen / spät dazugekommen: erst das Pack nochmal ablegen, danach geht es hier weiter
@@ -6009,12 +6782,40 @@ function applyPhaseRestore(msg) {
     pendingPhaseRestore = Object.assign({}, msg, { forceRestore: true, needsPack: true });
     return;
   }
+  if (msg.rid != null && msg.rid !== rundenNr) { msg.neueRunde = true; rundenNr = msg.rid; meineAbgaben = []; }   // inzwischen neu gestartet: die alten Takes zählen nicht mehr
+  if (msg.sameShow && msg.showId === showId && gleicheSzene(msg.scene)) { resumeShow(msg); return; }
+  // Inzwischen andere Szene? VOR dem Ersetzen vergleichen, danach wäre es immer „dieselbe“ — und der Rückkehrer blieb auf den alten Zeilen sitzen
+  if (msg.scene && !gleicheSzene(msg.scene)) { msg.neueSzene = true; meineAbgaben = []; }
+  const selbeSzene = !!msg.scene && !msg.neueSzene && !msg.neueRunde;
+  // Nur kurz weg gewesen, die eigene Aufnahme läuft noch: Szene, Video und Bildschirm nicht anfassen —
+  // sonst galt die Aufnahme am Ende als veraltet und der Host wartete ewig auf sie
+  if (["scr-booth", "scr-record"].includes(aktuellePhase()) && ["scr-booth", "scr-wait", "scr-record"].includes(msg.phase)
+      && !msg.takesDone && !msg.hatVideoUebertragung && !msg.neueRunde && myVideoReady && gleicheSzene(msg.scene)) {
+    seedLocalPlayer(msg.role);
+    if (myRoles().join() === aufnahmeRollen) {
+      pendingPhaseRestore = null; wvBannerAus();
+      reportLoadProgress(100, true);
+      showToast(tt("🔌 Back in — just keep going!", "🔌 Wieder drin — mach einfach weiter!"), "join"); SFX.ok();
+      return;
+    }
+  }
+  // Andere Runde, andere Szene oder der Host ist schon wieder in der Lobby: den Rest der alten Runde wegräumen. Sonst galt die
+  // Premiere hier noch als gestartet (die nächste lief dann allein los), und eine offene Nachbesserung beendete die neue Aufnahme
+  const wo = aktuellePhase(), imWarteraumDavor = ["scr-mic", "scr-avatar", "scr-start"].includes(wo);
+  if ((msg.neueRunde || msg.neueSzene || !msg.phase || msg.phase === "scr-lobby" || msg.phase === "scr-start") && !imWarteraumDavor
+      && (wo !== "scr-lobby" || premiereLocked || redoMode !== null)) resetForNewRound();
+  if (msg.teamInfo) teamInfo = msg.teamInfo;   // kam schon vorher („teamInfo“), das Aufräumen eben hat es wieder gelöscht — ohne ging die Aufnahme als normale Spur raus
   if (msg.scene) {
     msg.scene = localPackScene(msg.scene) || msg.scene;
+    // Dieselbe Szene weiterbenutzen: ein neues Objekt würde alles abbrechen, was gerade noch lädt
+    if (gleicheSzene(msg.scene) && scene.lines?.length === msg.scene.lines?.length) msg.scene = Object.assign(scene, { blind: msg.scene.blind });
     const sameVideo = scene?.videoUrl && scene.videoUrl === msg.scene.videoUrl && videoBlobUrl;
+    // Lädt genau dieses Video noch, läuft der Download weiter statt wieder bei 0 % anzufangen
+    const laedtNoch = sceneVideoBusy && scene?.videoUrl && scene.videoUrl === msg.scene.videoUrl;
     scene = msg.scene;
     if (!sameVideo && !msg.hatVideoUebertragung && !msg.keepReceivedVideo) { revokeFetchedVideo(); videoBlobUrl = null; }
-    showScene(sceneVideoSrc());
+    if (laedtNoch) { $("scene-card").style.display = ""; renderSceneTitle(); renderRoles(); reportLoadProgress(myLoadPct, false); }
+    else showScene(sceneVideoSrc());
   }
   seedLocalPlayer(msg.role);
 
@@ -6043,53 +6844,56 @@ function applyPhaseRestore(msg) {
   const leaveBtn = $("leave-btn");
   if (leaveBtn) leaveBtn.style.display = "";
 
-  if (msg.phase === "scr-playback" && msg.mix) {
+  showId = msg.showId || null; roundOutcome = msg.outcome || null; myLastVote = null;
+  // Wartet der Host schon (selbst fertig oder nur Zuschauer), läuft die Aufnahme für die anderen noch: Wer seine
+  // Takes nicht abgegeben hat, muss zurück in die Kabine — im Warteraum hing die ganze Runde an ihm
+  const aufnahme = ["scr-booth", "scr-wait", "scr-record"].includes(msg.phase);
+  if (msg.versus && scene) {
+    // Duell/Team-Battle läuft: beide Versionen kommen mit. Lief die Vorführung schon, spielt sie hier
+    // direkt los; wird schon abgestimmt, geht es gleich dorthin.
+    const v = msg.versus, team = v.t === "teamReady";
+    if (msg.phase === "scr-duel-vote") {
+      if (team) teamInfo = v.info; else duelInfo = v.duelInfo;
+      if (team) showTeamVote(); else showDuelVote();
+    } else {
+      attachMetaToTracks(v.dataA, v.metaA || {}); attachMetaToTracks(v.dataB, v.metaB || {});
+      loadDuelSequence(v.dataA, v.dataB, team ? v.info : v.duelInfo);
+      if (msg.versusStarted) pendingDuelGo = true;
+    }
+  } else if (msg.phase === "scr-playback" && msg.mix) {
     if (!scene) { enterLobby(raumCode); return; }
     loadMix(msg.mix, msg).then(loaded => {
       if (loaded === false) return;
-      if (msg.ratingOpen) {
-        premiereLocked = true;
-        pendingRate = false;
-        status("play-status", tt("🔌 Back in — rating is running …", "🔌 Wieder drin — Bewertung läuft …"));
-        if (!rateSent) showRateCard();
-      } else if (msg.premiereLocked) {
-        // Host hat schon gestartet — nicht ewig auf premGo warten
-        premStart({ skipCountdown: true });
+      if (msg.ratingOpen) status("play-status", tt("🔌 Back in — rating is running …", "🔌 Wieder drin — Bewertung läuft …"));
+      else if (msg.premiereLocked) {
+        // Host hat schon gestartet — nicht ewig auf premGo warten (meist hat loadMix schon selbst gestartet)
+        if (premStartLaeuft === -1 && $("play-video").paused) premStart({ skipCountdown: true });
         status("play-status", tt("🔌 Back in — premiere is running …", "🔌 Wieder drin — Premiere läuft …"));
       }
     }).catch(e => console.warn("Rejoin-Premiere:", e));
-  } else if (["scr-booth", "scr-wait", "scr-record"].includes(msg.phase) && meine === "scr-booth" && myLines.length && gleicheSzene(msg.scene)) {
-    // Mitten in der Aufnahme kurz weg gewesen (Seite nicht neu geladen) → einfach weitermachen
-    showToast(tt("🔌 Back in — just keep going!", "🔌 Wieder drin — mach einfach weiter!"), "join");
-  } else if (msg.phase === "scr-booth" && (msg.takesDone || (meineAbgaben.length && gleicheSzene(msg.scene)))) {
+  } else if (aufnahme && (msg.takesDone || (meineAbgaben.length && selbeSzene))) {
     // Eigene Takes liegen schon beim Host → nicht nochmal aufnehmen, nur auf die anderen warten
     show("scr-wait");
     renderBoothPlayers();
     status("wait-status", tt("🔌 Back in — your takes are already in! Waiting for the others …", "🔌 Wieder drin — deine Takes sind schon da! Warte auf die anderen …"));
-  } else if (msg.phase === "scr-booth") {
+  } else if (aufnahme) {
     if (msg.role != null && scene) {
-      queueOrStartBooth();
+      if (scene.lines?.length) queueOrStartBooth(); else queueOrStartRealtime();
       showToast(tt("🔌 Back in — you got your role back", "🔌 Wieder drin — deine Rolle hast du zurück"), "join");
     } else {
       show("scr-wait");
       status("wait-status", tt("🔌 Back in — you’re watching / waiting for the premiere …", "🔌 Wieder drin — du schaust zu / warte auf die Premiere …"));
     }
-  } else if (msg.phase === "scr-wait" || msg.phase === "scr-record") {
-    show("scr-wait");
-    status("wait-status", tt("🔌 Back in — wait for the others …", "🔌 Wieder drin — warte auf die anderen …"));
   } else if (msg.phase === "scr-rate" || msg.ratingOpen) {
     show("scr-playback");
     status("play-status", tt("🔌 Back in — rating is running …", "🔌 Wieder drin — Bewertung läuft …"));
     if (msg.mix) {
       loadMix(msg.mix, msg).then(loaded => { if (loaded !== false && !rateSent) showRateCard(); }).catch(e => console.warn("Rejoin rating:", e));
     } else if (!rateSent) showRateCard();
-  } else if (msg.phase === "scr-duel-vote") {
-    show("scr-duel-vote");
-    status("duel-vote-status", tt("🔌 Back in — vote now!", "🔌 Wieder drin — stimme jetzt ab!"));
-  } else if (msg.phase === "scr-final") {
-    show("scr-final");
+  } else if (msg.phase === "scr-final" && msg.outcome && msg.outcome.t === "matchEnd") {
+    applyOutcome(msg.outcome, true);
   } else {
-    enterLobby(raumCode);
+    if (!(document.querySelector("#scr-mic.active") && micReturnScreen === "scr-lobby")) enterLobby(raumCode);   // Mikro-Einstellungen offen: nicht zuklappen
     // Szene erneut sichtbar machen (enterLobby allein zeigt die Karte nicht)
     if (scene) {
       const card = $("scene-card");
@@ -6120,96 +6924,95 @@ function handleMsg(msg, conn) {
       const pushRoster = () => {
         try {
           if (conn && conn.open) {
-            conn.send({ t: "state", players, logicalHostKey, premiereLocked: !!premiereLocked, premPaused: !!premPaused });
+            conn.send({ t: "state", now: Date.now(), players, logicalHostKey, premiereLocked: !!premiereLocked, premPaused: premPaused || premPauseAndere });
           }
         } catch {}
       };
+      hostWiederDa();
       const samePeer = players.find(p => p.id === conn.peer);
       if (samePeer) {
         // Gleiche Peer-ID kommt nach einem Abbruch zurück → wieder als online zählen
         if (samePeer.offline) {
-          samePeer.offline = false; delete samePeer.offlineBis; delete samePeer.offlineSeit;
+          samePeer.offline = samePeer.kurzWeg = false; delete samePeer.offlineBis; delete samePeer.offlineSeit;
           if (samePeer.key) { clearTimeout(rueckkehrTimer.get(samePeer.key)); rueckkehrTimer.delete(samePeer.key); }
         }
         samePeer.micState = ["ready","blocked","error","pending"].includes(msg.micState)?msg.micState:"unknown";
-        if (msg.name) samePeer.name = cleanName(stripHostTag(msg.name)) || samePeer.name;
+        samePeer.name = roomName(msg.name, samePeer);
         if (msg.avatar) samePeer.avatar = cleanAvatar(msg.avatar);
-        if (msg.accessory) samePeer.accessory = cleanAccessory(msg.accessory);
-        if (msg.key && !samePeer.key) samePeer.key = msg.key;
+        if ("accessory" in msg) samePeer.accessory = cleanAccessory(msg.accessory);
+        if (typeof msg.key === "string" && msg.key && !samePeer.key) samePeer.key = msg.key.slice(0, 80);
         applyLogicalHostLabels();
         pushRoster();
         broadcastState();
         break;
       }
 
+      // Der Raum-Besitzer selbst in einem zweiten Fenster (z. B. allein ausprobieren): Beide Fenster teilen sich
+      // den gespeicherten Schlüssel, und das zweite übernahm früher den Platz des Hosts → eigenen Schlüssel holen
+      if (msg.key && msg.key === myKey) { conn.send({ t: "newKey" }); break; }
       const rueck = msg.key ? players.find(p => p.key === msg.key) : null;
       if (rueck) {
         rueck.micState = ["ready","blocked","error","pending"].includes(msg.micState)?msg.micState:"unknown";
         const alteId = rueck.id;
         clearTimeout(rueckkehrTimer.get(msg.key)); rueckkehrTimer.delete(msg.key);
         rueck.id = conn.peer;
-        rueck.offline = false; delete rueck.offlineBis; delete rueck.offlineSeit;
-        if (msg.name) rueck.name = cleanName(stripHostTag(msg.name)) || rueck.name;
+        rueck.offline = rueck.kurzWeg = false; delete rueck.offlineBis; delete rueck.offlineSeit;
+        rueck.name = roomName(msg.name, rueck);
         if (msg.avatar) rueck.avatar = cleanAvatar(msg.avatar);
-        if (msg.accessory) rueck.accessory = cleanAccessory(msg.accessory);
+        if ("accessory" in msg) rueck.accessory = cleanAccessory(msg.accessory);
         applyLogicalHostLabels();
         idUmschreiben(alteId, conn.peer);
         players = players.filter(p => p === rueck || !p.key || p.key !== msg.key);
+        broadcastArenaState();
         const oldC = conns.get(alteId);
         if (oldC && oldC !== conn) {
-          try { oldC.close(); } catch {}
+          // Läuft das Spiel dort noch (zweites Fenster), muss es Bescheid wissen — sonst holen sich beide den Platz ewig zurück
+          try { if (oldC.open) oldC.send({ t: "kicked", elsewhere: true }); } catch {}
+          setTimeout(() => { try { oldC.close(); } catch {} }, 400);
           conns.delete(alteId);
         }
-        // Szene-Metadaten IMMER mitschicken (auch bei eigenem Video) — sonst crasht loadMix
-        // players direkt im rejoined — nach Host-Wechsel sonst oft leere Liste beim Ex-Host
-        conn.send({
-          t: "rejoined", phase: aktuellePhase(), role: rueck.role,
-          forceRestore: true, takesDone: takesSchonAbgegeben(rueck),
-          scene: scene || null,
-          players,
-          logicalHostKey,
-          hatVideoUebertragung: !!(scene && localVideoBuf),
-          match: matchPayload(),
-          duelInfo, mix: finalTracksData,
-          ...metaMapsFromTracks(finalTracksData),
-          ...rejoinPlaybackFlags(),
-        });
-        if (scene && localVideoBuf) sendLocalVideo(conn);
+        // Alle anderen kennen ihn noch unter der alten Adresse (Duell-Paar, Teams, Sterne, Arena-Siege)
+        broadcast({ t: "playerBack", name: rueck.name, alt: alteId, neu: conn.peer });
+        sendRoomStateTo(conn);
+        const gegeben = match.buddyGivers && match.buddyGivers[conn.peer], jetzt = allRatings.get(conn.peer);
+        const wieder = restoreMsg(rueck.role, { takesDone: takesSchonAbgegeben(rueck), buddyUsed: !!gegeben && !(jetzt && jetzt.buddy) }, msg);
+        if (wieder.mix) { rueck.prem = false; rueck.premPct = 0; }   // lädt die Premiere jetzt neu
+        conn.send(wieder);
+        if (scene && localVideoBuf && !wieder.sameShow && !hatEigenesVideo(msg)) sendLocalVideo(conn);
         sendPackStateTo(conn);
-        conn.send({ t: "drawState", drawBoard, drawEpoch });
+        sendOuttakesPoolTo(conn, wieder.sameShow ? msg.ot : -1);
         pushRoster();
+        sendArenaTo(conn);
         showToast("🔌 " + rueck.name + tt(" is back!", " ist wieder da!"), "join");
         SFX.ok();
-        broadcast({ t: "playerBack", name: rueck.name });
         broadcastState();
         syncForceMixBtn();
         break;
       }
+      if (msg.wiederkehr && gekickt.has(msg.key)) { conns.delete(conn.peer); conn.send({ t: "kicked" }); setTimeout(() => conn.close(), 500); break; }
+      gekickt.delete(msg.key);   // von Hand wieder beitreten bleibt erlaubt
       if (players.length >= 8) { conn.send({ t: "full", cap: 8 }); setTimeout(() => conn.close(), 500); break; }
-      players.push({ micState: ["ready","blocked","error","pending"].includes(msg.micState)?msg.micState:"unknown", id: conn.peer, key: typeof msg.key === "string" ? msg.key.slice(0, 80) : null, name: cleanName(stripHostTag(msg.name)) || "?", avatar: cleanAvatar(msg.avatar), accessory: cleanAccessory(msg.accessory), role: null, ready: false, done: 0, total: 0, loadPct: 0, videoReady: false });
+      // Wer später dazukommt, startet mit der längsten Bank-Zeit im Raum — mit 0 käme er im Match erst nach vielen Runden dran
+      players.push({ timesSpectated: Math.max(0, ...players.map(p => p.timesSpectated || 0)), micState: ["ready","blocked","error","pending"].includes(msg.micState)?msg.micState:"unknown", id: conn.peer, key: typeof msg.key === "string" ? msg.key.slice(0, 80) : null, name: roomName(msg.name), avatar: cleanAvatar(msg.avatar), accessory: cleanAccessory(msg.accessory), role: null, ready: false, done: 0, total: 0, loadPct: 0, videoReady: false });
+      const frueher = matchLeute.get(typeof msg.key === "string" ? msg.key.slice(0, 80) : null);
+      if (frueher) {   // war in diesem Match schon dabei
+        idUmschreiben(frueher.id, conn.peer);
+        if (match.mode === "elimination" && frueher.out) players[players.length - 1].eliminated = true;
+      }
       applyLogicalHostLabels();
+      sendRoomStateTo(conn);
       sendPackStateTo(conn);
       if (scene) { if (localVideoBuf) sendLocalVideo(conn); else conn.send({ t: "scene", scene }); }
-      conn.send({ t: "drawState", drawBoard, drawEpoch });
       // Spät dazukommen mitten in der Runde → in die laufende Phase holen
-      const ph = aktuellePhase();
-      if (ph && ph !== "scr-lobby" && ph !== "scr-start") {
-        conn.send({
-          t: "rejoined", phase: ph, role: null, forceRestore: true,
-          scene: scene || null,
-          players,
-          logicalHostKey,
-          hatVideoUebertragung: !!(scene && localVideoBuf),
-          match: matchPayload(),
-          duelInfo, mix: finalTracksData,
-          ...metaMapsFromTracks(finalTracksData),
-          ...rejoinPlaybackFlags(),
-        });
-      }
+      const ph = rundenPhase();
+      if (ph && ph !== "scr-lobby" && ph !== "scr-start") { conn.send(restoreMsg(null, null, null)); sendOuttakesPoolTo(conn, -1); }
       pushRoster();
+      sendArenaTo(conn);
       broadcastState();
       break;
     }
+    case "ping": try { conn.send({ t: "pong" }); } catch {} break;
+    case "pong": pongConn = conn; break;
     case "bye": {
       const p = players.find(p => p.id === conn.peer);
       if (p) { p.gehtFreiwillig = true; endgueltigWeg(p); }
@@ -6223,24 +7026,23 @@ function handleMsg(msg, conn) {
       break;
     }
     case "pickRole": {
-      if (msg.drop) {
-      const p0 = players.find(p => p.id === conn.peer);
-      if (p0) { rolleAbgeben(p0, msg.role); p0.ready = false; }
-      broadcastState(); renderRoles(); checkStartable();
-      break;
-    }
-    const taken = players.some(p => p.id !== conn.peer && rolesOfPlayer(p).includes(msg.role));
-      if (!taken) {
-        const p = players.find(p => p.id === conn.peer);
-        if (p) { rolleUebernehmen(p, msg.role); p.ready = false; }
+      const p = players.find(p => p.id === conn.peer);
+      // Außer im freien Spiel verteilt der Host die Rollen — ein Tipp von eben (oder noch auf die vorige Szene) darf das nicht mehr umwerfen
+      if (p && match.mode === "free" && !(msg.szene && msg.szene !== szenenKennung())) {
+        if (msg.drop) { rolleAbgeben(p, msg.role); p.ready = false; }
+        else if (roleOf(msg.role) && !players.some(o => o !== p && rolesOfPlayer(o).includes(msg.role))) {
+          rolleUebernehmen(p, msg.role); p.ready = false;
+        }
       }
       broadcastState(); renderRoles(); checkStartable(); break;
     }
     case "ready": {
       const p = players.find(p => p.id === conn.peer);
-      if (p) {
+      if (p && !(msg.szene && msg.szene !== szenenKennung())) {
         // Rolle ggf. mit dem Ready-Request mitschicken — Roundtrip von pickRole kann sonst noch fehlen
-        if (msg.role != null && !players.some(o => o.id !== p.id && rolesOfPlayer(o).includes(msg.role))) {
+        // (nicht im Match: dort verteilt der Host, eine alte Rolle aus der letzten Runde darf nicht dazukommen)
+        const imMatch = match.mode !== "free";
+        if (msg.role != null && !imMatch && roleOf(msg.role) && !players.some(o => o.id !== p.id && rolesOfPlayer(o).includes(msg.role))) {
           rolleUebernehmen(p, msg.role);
         }
         if (p.role != null) p.ready = true;
@@ -6248,7 +7050,7 @@ function handleMsg(msg, conn) {
       broadcastState();
       break;
     }
-    case "progress": { const p = players.find(p => p.id === conn.peer); if (p) { p.done = msg.done; p.total = msg.total; } broadcastState({ throttle: true }); break; }
+    case "progress": { const p = players.find(p => p.id === conn.peer); if (p) { p.done = zahl(msg.done); p.total = zahl(msg.total); } broadcastState({ throttle: true }); break; }
     case "micState": {
       const p=players.find(p=>p.id===conn?.peer);
       if(p&&['ready','blocked','error','pending','unknown'].includes(msg.state)) {p.micState=msg.state;broadcastState();}
@@ -6264,21 +7066,24 @@ function handleMsg(msg, conn) {
       const p = players.find(p => p.id === conn.peer);
       if (p) {
         p.premPct = Math.max(0, Math.min(100, msg.pct | 0));
-        if (msg.ready) p.prem = true;
+        p.prem = !!msg.ready;   // lädt neu (Seite neu geladen, neuer Mix) → wieder „nicht fertig“
       }
       broadcastState({ throttle: !msg.ready });
       renderPremState();
       break;
     }
     case "tracks":
+      if (alteAbgabe(msg) || !hatRolle(conn.peer, msg.role)) break;
       // Nachgereicht nach Wiederverbindung: nur nehmen, was noch fehlt — sonst startet die Premiere neu
-      if (msg.resend && (finalTracksData || collected.has(msg.role))) break;
-      collectTracks(msg.role, attachTrackMeta(msg.items, msg), msg.outtakes, conn.peer); break;
+      if (msg.resend && (collected.has(msg.role) || (finalTracksData || []).some(tr => tr.role === msg.role && tr.items.length))) break;
+      collectTracks(msg.role, attachTrackMeta(nurItems(msg.items), msg), msg.outtakes, conn.peer); break;
     case "trackUpdate": {
+      if (alteAbgabe(msg) || !hatRolle(conn.peer, msg.role) || (msg.kid && korrekturDa.has(msg.kid))) break;
+      if (msg.kid) korrekturDa.add(msg.kid);
       const tm = msg.trackMeta || msg;
       if (msg.buf != null) {
         applyTrackUpdate(msg.role, msg.lineIdx, msg.startAt, msg.buf, tm.effect, tm.gate, tm.boost, tm.fxAmount, tm.pan);
-      }
+      } else if (msg.skip) removeTrackLine(msg.role, msg.lineIdx);
       if (msg.outtakes) {
         const p = players.find(x => x.id === conn.peer);
         ingestOuttakesFromPlayer(conn.peer, (p && p.name) || msg.name, msg.outtakes);
@@ -6291,8 +7096,9 @@ function handleMsg(msg, conn) {
     case "draw": drawHandle(msg.a, conn.peer); break;
     case "rate": collectRating(conn.peer, msg.scores, msg.buddy); break;
     case "mg":
-      if (msg.k === "rxStart") { const d = 1500 + Math.random() * 3500; broadcast({ t: "rxGo", delay: d }); rxRun(d); }
-      if (msg.k === "tpStart") { const phs = tpPhrases(); const ph = phs[Math.floor(Math.random() * phs.length)]; broadcast({ t: "tpGo", phrase: ph }); tpRun(ph); }
+      if (msg.k === "rxStart") mgHostStart("rx");
+      if (msg.k === "tpStart") mgHostStart("tp");
+      if (msg.k === "in") mgJoined(msg.game, conn.peer);
       if (msg.k === "rxScore") mgScore("rx", conn.peer, msg.ms);
       if (msg.k === "tpScore") mgScore("tp", conn.peer, msg.ms);
       break;
@@ -6311,30 +7117,40 @@ function handleMsg(msg, conn) {
       break;
     }
     case "cb":
-      if (msg.a && msg.a.k === "start") { broadcast({ t: "cbGo" }); cbRun(); }
+      if (msg.a && msg.a.k === "start") mgHostStart("cb");
       if (msg.a && msg.a.k === "score") cbScore(conn.peer, msg.a.n);
       break;
     case "packInfo": collectPackInfo(conn.peer, msg); break;
-    case "duelSubmit": if (msg.resend && duelSubs[conn.peer]) break; collectDuelSubmit(conn.peer, attachTrackMeta(msg.items, msg)); break;
+    case "duelSubmit": if (alteAbgabe(msg) || (msg.resend && duelSubs[conn.peer])) break; collectDuelSubmit(conn.peer, attachTrackMeta(nurItems(msg.items), msg)); break;
     case "duelVote": collectDuelVote(conn.peer, msg.choice); break;
-    case "teamSubmit": if (msg.resend && teamSubs[conn.peer]) break; collectTeamSubmit(conn.peer, attachMetaToTracks(msg.tracks, msg)); break;
+    case "teamSubmit": if (alteAbgabe(msg) || (msg.resend && teamSubs[conn.peer])) break; collectTeamSubmit(conn.peer, attachMetaToTracks((Array.isArray(msg.tracks) ? msg.tracks : []).filter(tr => tr && typeof tr === "object").map(tr => ({ ...tr, items: nurItems(tr.items) })), msg)); break;
     case "teamVote": collectTeamVote(conn.peer, msg.stars); break;
 
     // — Gast ← Host —
-    case "full":
-      status("start-status", tt("Room is full (max. ", "Raum ist voll (max. ") + (msg.cap || 8) + tt(" players). 😅", " Spieler). 😅"), true);
-      show("scr-start"); break;
+    case "full": {
+      // Wie „Raum verlassen“: sonst hielt der Gast den Rauswurf für einen Verbindungsabbruch
+      // und klopfte noch minutenlang weiter an.
+      const voll = tt("Room is full (max. ", "Raum ist voll (max. ") + (msg.cap || 8) + tt(" players). 😅", " Spieler). 😅");
+      leaveRoom(voll);
+      status("start-status", voll, true);
+      break;
+    }
     case "state":
       hostHandoffActive = false;
+      if (msg.now) hostClockDiff = Date.now() - msg.now;
+      if (pongConn !== hostConn && geklopft !== hostConn) { geklopft = hostConn; sendHost({ t: "ping" }); }
+      // Platz war schon verfallen → dann kommt kein „rejoined“, dieser Stand beendet das Wiederverbinden
+      if (wvVersuch) { wvVersuch = 0; wvStop(); wvBannerAus(); }
       players = msg.players || [];
       // Selbstheilung: Host ist in der Lobby, wir haengen noch woanders fest -> nachziehen.
       // Ohne das bleibt ein Gast fuer immer haengen, wenn die "again"-Nachricht verloren ging.
       if (msg.hostPhase === "scr-lobby" && !iAmLogicalHost()) {
         const _cur = (document.querySelector(".screen.active") || {}).id;
-        const _stuck = ["scr-playback", "scr-final", "scr-booth", "scr-record", "scr-wait"];
+        const _stuck = ["scr-playback", "scr-final", "scr-booth", "scr-record", "scr-wait", "scr-duel-vote"];
         if (_stuck.includes(_cur)) { try { resetForNewRound(); } catch (e) { show("scr-lobby"); } }
       }
       if (msg.logicalHostKey) logicalHostKey = msg.logicalHostKey;
+      roundStuck = !!msg.stuck;
       try { if (scene) renderRoles(); } catch {}
       // Eigenen Lade-Stand nicht durch veralteten Host-Snapshot überschreiben
       {
@@ -6349,6 +7165,7 @@ function handleMsg(msg, conn) {
           me.premPct = Math.max(me.premPct || 0, 100);
         }
       }
+      renderSettingsView();
       renderPlayers();
       renderRoles();
       renderBoothPlayers();
@@ -6357,7 +7174,7 @@ function handleMsg(msg, conn) {
         checkStartable();
         syncForceMixBtn();
       }
-      if (document.querySelector("#scr-playback.active")) renderPremStateGuest();
+      if (aktuellePhase() === "scr-playback") renderPremStateGuest();
       // Host hat Premiere schon gestartet, unsere premGo-Nachricht kam aber zu spät / ging unter
       if (msg.premiereLocked && !isHost) tryFollowHostPremiere(!!msg.premPaused);
       break;
@@ -6378,18 +7195,27 @@ function handleMsg(msg, conn) {
     }
     case "playerLeft": showToast("👋 " + msg.name + tt(" left the room", " hat den Raum verlassen"), "leave"); SFX.leave(); break;
     case "playerOffline": showToast("📴 " + msg.name + tt(" dropped — seat stays free", " ist rausgeflogen — Platz bleibt frei"), "leave"); break;
-    case "playerBack": showToast("🔌 " + msg.name + tt(" is back!", " ist wieder da!"), "join"); SFX.ok(); break;
+    case "playerBack":
+      if (msg.alt && msg.neu) idUmschreiben(msg.alt, msg.neu);
+      if (msg.neu === myId) break;
+      showToast("🔌 " + msg.name + tt(" is back!", " ist wieder da!"), "join"); SFX.ok();
+      break;
     case "kicked":
-      absichtlichWeg = true;
-      clearTimeout(wvTimer); wvVersuch = 0; wvBannerAus();
-      leaveRoom(tt("You were kicked from the room by the host.", "Du wurdest vom Host aus dem Raum gekickt."));
+      if (msg.closed) roomClosedByHost();
+      else if (msg.elsewhere) leaveRoom(tt("You are now playing in another window — this one left the room.", "Du spielst jetzt in einem anderen Fenster weiter — dieses hier hat den Raum verlassen."));
+      else leaveRoom(tt("You were kicked from the room by the host.", "Du wurdest vom Host aus dem Raum gekickt."));
+      break;
+    case "newKey":
+      myKey = newKey();
+      try { sessionStorage.setItem("ss_key", myKey); } catch {}
+      sendHello();
       break;
     case "hostHandoff":
       onHostHandoffMsg(msg);
       break;
     case "rejoined":
       hostHandoffActive = false;
-      wvVersuch = 0; clearTimeout(wvTimer); wvBannerAus();
+      wvVersuch = 0; wvStop(); wvBannerAus();
       if (msg.logicalHostKey) logicalHostKey = msg.logicalHostKey;
       if (Array.isArray(msg.players) && msg.players.length) {
         players = msg.players;
@@ -6397,15 +7223,13 @@ function handleMsg(msg, conn) {
         renderRoles();
         renderBoothPlayers();
       }
-      if (iAmLogicalHost()) syncHostUi();
+      syncHostUi();   // auch wer die Host-Rolle inzwischen verloren hat: Knöpfe weg
+      if (msg.buddyUsed !== undefined) myBuddyUsed = !!msg.buddyUsed;
       applyPhaseRestore(msg);
       break;
     case "settings":
-      match.mode = msg.mode; match.rounds = msg.rounds; match.round = msg.round; match.autoRoulette = msg.autoRoulette;
-      match.chaos = !!msg.chaos; match.chaosSeed = msg.chaosSeed | 0; syncChaosToggle();
-      renderSettingsView(msg);
-      if ($("team-setup")) $("team-setup").style.display = match.mode === "team" ? "" : "none";
-      if (match.mode === "team") renderTeamSetup();
+      if (msg.mode && msg.mode !== match.mode) resetMatchProgress();
+      applyMatchPayload(msg);
       if (iAmLogicalHost()) syncHostUi();
       break;
     case "sceneReset": {
@@ -6415,6 +7239,7 @@ function handleMsg(msg, conn) {
         resetForNewRound();
       }
       const card = $("scene-card"); if (card) card.style.display = "none";
+      checkStartable();
       renderPlayers();
       break;
     }
@@ -6432,15 +7257,24 @@ function handleMsg(msg, conn) {
       break;
     case "packScene": adoptPackScene(msg); break;
     case "duelSetupInfo": duelInfo = msg.duelInfo; break;
-    case "teamInfo": resetTeamRound(); teamInfo = msg.teamInfo; break;
+    case "sceneFail":
+      if (["lobby-status", "duel-setup-status", "team-setup-status"].includes(msg.id)) status(msg.id, tt("Scene could not load. Please try again.", "Szene konnte nicht geladen werden. Bitte erneut versuchen."), true);
+      break;
+    case "duelFail": status("duel-setup-status", duelStartFailText(), true); SFX.err(); break;
+    case "teamInfo":
+      if (!msg.laufend || !teamInfo) resetTeamRound();   // „laufend“: nur kurz weg gewesen, eigene Sterne behalten
+      teamInfo = msg.teamInfo;
+      break;
     case "teamReady":
+      clearShow(); showId = msg.showId || null;
       attachMetaToTracks(msg.dataA, msg.metaA || {});
       attachMetaToTracks(msg.dataB, msg.metaB || {});
       loadDuelSequence(msg.dataA, msg.dataB, msg.info);
       break;
     case "teamVoteLive": showTeamVoteLive(msg.live || { done: 0, total: 0 }); break;
-    case "teamResult": if (msg.result) showTeamResult(msg.result); break;
+    case "teamResult": if (msg.result) applyOutcome(msg); break;
     case "duelReady":
+      clearShow(); showId = msg.showId || null;
       attachMetaToTracks(msg.dataA, msg.metaA || msg);
       attachMetaToTracks(msg.dataB, msg.metaB || msg);
       loadDuelSequence(msg.dataA, msg.dataB, msg.duelInfo);
@@ -6450,36 +7284,36 @@ function handleMsg(msg, conn) {
       else pendingDuelGo = true;
       break;
     case "duelVoteBroadcast": showDuelVoteLive(msg.tally); break;
-    case "duelResult": showDuelResult(msg.result); break;
-    case "wins": Object.assign(mgWins, msg.wins); renderWins(); break;
+    case "duelResult": if (msg.result) applyOutcome(msg); break;
+    case "wins":
+      // Komplette Liste übernehmen: nach einer Wiederkehr mit neuer Adresse blieb sonst ein „?“ stehen
+      Object.keys(mgWins).forEach(k => delete mgWins[k]);
+      Object.assign(mgWins, msg.wins); achOnWins(msg.by); renderWins(); break;
     case "nextRound":
       match.round = msg.round; players = msg.players;
-      if (msg.scene) { scene = msg.scene; clearSceneVideoState(); clearSceneCaches(); backToLobby(true); showScene(sceneVideoSrc()); renderSettingsView(); status("lobby-status", tt("🎲 Round ", "🎲 Runde ") + match.round + tt(": new scene & roles! Hit “I’m ready”.", ": neue Szene & Rollen! „Bin bereit“ drücken.")); }
+      if (msg.scene) {
+        // Die Szene kam direkt davor schon als eigene Nachricht und lädt bereits — den Download nicht nochmal von vorn beginnen
+        if (gleicheSzene(msg.scene) && aktuellePhase() === "scr-lobby") { renderPlayers(); renderRoles(); }
+        else { scene = msg.scene; clearSceneVideoState(); clearSceneCaches(); backToLobby(true); showScene(sceneVideoSrc()); }
+        renderSettingsView(); status("lobby-status", tt("🎲 Round ", "🎲 Runde ") + match.round + tt(": new scene & roles! Hit “I’m ready”.", ": neue Szene & Rollen! „Bin bereit“ drücken.")); }
       else startNewRound();
       break;
-    case "matchEnd": showFinal(msg.list, msg.rounds, msg.championName); break;
+    case "matchEnd": applyOutcome(msg); break;
     case "matchLobby": backToLobby(); break;
     case "videoMeta": startVideoReceive(msg); break;
     case "videoChunk": receiveVideoChunk(msg.buf, msg.transferId, msg.offset); break;
-    case "goLines": queueOrStartBooth(); break;
-    case "go": queueOrStartRealtime(); break;
+    case "goLines": rundenNr = msg.rid || 0; queueOrStartBooth(); break;
+    case "go": rundenNr = msg.rid || 0; queueOrStartRealtime(); break;
     case "mix":
-      if (pendingPhaseRestore?.needsPack) { Object.assign(pendingPhaseRestore, msg, { t: "rejoined", phase: "scr-playback", mix: msg.data }); break; }
+      // Eigenes Video noch unterwegs (Zuschauer, große Datei)? Erst fertig empfangen — sonst stand hier für immer „Laden fehlgeschlagen“
+      if (pendingPhaseRestore || rxBuf) {
+        if (!pendingPhaseRestore) wvBanner(tt("🔌 Getting the video from the host …", "🔌 Hole Video vom Host …"));
+        pendingPhaseRestore = Object.assign(pendingPhaseRestore || {}, msg, { t: "rejoined", phase: "scr-playback", mix: msg.data });
+        break;
+      }
+      clearShow(); showId = msg.showId || null;
       loadMix(msg.data, msg); break;
-    case "outtakesPool":
-      outtakes = dedupeOuttakes(Array.isArray(msg.items) ? msg.items : []).map(o => {
-        let buf = o && o.buf;
-        try {
-          if (buf instanceof ArrayBuffer) buf = buf.slice(0);
-          else if (ArrayBuffer.isView(buf)) buf = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
-        } catch {}
-        return { ...o, buf };
-      }).filter(o => outtakeBufOk(o.buf));
-      outtakesCache = null;
-      resolveOuttakesCachePending(null);
-      updateOuttakesBtn();
-      scheduleOuttakesPrecache();
-      break;
+    case "outtakesPool": onOuttakesPool(msg); break;
     case "playOuttakes":
       // Host spielt lokal selbst — Echo/Doppelstart vermeiden
       if (!isHost) playOuttakesReel();
@@ -6496,25 +7330,26 @@ function handleMsg(msg, conn) {
         break;
       }
       if (msg.drawBoard && Array.isArray(msg.drawBoard.strokes)) {
-        mergeDrawBoard(msg.drawBoard);
-        renderDrawBoard();
+        // Beim (Wieder-)Beitreten gilt das Brett des Hosts — auch wenn inzwischen jemand gelöscht hat
+        if (msg.full) setDrawBoard(msg.drawBoard.strokes); else mergeDrawBoard(msg.drawBoard.strokes);
       }
       break;
     case "premGo":
-      if (pendingPhaseRestore?.needsPack) { pendingPhaseRestore.premiereLocked = true; break; }
+      if (pendingPhaseRestore) { pendingPhaseRestore.premiereLocked = true; break; }
       onPremGoMsg(msg);
       break;
     case "premReplay":
+      if (!myPremLocalReady) { pendingPremGo = true; break; }   // lädt hier noch: danach einsteigen
       invalidatePremCache();
       playMix(false);
       break;
     case "premOrig": applyPremOrigMsg(msg); break;
     case "premPlayerVol": applyPremPlayerGainsMsg(msg); break;
     case "premAutoBal": applyPremAutoBalMsg(msg); break;
-    case "premPause": premPauseAll(false, msg.tVideo); break;
-    case "premResume": premResumeAll(false, msg.tVideo); break;
+    case "premPause": onPremPauseMsg(msg.tVideo); break;
+    case "premResume": onPremResumeMsg(msg.tVideo); break;
     case "emojiShow": showEmoji(msg.pid, msg.char); break;
-    case "rateResult": showRateResult(msg.results, msg.eliminatedName); break;
+    case "rateResult": applyOutcome(msg); break;
     case "rxGo": rxRun(msg.delay); break;
     case "tpGo": tpRun(msg.phrase); break;
     case "mgResult": mgShowResult(msg.game, msg.list); break;
@@ -6550,9 +7385,10 @@ function roleCountLabel(n) {
 
 // ── Schwierigkeitsgrad einer Szene (automatisch berechnet aus Tempo & Zeitfenstern) ──
 function sceneDifficulty(s) {
-  const easy = { label: tt("Easy", "Leicht"), emoji: "🟢" };
-  const medium = { label: tt("Medium", "Mittel"), emoji: "🟡" };
-  const hard = { label: tt("Tongue twister", "Zungenbrecher"), emoji: "🔴" };
+  // cls = Farbe des Schildchens (CSS), unabhängig von der Sprache
+  const easy = { label: tt("Easy", "Leicht"), emoji: "🟢", cls: "easy" };
+  const medium = { label: tt("Medium", "Mittel"), emoji: "🟡", cls: "medium" };
+  const hard = { label: tt("Tongue twister", "Zungenbrecher"), emoji: "🔴", cls: "zungenbrecher" };
   if (s.difficultyOverride) {
     const map = { easy, medium, hard };
     if (map[s.difficultyOverride]) return map[s.difficultyOverride];
@@ -6623,12 +7459,15 @@ async function prepareSceneSelection(s, statusId, allowed) {
   if (token !== sceneChoiceToken || !allowed()) return false;
   if (!loaded) {
     status(statusId, tt("Scene could not load. Please try again.", "Szene konnte nicht geladen werden. Bitte erneut versuchen."), true);
+    // Host weitergegeben: Die Meldung stand nur hier beim Raum-Besitzer, wer geklickt hatte, sah gar nichts
+    const lh = isHost && !iAmLogicalHost() ? players.find(p => p.key === logicalHostKey) : null;
+    if (lh) try { conns.get(lh.id)?.send({ t: "sceneFail", id: statusId }); } catch {}
     return false;
   }
   return true;
 }
 
-let sceneListLoaded = false, sceneListLoading = null;
+let sceneListLoaded = false, sceneListLoading = null, sceneListRetry = null, sceneListTries = 0;
 async function loadSceneList(force) {
   const sel = $("scene-select");
   if (!sel) return;
@@ -6665,7 +7504,7 @@ async function loadSceneList(force) {
     }
   } catch (e) {
     console.error("Szenenliste laden fehlgeschlagen:", e);
-    sceneList = [];
+    if (!Array.isArray(sceneList)) sceneList = [];
   }
   // Test-Szenen gehören ans Ende: sie sind nur zum Ausprobieren da und sollen beim
   // Durchschauen nicht im Weg stehen. Alles andere behält seine Reihenfolge.
@@ -6675,10 +7514,19 @@ async function loadSceneList(force) {
         const d = sceneDifficulty(s);
         return `<option value="${i}">${d ? d.emoji + " " : ""}${esc(sceneTitleDisplay(s.title))} (${roleCountLabel(s.roles.length)}${(s.lines && s.lines.length) || s.lineCount ? ", " + ((s.lines && s.lines.length) || s.lineCount) + " lines" : ""}${d ? " · " + d.label : ""})</option>`;
       }).join("")
-    : `<option>${tt("— Loading scenes… wait a sec & reload —", "— Szenen laden… kurz warten & Seite neu laden —")}</option>`;
-  renderRoleFilter();
-  renderSceneGrid();
-  sceneListLoaded = true;
+    : `<option>${tt("— Loading scenes… one moment —", "— Szenen laden … einen Moment —")}</option>`;
+  if (iAmLogicalHost()) { renderRoleFilter(); renderSceneGrid(); }   // Gäste sehen das Raster nie
+  // Kurzer Netz-Aussetzer beim Laden: von selbst nochmal versuchen. Vorher galt auch eine leere
+  // Liste als „geladen“ — bis zum Neuladen der Seite gab es dann keine einzige Szene.
+  sceneListLoaded = sceneList.length > 0;
+  if (match.mode === "duell") populateDuelSceneSelect();
+  clearTimeout(sceneListRetry);
+  if (sceneListLoaded) sceneListTries = 0;
+  else if (sceneListTries < 8) {
+    sceneListRetry = setTimeout(() => {
+      loadSceneList().then(() => { if (sceneList.length) { populateTeamSceneSelect(); populateDuelSceneSelect(); renderDaily(); } }).catch(() => {});
+    }, Math.min(30000, 1500 * Math.pow(1.7, sceneListTries++)));
+  }
   })();
   try { await sceneListLoading; } finally { sceneListLoading = null; }
 }
@@ -6699,9 +7547,11 @@ function rememberPlayedScene() {
   persistSceneIds('ss_scene_recent',recentScenes);
 }
 function groupSize() { return Math.max(1,players.filter(p=>!p.offline&&!p.eliminated).length); }
+const mbFormat = {};   // ein Formatierer je Sprache statt einer je Kachel
 function sceneSizeText(bytes) {
   if (!Number.isFinite(bytes)||bytes<=0) return tt('Size unavailable','Größe unbekannt');
-  return new Intl.NumberFormat(getLang()==='de'?'de-DE':'en-US',{maximumFractionDigits:1}).format(bytes/1000000)+' MB';
+  const loc = getLang()==='de'?'de-DE':'en-US';
+  return (mbFormat[loc] || (mbFormat[loc] = new Intl.NumberFormat(loc,{maximumFractionDigits:1}))).format(bytes/1000000)+' MB';
 }
 function sceneChangeLabel(s) {
   const when=Date.parse(s.catalogChangedAt||'');
@@ -6852,23 +7702,30 @@ function achLoad() {
     matchWins: Math.max(0, st.matchWins | 0),
     sceneCounts: (st.sceneCounts && typeof st.sceneCounts === "object") ? st.sceneCounts : {},
     sceneTitles: (st.sceneTitles && typeof st.sceneTitles === "object") ? st.sceneTitles : {},
-    since: typeof st.since === "string" ? st.since : new Date().toISOString().slice(0, 10),
+    since: typeof st.since === "string" ? st.since : localDayKey(),
   };
   return d;
 }
 let achData = achLoad();
+// Zweites Fenster offen? Dann dessen Stand übernehmen, statt ihn beim nächsten Speichern zu überschreiben
+window.addEventListener("storage", e => { if (e.key === ACH_KEY && e.newValue) { achData = achLoad(); renderAchButtons(); } });
 function achSave() { try { localStorage.setItem(ACH_KEY, JSON.stringify(achData)); } catch {} }
 function achDef(id) { return ACHIEVEMENTS.find(a => a.id === id); }
 function achText(a) { return getLang() === "de" ? a.de : a.en; }
 function achStat(key) { const v = achData.stats[key]; return Array.isArray(v) ? v.length : (v | 0); }
 function achDailyDays() { return achData.stats.dailyDays.length; }
+let achHold = null;   // Finale: Meldungen sammeln, bis der Sieger enthüllt ist
+function achToast(a) {
+  try { showToast("🏅 " + tt("Achievement unlocked: ", "Erfolg freigeschaltet: ") + a.icon + " " + achText(a)[0], "join"); } catch {}
+  try { SFX.ok(); } catch {}
+}
+function achRelease() { const list = achHold; achHold = null; (list || []).forEach(achToast); }
 function achUnlock(id) {
   const a = achDef(id);
   if (!a || achData.unlocked[id]) return false;
   achData.unlocked[id] = Date.now();
   achSave();
-  try { showToast("🏅 " + tt("Achievement unlocked: ", "Erfolg freigeschaltet: ") + a.icon + " " + achText(a)[0], "join"); } catch {}
-  try { SFX.ok(); } catch {}
+  if (achHold) achHold.push(a); else achToast(a);
   renderAchButtons();
   if ($("ach-overlay") && $("ach-overlay").style.display !== "none") renderAchList();
   return true;
@@ -6884,17 +7741,19 @@ function achOnTake() {
   achCheckGoals();
 }
 /** Nach dem Abgeben einer Runde als Sprecher. */
+let dailyRound = null;   // Szene des Tages begonnen? Dann zählt dieser Tag, auch wenn man erst nach Mitternacht fertig wird
 function achOnRoundDone() {
   if (!scene) return;
   const st = achData.stats;
   st.rounds++;
-  if (scene.id && !st.scenes.includes(scene.id)) st.scenes.push(scene.id);
-  const sid = scene.id || ("pack:" + (scene.title || "?"));
+  // Eigene Packs heißen technisch alle gleich („localpack“) — nach Titel zählen, sonst galten
+  // beliebig viele Packs als eine einzige Szene
+  const sid = scene.id && !scene.localPack ? scene.id : ("pack:" + (scene.title || "?")).slice(0, 90);
+  if (!st.scenes.includes(sid)) st.scenes.push(sid);
   st.sceneCounts[sid] = (st.sceneCounts[sid] | 0) + 1;
   if (scene.title && Object.keys(st.sceneTitles).length < 400) st.sceneTitles[sid] = String(scene.title).slice(0, 80);
-  const daily = typeof sceneOfTheDay === "function" ? sceneOfTheDay() : null;
-  if (daily && scene.id === daily.id) {
-    const heute = localDayKey();
+  const heute = dailyRound || (isSceneOfTheDay(scene) && localDayKey());
+  if (heute) {
     if (!st.dailyDays.includes(heute)) st.dailyDays.push(heute);
     achUnlock("daily");
   }
@@ -6908,12 +7767,22 @@ function achOnRoundDone() {
   if (h >= 0 && h < 4) achUnlock("night_owl");
   achCheckGoals();
 }
+/** Jede Auswertung zählt nur einmal — auch wenn man danach die Seite neu lädt und sie nochmal sieht. */
+function achFirstTime() {
+  const id = roundOutcome && roundOutcome.id;
+  if (!id) return true;
+  if (achData.lastOutcome === id) return false;
+  achData.lastOutcome = id; achSave();
+  return true;
+}
+/** Platz in der Auswertung (0 = bester). Bei Gleichstand gewinnen alle — vorher nur der, dessen Stimmen zuerst ankamen. */
+function ratingPlace(results, r) { return results.filter(o => o.avg > r.avg + 1e-4).length; }
 function achOnRateResult(results) {
-  if (!Array.isArray(results) || !results.length) return;
+  if (!Array.isArray(results) || !results.length || !achFirstTime()) return;
   const mine = results.find(r => r && r.id === myId);
   if (!mine) return;
   const st = achData.stats;
-  if (results.length >= 2 && results[0].id === myId) { st.bestVoice++; achUnlock("best_voice"); }
+  if (results.length >= 2 && ratingPlace(results, mine) === 0) { st.bestVoice++; achUnlock("best_voice"); }
   const stars = mine.avgStars != null ? mine.avgStars : mine.avg;
   if (typeof stars === "number" && (mine.votes || 0) > 0 && stars >= 1 && stars <= 5) { st.starSum += stars; st.starN++; }
   achSave();
@@ -6921,21 +7790,20 @@ function achOnRateResult(results) {
   if ((mine.buddies || 0) > 0) achUnlock("buddy");
 }
 // Duell-Siege landen auch im Arena-Siege-Zähler (mgWins) — für den Arena-Erfolg abziehen
-let achDuelWinsSession = 0;
 function achOnDuelResult(result) {
-  if (!result || !duelInfo) return;
+  if (!result || !duelInfo || !achFirstTime()) return;
   const winId = result.winner === "a" ? duelInfo.aId : result.winner === "b" ? duelInfo.bId : null;
-  if (winId && winId === myId) { achDuelWinsSession++; achData.stats.duelWins++; achSave(); achUnlock("duel_win"); }
+  if (winId && winId === myId) { achData.stats.duelWins++; achSave(); achUnlock("duel_win"); }
 }
-function achOnTeamResult(won) { if (won) { achData.stats.teamWins++; achSave(); achUnlock("team_win"); } }
-function achOnFinal(list, championName) {
-  if (!Array.isArray(list) || !list.length) return;
-  if (championName) {
-    const me = players.find(p => p.id === myId);
-    if (me && me.name === championName) achUnlock("survivor");
-  } else if (list[0] && list[0].id === myId && list.length >= 2) { achData.stats.matchWins++; achSave(); achUnlock("champion"); }
+function achOnTeamResult(won) { if (achFirstTime() && won) { achData.stats.teamWins++; achSave(); achUnlock("team_win"); } }
+function achOnFinal(list, championName, championId) {
+  if (!Array.isArray(list) || !list.length || !achFirstTime()) return;
+  const mine = list.find(e => e && e.id === myId);
+  const won = championName ? championId === myId : !!mine && mine.sum > 0 && list.length >= 2 && list.every(e => e.sum <= mine.sum + 1e-4);
+  if (won) { achData.stats.matchWins++; achSave(); achUnlock(championName ? "survivor" : "champion"); }
 }
-function achOnWins() { if ((mgWins[myId] || 0) > achDuelWinsSession) achUnlock("arena"); }
+/** by = wer gerade ein Warte-Spiel gewonnen hat (Duell-Siege stehen auch in der Liste, zählen dafür aber nicht) */
+function achOnWins(by) { if (by && by === myId) achUnlock("arena"); }
 
 function renderAchButtons() {
   const n = Object.keys(achData.unlocked).filter(id => achDef(id)).length;
@@ -6962,7 +7830,7 @@ function openAchievements() {
   renderAchList();
   o.style.display = "flex";
   try { SFX.click(); } catch {}
-  const c = $("btn-ach-close"); if (c) c.focus();
+  const c = $("btn-ach-close"); if (c) c.focus({ preventScroll: true });   // sonst öffnet es am Handy ganz unten
 }
 function closeAchievements() { const o = $("ach-overlay"); if (o) o.style.display = "none"; }
 document.addEventListener("click", (e) => {
@@ -7004,6 +7872,7 @@ function renderTutorial() {
   $("tut-text").textContent = text;
   $("tut-step").textContent = tt("Step ", "Schritt ") + (tutStep + 1) + " / " + TUT_STEPS.length;
   $("tut-dots").innerHTML = TUT_STEPS.map((_, i) => `<span class="tut-dot${i === tutStep ? " on" : ""}"></span>`).join("");
+  $("tut-back").textContent = tt("← Back", "← Zurück");
   $("tut-back").style.visibility = tutStep > 0 ? "visible" : "hidden";
   $("tut-next").textContent = tutStep < TUT_STEPS.length - 1 ? tt("Next →", "Weiter →") : tt("Let’s go! 🎬", "Los geht’s! 🎬");
   $("tut-skip").textContent = tt("✕ Skip tutorial", "✕ Anleitung überspringen");
@@ -7014,7 +7883,7 @@ function openTutorial() {
   tutStep = 0;
   renderTutorial();
   o.style.display = "flex";
-  const n = $("tut-next"); if (n) n.focus();
+  const n = $("tut-next"); if (n) n.focus({ preventScroll: true });
 }
 function closeTutorial() {
   const o = $("tut-overlay");
@@ -7060,7 +7929,7 @@ function renderProfile() {
   const box = $("profile-body");
   if (!box) return;
   const st = achData.stats;
-  const me = { name: myName || tt("You", "Du"), avatar: myAvatar, accessory: myAccessory };
+  const me = { name: ownName(), avatar: myAvatar, accessory: myAccessory };
   const avg = st.starN ? (st.starSum / st.starN) : null;
   const fav = profileFavoriteScene();
   const nAch = Object.keys(achData.unlocked).filter(id => achDef(id)).length;
@@ -7090,7 +7959,7 @@ function openProfile() {
   renderProfile();
   o.style.display = "flex";
   try { SFX.click(); } catch {}
-  const c = $("btn-profile-close"); if (c) c.focus();
+  const c = $("btn-profile-close"); if (c) c.focus({ preventScroll: true });
 }
 function closeProfile() { const o = $("profile-overlay"); if (o) o.style.display = "none"; }
 document.addEventListener("click", (e) => {
@@ -7191,10 +8060,19 @@ function sceneOfTheDay(date) {
   const list = dailyCandidates();
   if (!list.length) return null;
   const tag = date ? new Date(date) : new Date();
-  const pick = (d) => list[hashStr("ss-daily|" + localDayKey(d)) % list.length];
-  const heute = pick(tag);
+  // Jede Szene würfelt für jeden Tag selbst, die höchste Zahl gewinnt. Vorher hing die Wahl an der ANZAHL der
+  // Szenen: Kam mittags eine dazu, sprang die Szene des Tages mitten am Tag um.
+  const pick = (d, ohne) => {
+    let beste = null, hoch = -1;
+    for (const s of list) {
+      if (s.id === ohne) continue;
+      const h = hashStr("ss-daily|" + localDayKey(d) + "|" + s.id);
+      if (h > hoch) { hoch = h; beste = s; }
+    }
+    return beste;
+  };
   const gestern = new Date(tag); gestern.setDate(gestern.getDate() - 1);
-  const result = (list.length > 1 && pick(gestern).id === heute.id) ? list[(list.indexOf(heute) + 1) % list.length] : heute;
+  const result = pick(tag, list.length > 1 ? pick(gestern).id : null);
   if (!date) dailyCache = { key: localDayKey(), n: sceneList.length, scene: result };
   return result;
 }
@@ -7208,7 +8086,7 @@ function dailyRestText() {
 }
 function dailyFacesHtml(s) {
   return Object.values(s.avatars || {}).slice(0, 3)
-    .map(src => `<img src="${esc(assetUrl(src))}" alt="" loading="lazy" decoding="async">`).join("");
+    .map(src => `<img src="${esc(src)}" alt="" loading="lazy" decoding="async">`).join("");   // Bilder direkt von der Website: Das CDN behält ausgetauschte bis zu 7 Tage
 }
 let dailyShownKey = "";
 function renderDaily() {
@@ -7235,6 +8113,9 @@ function renderDaily() {
         const i = sceneList.findIndex(s => s.id === d.id);
         const sel = $("scene-select");
         if (i < 0 || !sel) return;
+        // Mit aktivem Filter rutschte die Auswahl auf den ersten Treffer und eine ganz andere Szene wurde geladen
+        sceneRoleFilter = "all"; sceneLibraryFilter = "all"; if ($("scene-search")) $("scene-search").value = "";
+        renderRoleFilter();
         sel.value = String(i);
         renderSceneGrid();
         $("btn-load-scene").click();
@@ -7281,13 +8162,13 @@ function renderSceneGrid(filter) {
 
   if(sceneLibraryFilter==='recent')hits.sort((a,b)=>recentScenes.indexOf(a.s.id)-recentScenes.indexOf(b.s.id));
   if (!sceneList.length) {
-    grid.innerHTML = `<p class="sub" style="grid-column:1/-1">${tt("Loading scenes… wait a moment and reload the page.", "Szenen laden … kurz warten und Seite neu laden.")}</p>`;
+    setHtmlIfChanged(grid, `<p class="sub" style="grid-column:1/-1">${tt("Loading scenes… wait a moment and reload the page.", "Szenen laden … kurz warten und Seite neu laden.")}</p>`);
     return;
   }
   if (!hits.length) {
     if($("scene-select"))$("scene-select").selectedIndex=-1;
     const tip = sceneRoleFilter !== "all" ? tt(" with this role filter", " mit diesem Rollen-Filter") : "";
-    grid.innerHTML = `<p class="sub" style="grid-column:1/-1">${tt("No scene matches", "Keine Szene passt")}${q ? " “" + esc(q) + "”" : ""}${tip}.</p>`;
+    setHtmlIfChanged(grid, `<p class="sub" style="grid-column:1/-1">${tt("No scene matches", "Keine Szene passt")}${q ? " “" + esc(q) + "”" : ""}${tip}.</p>`);
     return;
   }
 
@@ -7296,10 +8177,12 @@ function renderSceneGrid(filter) {
   // auf den ersten Treffer — sonst würde „Laden“ eine Szene starten, die gar nicht zu sehen ist.
   if (sel && !hits.some(h => String(h.i) === String(sel.value))) sel.value = String(hits[0].i);
   const current = sel ? String(sel.value) : "0";
-  grid.innerHTML = hits.map(({ s, i }) => {
+  // Unverändert → stehen lassen: Beim weitergereichten Host kam das hier mit jeder Statusmeldung, und ein Tippen
+  // auf eine Kachel ging verloren, wenn sie dabei gerade ausgetauscht wurde
+  if (!setHtmlIfChanged(grid, hits.map(({ s, i }) => {
     const d = sceneDifficulty(s);
     const faces = Object.values(s.avatars || {}).slice(0, 4)
-      .map(src => `<img src="${esc(assetUrl(src))}" alt="" loading="lazy" decoding="async">`)
+      .map(src => `<img src="${esc(src)}" alt="" loading="lazy" decoding="async">`)
       .join("");
     return `<div class="scene-entry"><button type="button" class="scene-tile${String(i) === current ? " sel" : ""}" data-i="${i}">
       <span class="st-thumb">${faces ? `<span class="st-faces">${faces}</span>` : `<span class="st-ph">🎬</span>`}<span class="st-badge">${roleCountLabel(s.roles.length).replace(" ", "&nbsp;")}</span>${isSceneOfTheDay(s) ? `<span class="st-daily">⭐ ${tt("TODAY", "HEUTE")}</span>` : ""}</span>
@@ -7311,7 +8194,7 @@ function renderSceneGrid(filter) {
       <button type="button" class="scene-favorite" data-scene="${i}" aria-pressed="${sceneFavorites.has(s.id)}" aria-label="${esc((sceneFavorites.has(s.id)?tt('Remove favorite: ','Favorit entfernen: '):tt('Add favorite: ','Favorit hinzufügen: '))+sceneTitleDisplay(s.title))}">${sceneFavorites.has(s.id)?'★':'☆'}</button>
       <button type="button" class="scene-preview" data-scene="${i}" ${s.previewUrl?'':'disabled'}>${tt('▶ Preview','▶ Vorschau')}</button>
     </div></div>`;
-  }).join("");
+  }).join(""))) return;
 
   grid.querySelectorAll('.scene-favorite').forEach(b=>b.onclick=()=>{
     const id=sceneList[Number(b.dataset.scene)].id;
@@ -7324,6 +8207,7 @@ function renderSceneGrid(filter) {
       const alreadyPicked = tile.classList.contains("sel");
       grid.querySelectorAll(".scene-tile.sel").forEach(t => t.classList.remove("sel"));
       tile.classList.add("sel");
+      grid.__ssHtml = null;   // Markierung von Hand geändert → beim nächsten Mal neu bauen
       if (sel) sel.value = tile.dataset.i;
       SFX.click();
       if (alreadyPicked) $("btn-load-scene").click();   // zweiter Klick auf dieselbe Szene lädt sie direkt
@@ -7362,7 +8246,7 @@ function filesOfScene(s) {
   const out = [];
   if (s.videoUrl) out.push(assetUrl(s.videoUrl));
   if (s.voiceTrack) out.push(assetUrl(s.voiceTrack));
-  for (const a of Object.values(s.avatars || {})) out.push(assetUrl(a));
+  for (const a of Object.values(s.avatars || {})) out.push(a);
   for (const l of (s.lines || [])) if (l.orig) out.push(assetUrl(l.orig));
   return [...new Set(out)];   // Duplikate raus, spart Anfragen
 }
@@ -7400,7 +8284,8 @@ $("btn-check-scenes") && ($("btn-check-scenes").onclick = async () => {
   // Snapshot: scene changes during this check must not silently reduce its scope.
   const checkedScenes = sceneList.slice();
   status("check-status", tt("Loading dialogue references …", "Lade Dialogverweise …"));
-  const metadata = await runWithLimit(checkedScenes.map(s => () => ensureSceneLines(s)), 3);
+  // Zweiter Anlauf: Wird während der Prüfung eine Szene geladen, bricht das auch diese Downloads ab
+  const metadata = await runWithLimit(checkedScenes.map(s => async () => await ensureSceneLines(s) || await ensureSceneLines(s)), 3);
   const jobs = [];
   checkedScenes.forEach((s, i) => {
     if (!metadata[i]) jobs.push({sceneId:s.id, title:s.title, file:"scenedata/" + s.id + ".json", metadataFailed:true});
@@ -7596,27 +8481,51 @@ function panLabel(pan) {
 // Dafuer wird das Signal in ueberlappende Zeitfenster zerlegt, jedes in seine Frequenzen
 // zerlegt (FFT), der Rauschteppich pro Frequenz geschaetzt und abgezogen -- dann zurueck.
 // ═════════════════════════════════════════════════════════════
-function fftRadix2(re, im, inverse) {
-  const n = re.length;
-  for (let i = 1, j = 0; i < n; i++) {           // Bit-Umkehr-Sortierung
-    let bit = n >> 1;
-    for (; j & bit; bit >>= 1) j ^= bit;
-    j ^= bit;
-    if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; }
+// Sinus-/Tausch-Tabellen je Größe, an der Funktion selbst — so nimmt der Take-Worker (toString) sie mit
+function fftTab(n) {
+  const T = fftTab.T || (fftTab.T = {});
+  let t = T[n];
+  if (!t) {
+    const rev = new Uint32Array(n), c = new Float64Array(n / 2), s = new Float64Array(n / 2);
+    for (let i = 1, j = 0; i < n; i++) { let bit = n >> 1; for (; j & bit; bit >>= 1) j ^= bit; j ^= bit; rev[i] = j; }
+    for (let k = 0; k < n / 2; k++) { c[k] = Math.cos(2 * Math.PI * k / n); s[k] = -Math.sin(2 * Math.PI * k / n); }
+    T[n] = t = { rev, c, s };
   }
-  for (let len = 2; len <= n; len <<= 1) {
-    const ang = (inverse ? 2 : -2) * Math.PI / len;
-    const wr = Math.cos(ang), wi = Math.sin(ang);
-    for (let i = 0; i < n; i += len) {
-      let cr = 1, ci = 0;
-      for (let k = 0; k < len / 2; k++) {
-        const ur = re[i + k], ui = im[i + k];
-        const vr = re[i + k + len / 2] * cr - im[i + k + len / 2] * ci;
-        const vi = re[i + k + len / 2] * ci + im[i + k + len / 2] * cr;
-        re[i + k] = ur + vr; im[i + k] = ui + vi;
-        re[i + k + len / 2] = ur - vr; im[i + k + len / 2] = ui - vi;
-        const ncr = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = ncr;
+  return t;
+}
+function fftRadix2(re, im, inverse) {
+  const n = re.length, { rev, c, s } = fftTab(n), sg = inverse ? -1 : 1;
+  for (let i = 1; i < n; i++) { const j = rev[i]; if (i < j) { const a = re[i], b = im[i]; re[i] = re[j]; im[i] = im[j]; re[j] = a; im[j] = b; } }
+  for (let i = 0; i < n; i += 4) {   // Stufe 2 und 4 zusammen: ohne Multiplikation
+    const r0 = re[i], i0 = im[i], r1 = re[i + 1], i1 = im[i + 1], r2 = re[i + 2], i2 = im[i + 2], r3 = re[i + 3], i3 = im[i + 3];
+    const ar = r0 + r1, ai = i0 + i1, br = r0 - r1, bi = i0 - i1, cr = r2 + r3, ci = i2 + i3, dr = (i2 - i3) * sg, di = (r3 - r2) * sg;
+    re[i] = ar + cr; im[i] = ai + ci; re[i + 2] = ar - cr; im[i + 2] = ai - ci;
+    re[i + 1] = br + dr; im[i + 1] = bi + di; re[i + 3] = br - dr; im[i + 3] = bi - di;
+  }
+  let len = 8;
+  for (; len * 2 <= n; len <<= 2) {   // je zwei Stufen in einem Durchgang (Radix-4)
+    const q = len >> 1, st = n / (len << 1), st2 = st << 1;
+    for (let i = 0; i < n; i += len << 1) {
+      for (let k = 0; k < q; k++) {
+        const a = i + k, b = a + q, d = b + q, e = d + q;
+        const w1r = c[k * st2], w1i = s[k * st2] * sg, w2r = c[k * st], w2i = s[k * st] * sg;
+        const br = re[b] * w1r - im[b] * w1i, bi = re[b] * w1i + im[b] * w1r;
+        const er = re[e] * w1r - im[e] * w1i, ei = re[e] * w1i + im[e] * w1r;
+        const pr = re[a] + br, pi = im[a] + bi, qr = re[a] - br, qi = im[a] - bi;
+        const tr = re[d] + er, ti = im[d] + ei, ur = re[d] - er, ui = im[d] - ei;
+        const xr = tr * w2r - ti * w2i, xi = tr * w2i + ti * w2r;
+        const yr = ur * w2r - ui * w2i, yi = ur * w2i + ui * w2r, zr = yi * sg, zi = -yr * sg;
+        re[a] = pr + xr; im[a] = pi + xi; re[d] = pr - xr; im[d] = pi - xi;
+        re[b] = qr + zr; im[b] = qi + zi; re[e] = qr - zr; im[e] = qi - zi;
       }
+    }
+  }
+  for (; len <= n; len <<= 1) {
+    const h = len >> 1, st = n / len;
+    for (let i = 0; i < n; i += len) for (let k = 0; k < h; k++) {
+      const a = i + k, b = a + h, wr = c[k * st], wi = s[k * st] * sg;
+      const vr = re[b] * wr - im[b] * wi, vi = re[b] * wi + im[b] * wr;
+      re[b] = re[a] - vr; im[b] = im[a] - vi; re[a] += vr; im[a] += vi;
     }
   }
   if (inverse) for (let i = 0; i < n; i++) { re[i] /= n; im[i] /= n; }
@@ -7631,15 +8540,22 @@ function denoiseChannel(x, strength, sampleRate) {
   const bins = N / 2 + 1;
 
   // ── 1) Zerlegen: Betrag + Phase je Zeitfenster ──
-  const pow = [], phRe = [], phIm = [];
-  for (let f = 0; f < frames; f++) {
-    const re = new Float64Array(N), im = new Float64Array(N);
-    const off = f * HOP;
-    for (let i = 0; i < N; i++) re[i] = (x[off + i] || 0) * win[i];
+  const pow = [], re = new Float64Array(N), im = new Float64Array(N);
+  // Zwei reelle Zeitfenster passen in eine komplexe FFT: f als Real-, f+1 als Imaginärteil
+  const ladePaar = f => {
+    const a = f * HOP, b = a + HOP, zwei = f + 1 < frames;
+    for (let i = 0; i < N; i++) { re[i] = (x[a + i] || 0) * win[i]; im[i] = zwei ? (x[b + i] || 0) * win[i] : 0; }
     fftRadix2(re, im, false);
-    const p = new Float32Array(bins);
-    for (let b = 0; b < bins; b++) p[b] = re[b] * re[b] + im[b] * im[b];
-    pow.push(p); phRe.push(re); phIm.push(im);
+  };
+  for (let f = 0; f < frames; f += 2) {
+    ladePaar(f);
+    const p = new Float32Array(bins), q = new Float32Array(bins);
+    for (let b = 0; b < bins; b++) {
+      const n = (N - b) & (N - 1);
+      const ar = (re[b] + re[n]) / 2, ai = (im[b] - im[n]) / 2, br = (im[b] + im[n]) / 2, bi = (re[n] - re[b]) / 2;
+      p[b] = ar * ar + ai * ai; q[b] = br * br + bi * bi;
+    }
+    pow.push(p); if (f + 1 < frames) pow.push(q);
   }
 
   // ── 2) Stoerteppich mitlaufend schaetzen (Minimum-Statistik) ──
@@ -7738,7 +8654,7 @@ function denoiseChannel(x, strength, sampleRate) {
   // Der entscheidende Unterschied zum simplen Abziehen: die Daempfung pro Frequenz wird
   // aus dem VERLAUF ueber die Zeit abgeleitet und geglaettet. Dadurch springen einzelne
   // Frequenzpunkte nicht mehr zufaellig an/aus -- genau das erzeugt sonst das metallische Glucksen.
-  const s = Math.max(0, Math.min(1, strength === undefined ? 1 : strength));
+  const s = Math.max(0, Math.min(1, strength == null ? 1 : strength));
   const ALPHA = 0.98;                                   // wie stark der Verlauf mitzaehlt
   // Untergrenze der Daempfung. Bewusst hoch angesetzt: 15 dB saubere, ruhige Absenkung
   // klingen deutlich besser als 25 dB, die dabei pumpen und zirpen.
@@ -7747,7 +8663,7 @@ function denoiseChannel(x, strength, sampleRate) {
   const gamPrev = new Float32Array(bins).fill(1);
   const gSmoothPrev = new Float32Array(bins).fill(1);
   const out = new Float32Array(x.length), norm = new Float32Array(x.length);
-  const g = new Float32Array(bins), gs = new Float32Array(bins);
+  const g = new Float32Array(bins), gs = new Float32Array(bins), gsA = new Float32Array(bins);
 
   for (let f = 0; f < frames; f++) {
     const p = pow[f], nz = noiseBlk[Math.min(nblk - 1, Math.floor(f / BLK))];
@@ -7776,20 +8692,39 @@ function denoiseChannel(x, strength, sampleRate) {
       gs[b] = 1 - (1 - gs[b]) * nachlass;
       if (b >= sbLo && b <= sbHi) gs[b] *= sg;                        // Zischlaut-Daempfung obendrauf
     }
-    const re = phRe[f], im = phIm[f];
+    if (!(f & 1)) { gsA.set(gs); if (f + 1 < frames) continue; gs.fill(0); }   // Dämpfung merken, beide Fenster gemeinsam zurückrechnen
+    const f0 = f & ~1;
+    ladePaar(f0);
     for (let b = 0; b < bins; b++) {
-      re[b] *= gs[b]; im[b] *= gs[b];
-      if (b > 0 && b < N / 2) { re[N - b] = re[b]; im[N - b] = -im[b]; }
+      const n = (N - b) & (N - 1);
+      const ar = (re[b] + re[n]) / 2 * gsA[b], ai = (im[b] - im[n]) / 2 * gsA[b], br = (im[b] + im[n]) / 2 * gs[b], bi = (re[n] - re[b]) / 2 * gs[b];
+      re[b] = ar - bi; im[b] = ai + br;
+      if (n !== b) { re[n] = ar + bi; im[n] = br - ai; }
     }
     fftRadix2(re, im, true);
-    const off = f * HOP;
-    for (let i = 0; i < N; i++) {
-      if (off + i >= out.length) break;
-      out[off + i] += re[i] * win[i];
-      norm[off + i] += win[i] * win[i];
-    }
+    const off = f0 * HOP;
+    for (let i = 0; i < N; i++) { if (off + i >= out.length) break; out[off + i] += re[i] * win[i]; norm[off + i] += win[i] * win[i]; }
+    if (f0 + 1 < frames) for (let i = 0; i < N; i++) { const o = off + HOP + i; if (o >= out.length) break; out[o] += im[i] * win[i]; norm[o] += win[i] * win[i]; }
   }
-  for (let i = 0; i < out.length; i++) out[i] = norm[i] > 1e-6 ? out[i] / norm[i] : x[i];
+  // Ganz am Anfang und Ende überlappen keine Fenster: dort mit dem Original auffüllen. Nur zu teilen verstärkte winzige
+  // Rechenreste dort hundertfach — ein lauter Knacks, sobald ein Take mitten im Wort beginnt oder endet.
+  for (let i = 0; i < out.length; i++) out[i] = (out[i] + Math.max(0, 0.5 - norm[i]) * x[i]) / Math.max(norm[i], 0.5);
+  return out;
+}
+/** Lange Aufnahmen (eigenes Video = ein Take über die ganze Szene) stückweise rechnen: am Stück waren das rund 230 MB je Minute. */
+function denoiseLong(x, strength, sampleRate) {
+  const stueck = Math.round(20 * sampleRate), blende = Math.round(0.25 * sampleRate);
+  if (x.length <= stueck * 1.5) return denoiseChannel(x, strength, sampleRate);
+  const out = new Float32Array(x.length);
+  for (let a = 0; a < x.length; a += stueck) {
+    const von = Math.max(0, a - blende), bis = Math.min(x.length, a + stueck + blende);
+    const d = denoiseChannel(x.subarray(von, bis), strength, sampleRate);
+    for (let i = von; i < bis; i++) {
+      const ein = a ? (i - von) / (2 * blende) : 1, aus = bis < x.length ? (bis - i) / (2 * blende) : 1;
+      out[i] += d[i - von] * Math.min(1, ein, aus);
+    }
+    if (bis === x.length) break;   // reicht schon bis zum Ende — ein weiteres Stück käme dort doppelt dazu
+  }
   return out;
 }
 function gsPrevSafe(arr, b) { const v = arr[b]; return isFinite(v) ? v : 1; }
@@ -7805,7 +8740,7 @@ function sprachPegel(d) {
 }
 function studioEnhanceBuffer(ctx, buffer, strength) {
   try {
-    const s = Math.max(0, Math.min(1, strength === undefined ? 1 : strength));
+    const s = Math.max(0, Math.min(1, strength == null ? 1 : strength));
     const out = ctx.createBuffer(buffer.numberOfChannels, buffer.length, buffer.sampleRate);
     let peak = 0;
     const rohSprache = sprachPegel(buffer.getChannelData(0));   // so laut war die Stimme vorher
@@ -7820,7 +8755,7 @@ function studioEnhanceBuffer(ctx, buffer, strength) {
       mittel /= Math.max(1, roh.length);
       if (Math.abs(mittel) > 0.0008) for (let i = 0; i < roh.length; i++) roh[i] -= mittel;
 
-      const d = denoiseChannel(roh, s, buffer.sampleRate);
+      const d = denoiseLong(roh, s, buffer.sampleRate);
       out.copyToChannel(d, ch);
       for (let i = 0; i < d.length; i++) { const v = Math.abs(d[i]); if (v > peak) peak = v; }
     }
@@ -7849,7 +8784,7 @@ function lightDenoiseBuffer(ctx, buffer, strength) {
     const out = ctx.createBuffer(buffer.numberOfChannels, buffer.length, buffer.sampleRate);
     for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
       const roh = Float32Array.from(buffer.getChannelData(ch));
-      out.copyToChannel(denoiseChannel(roh, s, buffer.sampleRate), ch);
+      out.copyToChannel(denoiseLong(roh, s, buffer.sampleRate), ch);
     }
     return out;
   } catch (e) {
@@ -7858,15 +8793,53 @@ function lightDenoiseBuffer(ctx, buffer, strength) {
   }
 }
 
+/** Tempo ändern, Tonhöhe behalten (WSOLA): Ergebnis ist rate-mal so lang. Danach mit playbackRate = rate
+ *  abgespielt hat die Stimme wieder ihre alte Länge, aber die neue Tonhöhe. */
+function tempoAnpassen(x, rate, sr) {
+  const hop = Math.round(sr * 0.018), n = hop * 2, such = Math.round(sr * 0.009);
+  const len = Math.round(x.length * rate);
+  if (Math.abs(rate - 1) < 0.005 || x.length < n * 3) return x;
+  const out = new Float32Array(len), win = new Float32Array(n);
+  for (let i = 0; i < n; i++) win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / n);
+  const R = such + n * 2, y = new Float32Array(x.length + 2 * R); y.set(x, R);   // Rand aus Nullen: innen keine Grenzprüfung nötig
+  let prev = 0;
+  for (let i = 0; i < hop && i < len; i++) out[i] += y[R + i] * (1 - win[i]);        // Anfang nicht einblenden
+  for (let k = 0; k * hop < len; k++) {
+    const soll = Math.round(k * hop / rate);
+    let pos = soll;
+    if (k) {
+      const ziel = R + prev + hop;                                                     // so ginge es ohne Schnitt weiter
+      const guete = (p, step) => { let s = 0, e = 1e-9; p += R; for (let i = 0; i < hop; i += step) { const a = y[p + i]; s += y[ziel + i] * a; e += a * a; } return s / Math.sqrt(e); };
+      let best = -Infinity, wo = soll;
+      for (let d = -such; d <= such; d += 6) { const g = guete(soll + d, 4); if (g > best) { best = g; wo = soll + d; } }
+      best = -Infinity; pos = wo;
+      for (let d = -5; d <= 5; d++) { const g = guete(wo + d, 2); if (g > best) { best = g; pos = wo + d; } }
+    }
+    for (let i = 0, o = k * hop; i < n && o + i < len; i++) out[o + i] += y[R + pos + i] * win[i];
+    prev = pos;
+  }
+  return out;
+}
+
 // Gate + (optional) leichte Denoise; Studio-Effekt wie bisher extra
 function processTakeBuffer(ctx, buffer, gateAmount, effect, fxAmount) {
-  let b = applyGateToBuffer(ctx, buffer, gateAmount);
+  if (effect === "studio" && fxAmount === 0) effect = "none";
+  let b = buffer;
   const g = Math.max(0, Math.min(1, gateAmount || 0));
   // Auch ohne Studio-Effekt: Gate-Stärke steuert leichte Denoise (max ~0.55)
   if (g > 0.05 && effect !== "studio") {
     b = lightDenoiseBuffer(ctx, b, Math.min(0.55, g * 0.65));
   }
-  if (effect === "studio") b = studioEnhanceBuffer(ctx, b, fxAmount === undefined ? 1 : fxAmount);
+  if (effect === "studio") b = studioEnhanceBuffer(ctx, b, fxAmount == null ? 1 : fxAmount);
+  // Gate erst jetzt: vorher machte es die Pausen fast stumm, die Rauschschätzung hielt das für den Störteppich und nahm unter der Stimme kaum etwas weg
+  b = applyGateToBuffer(ctx, b, gateAmount);
+  const rate = effectPitch(effect, fxAmount);
+  if (rate !== 1) {   // Monster, Helium …: Länge vorher ausgleichen, sonst wird die Stimme beim Abspielen länger/kürzer
+    const chs = Array.from({ length: b.numberOfChannels }, (_, c) => tempoAnpassen(b.getChannelData(c), rate, b.sampleRate));
+    const o = ctx.createBuffer(chs.length, chs[0].length, b.sampleRate);
+    chs.forEach((d, c) => o.copyToChannel(d, c));
+    b = o;
+  }
   return b;
 }
 
@@ -7881,7 +8854,7 @@ function takeWorkerPool() {
   if (takeWorkers) return takeWorkers;
   takeWorkers = [];
   try {
-    const fns = [fftRadix2, gsPrevSafe, denoiseChannel, sprachPegel, studioEnhanceBuffer, lightDenoiseBuffer, applyGateToBuffer, processTakeBuffer];
+    const fns = [fftTab, fftRadix2, gsPrevSafe, denoiseChannel, denoiseLong, sprachPegel, studioEnhanceBuffer, lightDenoiseBuffer, applyGateToBuffer, tempoAnpassen, effectPitch, effectRate, processTakeBuffer];
     const code = fns.map(f => f.toString()).join("\n") + `
       const mk = (chs, rate) => ({ numberOfChannels: chs.length, length: chs[0].length, sampleRate: rate,
         getChannelData: c => chs[c], copyToChannel: (d, c) => chs[c].set(d.subarray(0, chs[c].length)) });
@@ -7904,8 +8877,12 @@ function takeWorkerPool() {
   return takeWorkers;
 }
 async function processTake(ctx, buffer, gate, effect, fxAmount) {
+  if (buffer.numberOfChannels === 1) {   // Der Sicherheits-Mitschnitt ist mono — der Panner machte ihn 3 dB leiser als andere Takes
+    const two = ctx.createBuffer(2, buffer.length, buffer.sampleRate), d = buffer.getChannelData(0);
+    two.copyToChannel(d, 0); two.copyToChannel(d, 1); buffer = two;
+  }
   const studio = effect === "studio";
-  if (!studio && !(gate > 0)) return buffer;
+  if (!studio && !(gate > 0) && effectPitch(effect, fxAmount) === 1) return buffer;
   // Mikro-Aufnahmen haben meist zwei identische Kanäle: nur einen rechnen, danach verdoppeln
   // (mono auszugeben ginge nicht — der Panner macht Mono-Quellen 3 dB leiser)
   const first = buffer.getChannelData(0);
@@ -7917,12 +8894,12 @@ async function processTake(ctx, buffer, gate, effect, fxAmount) {
       const chs = Array.from({ length: twin ? 1 : buffer.numberOfChannels }, (_, c) => buffer.getChannelData(c).slice());
       const id = ++takeJobNr;
       const done = await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => { if (takeJobs.delete(id)) reject(new Error("Zeit abgelaufen")); }, 45000);
+        const timer = setTimeout(() => { if (takeJobs.delete(id)) reject(new Error("Zeit abgelaufen")); }, 45000 + buffer.duration * 2000);
         const end = f => v => { clearTimeout(timer); f(v); };
         takeJobs.set(id, { resolve: end(resolve), reject: end(reject) });
         pool[takeWorkerNext++ % pool.length].postMessage({ id, chs, rate: buffer.sampleRate, gate, effect, amt: fxAmount }, chs.map(c => c.buffer));
       });
-      const out = ctx.createBuffer(buffer.numberOfChannels, buffer.length, buffer.sampleRate);
+      const out = ctx.createBuffer(buffer.numberOfChannels, done[0].length, buffer.sampleRate);
       for (let c = 0; c < out.numberOfChannels; c++) out.copyToChannel(done[twin ? 0 : c], c);
       return out;
     } catch (e) { console.warn("Take-Worker, rechne direkt:", e); }
@@ -7931,27 +8908,29 @@ async function processTake(ctx, buffer, gate, effect, fxAmount) {
 }
 // Der zuletzt aufbereitete Take der Kabine — „Anhören“ startet damit sofort
 let boothTake = null;   // { take, key, ready: Promise<AudioBuffer> }
+/** Nur davon hängt der aufbereitete Take ab — Effektname, Lautstärke und Pan ändern ihn nicht. */
+function takePrepKey(role) {
+  return micSettings.gate + "|" + (role.effect === "studio" ? "studio" + (role.fxAmount ?? 1) : effectPitch(role.effect, role.fxAmount));
+}
 function boothTakeBuffer(l) {
   const take = takes[l.idx], role = myEffectiveRole(l), ctx = getCtx();
-  const key = [micSettings.gate, role.effect, role.fxAmount].join("|");
-  if (boothTake && boothTake.take === take && boothTake.key === key) return boothTake.ready;
+  const key = takePrepKey(role);
+  const withTrim = async e => { const buf = await e.ready; await prepareFxTrim(buf, role); return buf; };
+  if (boothTake && boothTake.take === take && boothTake.key === key) return withTrim(boothTake);
   const entry = { take, key };
   entry.ready = (async () => {
     const buf = await processTake(ctx, await ctx.decodeAudioData(await toArrayBuffer(take)), micSettings.gate, role.effect, role.fxAmount);
-    await prepareFxTrim(buf, role);
     return buf;
   })();
   entry.ready.catch(() => { if (boothTake === entry) boothTake = null; });
   boothTake = entry;
-  return entry.ready;
+  return withTrim(entry);
 }
 
 function applyGateToBuffer(ctx, buffer, gateAmount) {
   if (!gateAmount || gateAmount <= 0) return buffer;   // Gate aus -> unverändert
   const sr = buffer.sampleRate;
   const winSize = Math.max(1, Math.round(sr * 0.012));     // ~12ms
-  const threshold = gateAmount * 0.14;                      // etwas sanfter als früher
-  const kneeLo = threshold * 0.45;                          // Soft-Knee-Untergrenze
   const holdSamples = Math.round(sr * 0.28);                 // längeres Hangover
   const attackSamples = Math.round(sr * 0.005);
   const releaseSamples = Math.round(sr * 0.09);
@@ -7982,12 +8961,17 @@ function applyGateToBuffer(ctx, buffer, gateAmount) {
     rms[w] = count ? Math.sqrt(sum / count) : 0;
     midRatio[w] = count && sum > 1e-12 ? mid / sum : 0;
   }
+  // Schwelle richtet sich nach der Stimme in diesem Take: eine feste verschluckt leise Sprecher. Nicht nach dem Rauschen:
+  // ohne Pause im Take sind die leisesten Stellen Sprache, und das Rauschen ist hier schon reduziert
+  const laut = sprachPegel(buffer.getChannelData(0));                             // so laut ist die Stimme
+  const threshold = gateAmount * Math.min(0.14, Math.max(0.01, laut * 0.5));
+  const kneeLo = threshold * 0.45;                          // Soft-Knee-Untergrenze
   // Soft-Knee-Zielgain pro Fenster + Hangover wenn Sprachband klar da ist
   const targetGain = new Float32Array(nWindows);
   let lastOpenWin = -Infinity;
   for (let w = 0; w < nWindows; w++) {
     const r = rms[w];
-    const speechProtect = midRatio[w] > 0.85 && r > kneeLo * 0.7;
+    const speechProtect = midRatio[w] > 0.85 && r > kneeLo * 1.6;   // 0.7 ließ gleichmäßiges Rauschen durch
     let g;
     if (r >= threshold || speechProtect) g = 1;
     else if (r <= kneeLo) g = closedFloor;
@@ -8000,6 +8984,12 @@ function applyGateToBuffer(ctx, buffer, gateAmount) {
     if (g > 0.55) lastOpenWin = w;
     if ((w - lastOpenWin) * winSize <= holdSamples) g = Math.max(g, 0.85);
     targetGain[w] = g;
+  }
+  // 70 ms vor jeder lauten Stelle öffnen, sonst fehlen leise Wortanfänge (h, f, s …)
+  const vor = Math.ceil(sr * 0.07 / winSize);
+  for (let w = nWindows - 1, offen = 0; w >= 0; w--) {
+    if (rms[w] >= threshold) offen = vor;
+    else if (offen > 0) { offen--; targetGain[w] = Math.max(targetGain[w], 0.85); }
   }
   const gainCurve = new Float32Array(buffer.length);
   let currentGain = targetGain[0];
@@ -8022,7 +9012,7 @@ function applyGateToBuffer(ctx, buffer, gateAmount) {
 function myEffectiveRole(l) {
   // Reihenfolge: Spieler-Wahl > (optional Strip) > Szenen-Autor-Override (l.effect) > Rollen-Standard
   // Pan: immer Mitte, außer in den Line-Einstellungen anders gewählt (kein Auto/Rollen-Pan mehr)
-  const base = roleOf(roleOfLine(l) ?? myRole()) || { pan: 0, effect: "none", gain: 1 };
+  const base = roleOf(myRoleOfLine(l) ?? myRole()) || { pan: 0, effect: "none", gain: 1 };
   const amt = myEffectAmounts[l.idx];
   const boost = myLineGains[l.idx];
   const panOv = myLinePans[l.idx];
@@ -8053,19 +9043,29 @@ function isRatingCardOpen() {
 function rejoinPlaybackFlags() {
   return {
     premiereLocked: !!premiereLocked,
-    ratingOpen: isRatingCardOpen(),
+    ratingOpen: aktuellePhase() === "scr-playback" && isRatingCardOpen(),   // auch im Finale liegt die Karte noch offen dahinter
     playerGains: Object.assign({}, premPlayerGains),
-    autoBal: premAutoBalance, lineMatch: premLineMatch,
+    autoBal: premAutoBalance, lineMatch: premLineMatch, vol: premAutoBalance ? { voice: premVol.voice, video: premVol.video } : null,
+    origOn: premOrigOn, origMuted: [...premOrigMuted], premPaused: premPaused || premPauseAndere,
   };
 }
 
+// Ausgewählte Datei. Zur Szene wird sie erst mit „Video benutzen“ — vorher landete sie direkt im Versand:
+// wer in dem Moment dazukam, bekam das neue Video zur alten Szene.
+let pickedVideo = null;
 $("file-video").onchange = async (e) => {
   const f = e.target.files[0];
   if (!f) return;
+  const absage = (en, de) => { e.target.value = ""; pickedVideo = null; $("local-cfg").style.display = "none"; status("scene-status", tt(en, de), true); };
+  if (!isHost) return absage("Only the person who created the room can send their own video.", "Eigene Videos kann nur verschicken, wer den Raum erstellt hat.");
+  // Größer nimmt die Übertragung bei den Mitspielern nicht an — das kam erst nach langem Warten heraus
+  if (f.size > 512 * 1024 * 1024) return absage("Video is too large (maximum 512 MB).", "Video ist zu groß (maximal 512 MB).");
   status("scene-status", tt("Reading video …", "Lese Video ein …"));
-  localVideoBuf = await f.arrayBuffer();
-  status("scene-status", tt("Video loaded (", "Video geladen (") + Math.round(localVideoBuf.byteLength / 1e6) + tt(" MB). Now set the roles.", " MB). Jetzt Rollen einstellen.") +
-    (localVideoBuf.byteLength > 60e6 ? tt(" ⚠ Large — transfer will take a while.", " ⚠ Groß — Übertragung dauert.") : ""));
+  try { pickedVideo = { name: f.name, buf: await f.arrayBuffer() }; }
+  catch (err) { console.warn("Video lesen:", err); return absage("Couldn’t read this video. Please try another file.", "Dieses Video ließ sich nicht lesen. Bitte eine andere Datei versuchen."); }
+  const size = pickedVideo.buf.byteLength;
+  status("scene-status", tt("Video loaded (", "Video geladen (") + Math.round(size / 1e6) + tt(" MB). Now set the roles.", " MB). Jetzt Rollen einstellen.") +
+    (size > 60e6 ? tt(" ⚠ Large — transfer will take a while.", " ⚠ Groß — Übertragung dauert.") : ""));
   $("local-cfg").style.display = "";
   if (!$("rolecfg-list").children.length) { addRoleCfg(); addRoleCfg(); }
 };
@@ -8084,6 +9084,7 @@ function addRoleCfg() {
 $("btn-add-role").onclick = addRoleCfg;
 
 $("btn-use-local").onclick = () => {
+  if (!isHost || !iAmLogicalHost() || !pickedVideo) return;
   const roles = [...$("rolecfg-list").children].map((div, i) => ({
     id: i + 1,
     name: div.querySelector("input[type=text]").value || tt("Character ", "Charakter ") + (i + 1),
@@ -8091,11 +9092,19 @@ $("btn-use-local").onclick = () => {
     effect: div.querySelector("select").value,
     gain: 1.0
   }));
-  scene = { title: $("file-video").files[0].name.replace(/\.\w+$/, ""), roles };
+  if (packMode) setPackMode(false);
+  resetForNewRound();
+  clearSceneCaches();
+  clearSceneVideoState();
+  scene = { title: pickedVideo.name.replace(/\.\w+$/, ""), roles };
+  localVideoBuf = pickedVideo.buf;
   resetRoles();
   videoBlobUrl = URL.createObjectURL(new Blob([localVideoBuf], { type: "video/mp4" }));
+  localVideoId = newShowId();
   showScene(videoBlobUrl);
+  broadcast({ t: "again" });
   conns.forEach(c => sendLocalVideo(c));
+  broadcastSettings();
   broadcastState();
 };
 
@@ -8131,31 +9140,34 @@ function sendLocalVideo(conn) {
         setTimeout(pump, 40);
         return;
       }
-      // Yield after every chunk so PeerJS can serialize it and control messages can run.
-      conn.send({ t: "videoChunk", transferId, offset: off, buf: bytes.slice(off, off + CHUNK_SIZE) });
-      off += CHUNK_SIZE;
+      // Yield after every portion so control messages can run. Eine ganze Portion statt eines Stücks: Im
+      // Hintergrund erlaubt der Browser nur einen Timer pro Sekunde — ein 60-MB-Video hätte über eine Stunde gebraucht.
+      for (let n = 0; n < 16 && off < bytes.byteLength && (conn.dataChannel?.bufferedAmount || 0) <= BUFFER_LIMIT; n++, off += CHUNK_SIZE)
+        conn.send({ t: "videoChunk", transferId, offset: off, buf: bytes.slice(off, off + CHUNK_SIZE) });
       lastProgress = Date.now();
       if (off < bytes.byteLength) setTimeout(pump, 0);
     } catch (error) { console.warn("Video transfer stopped:", error); }
   };
   try {
-    conn.send({ t: "videoMeta", scene: selectedScene, size: bytes.byteLength, transferId });
+    conn.send({ t: "videoMeta", scene: selectedScene, size: bytes.byteLength, transferId, videoId: localVideoId });
     setTimeout(pump, 0);
   } catch (error) { console.warn("Video transfer could not start:", error); }
 }
 
-let rxBuf = null, rxOff = 0, rxSize = 0, rxTransferId = null;
+let rxBuf = null, rxOff = 0, rxSize = 0, rxTransferId = null, rxVideoId = null;
 function startVideoReceive(msg) {
   if (!Number.isSafeInteger(msg.size) || msg.size <= 0 || msg.size > 512 * 1024 * 1024 || !msg.scene) {
     status("lobby-status", tt("Video is empty or too large (maximum 512 MB).", "Video ist leer oder zu groß (maximal 512 MB)."), true);
     return;
   }
-  clearSceneVideoState();
-  scene = msg.scene; rxSize = msg.size; rxBuf = new Uint8Array(rxSize); rxOff = 0;
-  rxTransferId = msg.transferId ?? null;
+  clearSceneVideoState(); clearSceneCaches();
+  scene = msg.scene; rxSize = msg.size; rxOff = 0;
+  try { rxBuf = new Uint8Array(rxSize); }
+  catch { status("lobby-status", tt("This video is too large for this device.", "Das Video ist zu groß für dieses Gerät."), true); return; }
+  rxTransferId = msg.transferId ?? null; rxVideoId = msg.videoId || null;
   reportLoadProgress(0, false);
   $("scene-card").style.display = "";
-  $("scene-title").textContent = scene.title;
+  $("scene-title").textContent = sceneTitleDisplay(scene.title);
   setBar("download-bar", 0);
   renderRoles();
 }
@@ -8168,10 +9180,12 @@ function receiveVideoChunk(buf, transferId, offset) {
     return;
   }
   rxBuf.set(arr, rxOff); rxOff += arr.length;
-  setBar("download-bar", Math.floor(rxOff / rxSize * 99));
+  const pct = Math.floor(rxOff / rxSize * 99);
+  setBar("download-bar", pct);
+  if (pct !== myLoadPct) reportLoadProgress(pct, false);   // sonst sah der Host die ganze Zeit 0 %
   if (rxOff === rxSize) {
     videoBlobUrl = URL.createObjectURL(new Blob([rxBuf], { type: "video/mp4" }));
-    rxBuf = null;
+    rxBuf = null; localVideoId = rxVideoId;
     showScene(videoBlobUrl);
     if (pendingPhaseRestore) {
       const m = pendingPhaseRestore;
@@ -8187,10 +9201,25 @@ function showScene(src) {
   if (scene.lines && scene.lines.length) scene.lines.sort((a, b) => a.t - b.t);
   $("scene-card").style.display = "";
   $("btn-roulette").style.display = iAmLogicalHost() ? "" : "none";
-  const diff = sceneDifficulty(scene);
-  $("scene-title").innerHTML = esc(scene.title) + (diff ? ` <span class="difftag diff-${diff.label.toLowerCase().replace(/[^a-z]/g,"")}">${diff.emoji} ${diff.label}</span>` : "");
+  renderSceneTitle();
   renderRoles();
   beginSceneVideoLoad(src);
+  zeigeSceneCard();
+}
+/** Die Szenen-Karte (Rollen, „Bin bereit“) liegt unter Raumcode und Spielerliste, am Handy bis zu drei Bildschirme tiefer:
+ *  Kommt eine Szene an, einmal hinscrollen — sonst merkt es dort niemand, und alle warten auf dieses „Bin bereit“. */
+function zeigeSceneCard() {
+  if (match.mode === "duell" || match.mode === "team") return;   // dort sitzt der Start-Knopf weiter oben, und Rollen verteilt der Host
+  setTimeout(() => {
+    const c = $("scene-card");
+    if (aktuellePhase() !== "scr-lobby" || c.style.display === "none") return;
+    if (c.getBoundingClientRect().top > innerHeight * 0.4) c.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, 300);
+}
+function renderSceneTitle() {
+  if (!scene) return;
+  const diff = sceneDifficulty(scene);
+  $("scene-title").innerHTML = esc(sceneTitleDisplay(scene.title)) + (diff ? ` <span class="difftag diff-${diff.cls}">${diff.emoji} ${diff.label}</span>` : "");
 }
 
 // ═════════════════════════════════════════════════════════════
@@ -8201,10 +9230,13 @@ function avatarColor(name) {
   let h = 0; for (let i = 0; i < name.length; i++) h = name.charCodeAt(i) + ((h << 5) - h);
   return `hsl(${Math.abs(h) % 360}, 70%, 55%)`;
 }
+/** Zahl aus einer Nachricht: landet in der Anzeige, darf also niemals Text (oder gar HTML) sein. */
+function zahl(v, max = 9999) { return Math.max(0, Math.min(max, Math.floor(Number(v)) || 0)); }
 function playerCard(p) {
   const rs = rolesOfPlayer(p);
   const role = rs.length && scene ? rs.map(x => scene.roles.find(r => r.id === x)?.name || "?").join(" + ") : null;
-  const prog = p.total > 0 ? `<div class="pbar"><i style="width:${Math.round(p.done / p.total * 100)}%"></i></div><span class="tag">${p.done}/${p.total} Lines</span>` : "";
+  const done = zahl(p.done), total = zahl(p.total);
+  const prog = total > 0 ? `<div class="pbar"><i style="width:${Math.min(100, Math.round(done / total * 100))}%"></i></div><span class="tag">${done}/${total} Lines</span>` : "";
   let loadHtml = "";
   if (scene && scene.videoUrl) {
     if (!p.videoReady) {
@@ -8212,7 +9244,7 @@ function playerCard(p) {
       loadHtml = `<div class="pbar load"><i style="width:${pct}%"></i></div>`;
     }
   }
-  const micDot = p.id === myId ? `<span id="mic-live-dot" title="${esc(tt("Your mic — lights up when sound is coming in", "Dein Mikro — leuchtet, wenn gerade Ton ankommt"))}" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#3a3a46;margin-left:6px"></span>` : "";
+  const micDot = p.id === myId ? `<span class="mic-live-dot" title="${esc(tt("Your mic — lights up when sound is coming in", "Dein Mikro — leuchtet, wenn gerade Ton ankommt"))}" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#3a3a46;margin-left:6px"></span>` : "";
   // Wer rausgeflogen ist, behält seinen Platz — das muss man sehen, damit niemand denkt
   // die Runde hängt. Mit Restzeit, bis der Platz freigegeben wird.
   const wegTag = p.offline
@@ -8229,7 +9261,7 @@ function playerCard(p) {
     ? `<button type="button" class="host-btn" data-hostgive="${esc(p.id)}" title="${esc(tt("Pass host role", "Host-Rolle weitergeben"))}">${tt("Give host", "Host geben")}</button>`
     : "";
   const acts = (kickBtn || hostGiveBtn) ? `<div class="player-acts">${hostGiveBtn}${kickBtn}</div>` : "";
-  return `<div class="player ${p.ready ? "ready" : ""}${loadingCls}" data-pid="${p.id}" style="${p.eliminated ? "opacity:.5" : p.offline ? "opacity:.55" : ""}">
+  return `<div class="player ${p.ready ? "ready" : ""}${loadingCls}" data-pid="${esc(p.id)}" style="${p.eliminated ? "opacity:.5" : p.offline ? "opacity:.55" : ""}">
     ${avatarHTML(p)}
     <div class="pinfo">
       <span class="pname">${esc(p.name)}${micDot}</span>
@@ -8241,8 +9273,9 @@ function playerCard(p) {
     ${acts}
   </div>`;
 }
+let hostClockDiff = 0;   // Gast: so viel geht die eigene Uhr gegenüber der des Hosts vor (offlineBis ist eine Uhrzeit des Hosts)
 function escOfflineCountdown(p) {
-  const restSek = p.offline && p.offlineBis ? Math.max(0, Math.round((p.offlineBis - Date.now()) / 1000)) : 0;
+  const restSek = p.offline && p.offlineBis ? Math.max(0, Math.round((p.offlineBis + (isHost ? 0 : hostClockDiff) - Date.now()) / 1000)) : 0;
   return tt("📴 Connection lost", "📴 Verbindung weg") + (restSek
     ? tt(" · hopefully back soon (", " · kommt hoffentlich zurück (") + Math.floor(restSek / 60) + ":" + String(restSek % 60).padStart(2, "0") + ")"
     : "");
@@ -8252,15 +9285,33 @@ function escOfflineCountdown(p) {
 // schwächere Handys ruckeln und setzte laufende CSS-Animationen jedes Mal neu in Gang.
 function setHtmlIfChanged(el, html) {
   if (!el || el.__ssHtml === html) return false;
-  el.innerHTML = html;
+  // Dieselben Karten/Rollen wie vorher, nur andere Werte? Dann die Elemente behalten und angleichen. Ein ersetzter
+  // Knopf verschluckte sonst den Klick (zwischen Drücken und Loslassen), der Tastatur-Fokus sprang weg und alle Karten blendeten neu ein.
+  const kennung = n => n && (n.dataset.pid || n.dataset.r), alt = [...el.children];
+  let neu = [];
+  if (kennung(alt[0])) { const t = document.createElement("template"); t.innerHTML = html; neu = [...t.content.children]; }   // ohne Kennung (Szenen-Raster) nicht zweimal einlesen
+  if (neu.length && neu.length === alt.length && neu.every((n, i) => kennung(n) && kennung(n) === kennung(alt[i]))) neu.forEach((n, i) => alt[i].isEqualNode(n) || angleichen(alt[i], n));
+  else el.innerHTML = html;
   el.__ssHtml = html;
   return true;
+}
+/** a so ändern, dass es aussieht wie b — ohne unveränderte Elemente auszutauschen. */
+function angleichen(a, b) {
+  if (a.nodeName !== b.nodeName) return a.replaceWith(b);
+  if (a.nodeType === 3) { if (a.data !== b.data) a.data = b.data; return; }
+  for (const { name } of [...a.attributes]) if (!b.hasAttribute(name)) a.removeAttribute(name);
+  for (const { name, value } of [...b.attributes]) if (a.getAttribute(name) !== value) a.setAttribute(name, value);
+  const x = [...a.childNodes], y = [...b.childNodes];
+  y.forEach((n, i) => x[i] ? angleichen(x[i], n) : a.append(n));
+  x.slice(y.length).forEach(n => n.remove());
 }
 function renderPlayers() {
   const me=players.find(p=>p.id===myId);if(me)me.micState=currentMicState();
   setHtmlIfChanged($("player-list"), players.map(playerCard).join(""));
+  if (packMode) renderPackList();
   if (match.mode === "team") renderTeamSetup();
-  const n=groupSize();if(n!==libraryGroupCount){libraryGroupCount=n;renderSceneGrid();}
+  if (match.mode === "duell") { syncDuelPickers(); if (aktuellePhase() === "scr-duel-vote") syncDuelVoteButtons(); }
+  const n=groupSize();if(n!==libraryGroupCount){libraryGroupCount=n;if(iAmLogicalHost())renderSceneGrid();}
 }
 // Offline-Restzeit: nur Text-Tags ticken, kein kompletter Listen-Rebuild
 setInterval(() => {
@@ -8283,24 +9334,25 @@ function renderRoles() {
   if (!scene) return;
   const lineCount = (rid) => scene.lines ? scene.lines.filter(l => l.chars.includes(rid)).length : null;
   const meineRollen = myRoles();
-  $("role-list").innerHTML = scene.roles.map(r => {
+  const rolesHtml = scene.roles.map(r => {
     const owner = besitzerVon(r.id);
     const mine = meineRollen.includes(r.id);
     const lc = lineCount(r.id);
     // Wer eine Rolle hat, darf freie Rollen zusätzlich übernehmen — dann sprechen
     // z.B. drei Leute eine Szene mit vier Rollen. Besetzte Rollen bleiben gesperrt.
     const zusatz = mine && meineRollen[0] !== r.id;
-    return `<button class="rolebtn ${mine ? "mine" : owner ? "taken" : ""}" data-r="${r.id}" ${owner && !mine ? "disabled" : ""}>
+    return `<button class="rolebtn ${mine ? "mine" : owner ? "taken" : ""}" data-r="${esc(r.id)}" ${owner && !mine ? "disabled" : ""}>
       <span>${zusatz ? "➕ " : ""}${esc(r.name)}${lc != null ? ` <span class="meta">· ${lc} Lines</span>` : ""}</span>
       <span class="meta">${owner ? esc(owner.name) + (mine && meineRollen.length > 1 ? tt(" (also others)", " (spricht mehrere)") : "") : tt("free — tap to add", "frei — antippen zum Dazunehmen")} · Pan ${r.pan > 0 ? "R" : r.pan < 0 ? "L" : tt("Center", "Mitte")} · ${esc(effectLabel(r.effect))}</span>
     </button>`;
   }).join("");
-  $("role-list").querySelectorAll(".rolebtn").forEach(b => b.onclick = () => pickRole(parseInt(b.dataset.r)));
+  if (setHtmlIfChanged($("role-list"), rolesHtml))
+    $("role-list").querySelectorAll(".rolebtn").forEach(b => b.onclick = () => pickRole(parseInt(b.dataset.r)));
   // Deutlicher Hinweis, wenn Rollen übrig sind und weniger Leute als Rollen da sind
   const hinweis = $("role-hint");
   if (hinweis) {
     const frei = scene.roles.filter(r => !besitzerVon(r.id));
-    const zeigen = frei.length > 0 && meineRollen.length > 0 && match.mode !== "rounds";
+    const zeigen = frei.length > 0 && meineRollen.length > 0 && match.mode !== "rounds" && match.mode !== "elimination";
     hinweis.style.display = zeigen ? "" : "none";
     if (zeigen) {
       hinweis.textContent = "➕ " + tt(
@@ -8311,12 +9363,13 @@ function renderRoles() {
 }
 
 function pickRole(roleId) {
-  if (match.mode === "rounds") { status("lobby-status", tt("🎲 In a match roles are assigned randomly — you can't pick yourself.", "🎲 Im Match werden Rollen zufällig verteilt — du kannst nicht selbst wählen."), true); return; }
+  if (match.mode === "duell" || match.mode === "team") return;   // die Rollen verteilt der Start
+  if (match.mode === "rounds" || match.mode === "elimination") { status("lobby-status", tt("🎲 In a match roles are assigned randomly — you can't pick yourself.", "🎲 Im Match werden Rollen zufällig verteilt — du kannst nicht selbst wählen."), true); return; }
   // Fremd besetzte Rollen bleiben tabu
   const fremd = players.some(p => p.id !== myId && rolesOfPlayer(p).includes(roleId));
   if (fremd) return;
   let me = players.find(p => p.id === myId);
-  if (!me) { if (isHost) return; me = seedLocalPlayer(roleId); me.extraRoles = []; renderRoles(); renderPlayers(); sendHost({ t: "pickRole", role: roleId }); return; }
+  if (!me) { if (isHost) return; me = seedLocalPlayer(roleId); me.extraRoles = []; renderRoles(); renderPlayers(); sendHost({ t: "pickRole", role: roleId, szene: szenenKennung() }); return; }
   const hatSie = rolesOfPlayer(me).includes(roleId);
   const vorher = rolesOfPlayer(me).length;
   if (hatSie) rolleAbgeben(me, roleId);   // nochmal antippen = wieder abgeben
@@ -8333,7 +9386,7 @@ function pickRole(roleId) {
     SFX.click && SFX.click();
   }
   if (isHost) broadcastState();
-  else sendHost({ t: "pickRole", role: roleId, drop: hatSie, extraRoles: me.extraRoles || [], primary: me.role });
+  else sendHost({ t: "pickRole", role: roleId, drop: hatSie, szene: szenenKennung() });
   renderRoles();
   renderPlayers();
   checkStartable();
@@ -8351,6 +9404,16 @@ function mischen(arr) {
   return a;
 }
 
+/** Host: Rollen zufällig verteilen. Wer keine Verbindung hat oder ausgeschieden ist, bekommt keine — die spräche sonst niemand. */
+function diceRoles() {
+  const dabei = mischen(players.filter(p => !p.offline && !p.eliminated));
+  // WICHTIG: auch die Rollen mischen — sonst kriegen 4 Spieler bei 20 Rollen
+  // immer nur Rolle 1–4 („die obersten“), nie die weiter hinten.
+  const roleIds = mischen(scene.roles.map(r => r.id));
+  players.forEach(p => { p.role = null; p.extraRoles = []; p.ready = false; });
+  dabei.slice(0, roleIds.length).forEach((p, i) => { p.role = roleIds[i]; });
+  broadcastState(); renderRoles();
+}
 $("btn-roulette").onclick = () => {
   if (!iAmLogicalHost() || !scene) return;
   if (!isHost) {
@@ -8359,14 +9422,7 @@ $("btn-roulette").onclick = () => {
     SFX.done();
     return;
   }
-  const shuffledPlayers = mischen(players);
-  // WICHTIG: auch die Rollen mischen — sonst kriegen 4 Spieler bei 20 Rollen
-  // immer nur Rolle 1–4 („die obersten“), nie die weiter hinten.
-  const roleIds = mischen(scene.roles.map(r => r.id));
-  const n = Math.min(roleIds.length, shuffledPlayers.length);
-  players.forEach(p => { p.role = null; p.extraRoles = []; p.ready = false; });
-  for (let i = 0; i < n; i++) shuffledPlayers[i].role = roleIds[i];
-  broadcastState(); renderRoles();
+  diceRoles();
   status("lobby-status", tt("🎲 Roles rolled! No role = spectator. Everyone press “I'm ready”.", "🎲 Rollen ausgewürfelt! Wer keine hat, ist Zuschauer. Jetzt alle „Bin bereit“."));
   SFX.done();
 };
@@ -8379,6 +9435,11 @@ let match = { mode: "free", rounds: 3, round: 1, totals: {}, autoRoulette: true,
 let myBuddyUsed = false;   // SynchroBuddy nur 1× pro ganzem Match (nicht jede Bewertungsrunde)
 const mgWins = {};   // Arena-Siege der Session
 
+/** Runde, Sterne und Buddy-Sticker gehören immer nur zu EINEM Match — beim Moduswechsel von vorn. */
+function resetMatchProgress() {
+  match.round = 1; match.totals = {}; match.buddyGivers = {}; match.names = {}; matchLeute.clear();
+  myBuddyUsed = false; nextRoundArmed = false;
+}
 function hostSettingsChanged() {
   if (!iAmLogicalHost()) return;
   const mode = $("set-mode").value;
@@ -8402,9 +9463,9 @@ function hostSettingsChanged() {
     if (team) { loadSceneList().then(populateTeamSceneSelect).catch(() => {}); renderTeamSetup(); }
     if (!rnd && !duell && !team) loadSceneList();
     if (match.mode !== prevMode) {
-      resetTeamRound();
+      resetTeamRound(); resetMatchProgress();
       scene = null; clearSceneVideoState();
-      scenePool = []; duelInfo = null; duelStagedScene = null;
+      scenePool = []; duelInfo = null; duelStagedScene = null; $("duel-pickers").style.display = "none"; status("duel-setup-status", "");
       players.forEach(p => { p.role = null; p.extraRoles = []; p.ready = false; p.timesSpectated = 0; p.timesPlayed = 0; p.eliminated = false; });
       $("scene-card").style.display = "none";
       $("btn-go-round").style.display = "none";
@@ -8435,9 +9496,9 @@ function hostSettingsChanged() {
   // FIX: Beim Moduswechsel eine evtl. schon geladene Szene/Rollen zurücksetzen —
   // sonst bleiben z.B. manuell gewählte Free-Modus-Rollen im Runden-Modus aktiv nutzbar.
   if (match.mode !== prevMode) {
-    resetTeamRound();
+    resetTeamRound(); resetMatchProgress();
     scene = null; clearSceneVideoState();
-    scenePool = []; duelInfo = null; duelStagedScene = null;
+    scenePool = []; duelInfo = null; duelStagedScene = null; $("duel-pickers").style.display = "none"; status("duel-setup-status", "");
     players.forEach(p => { p.role = null; p.extraRoles = []; p.ready = false; p.timesSpectated = 0; p.timesPlayed = 0; p.eliminated = false; });
     $("scene-card").style.display = "none";
     $("btn-go-round").style.display = "none";
@@ -8450,8 +9511,9 @@ function hostSettingsChanged() {
   broadcastSettings();
   broadcastState();
 }
+function settingsMsg() { return { t: "settings", ...matchPayload() }; }
 function broadcastSettings() {
-  broadcast({ t: "settings", mode: match.mode, rounds: match.rounds, round: match.round, autoRoulette: match.autoRoulette, blind: !!(scene && scene.blind), chaos: !!match.chaos, chaosSeed: match.chaosSeed | 0 });
+  broadcast(settingsMsg());
   renderSettingsView();
 }
 
@@ -8481,6 +9543,17 @@ function rerollChaos() {
   match.chaosSeed = (Math.random() * 1e9) | 0;
   broadcastSettings();
 }
+if ($("blind-mode")) $("blind-mode").onchange = () => {
+  if (!iAmLogicalHost()) return;
+  const on = $("blind-mode").checked;
+  if (!isHost) { sendHost({ t: "hostCmd", cmd: "blind", on }); return; }
+  setBlind(on);
+};
+function setBlind(on) {
+  if ($("blind-mode")) $("blind-mode").checked = !!on;   // gilt auch für die nächste Zufalls-Szene
+  if (scene) scene.blind = !!on;
+  broadcastSettings();
+}
 function syncChaosToggle() {
   const cb = $("set-chaos");
   if (cb) cb.checked = !!match.chaos;
@@ -8499,7 +9572,7 @@ function renderSettingsView(s) {
   const mode = s ? s.mode : match.mode;
   const rounds = s ? s.rounds : match.rounds, round = s ? s.round : match.round;
   const rl = s ? s.autoRoulette : match.autoRoulette;
-  const bl = s ? s.blind : !!(scene && scene.blind);
+  const bl = s ? s.blind : matchPayload().blind;
   const activeLeft = players.filter(p => !p.eliminated).length;
   const onOff = bl ? tt("on", "an") : tt("off", "aus");
   if (mode === "elimination") {
@@ -8519,33 +9592,40 @@ function renderSettingsView(s) {
 function renderWins() {
   const el = $("mg-wins");
   if (!el) return;
-  const entries = Object.entries(mgWins).sort((a, b) => b[1] - a[1]);
-  achOnWins();
-  el.innerHTML = entries.length ? tt("🎖 Arena wins: ", "🎖 Arena-Siege: ") + entries.map(([pid, n]) => `<b>${esc(nameOf(pid))}</b> ×${n}`).join(" · ") : "";
+  const entries = Object.entries(mgWins).filter(([pid]) => players.some(p => p.id === pid)).sort((a, b) => b[1] - a[1]);
+  el.innerHTML = entries.length ? tt("🎖 Arena wins: ", "🎖 Arena-Siege: ") + entries.map(([pid, n]) => `<b>${esc(nameOf(pid))}</b> ×${zahl(n)}`).join(" · ") : "";
 }
-function addWin(pid) {
+function addWin(pid, duel) {
   if (!isHost || !pid) return;
   mgWins[pid] = (mgWins[pid] || 0) + 1;
-  broadcast({ t: "wins", wins: mgWins });
-  renderWins();
+  const by = duel ? null : pid;
+  broadcast({ t: "wins", wins: mgWins, by });
+  achOnWins(by); renderWins();
 }
 
 $("btn-ready").onclick = async () => {
   const me = players.find(p => p.id === myId);
   if (me?.role == null) {
-    const free = scene ? scene.roles.some(r => !players.find(p => p.role === r.id)) : true;
+    const free = scene ? scene.roles.some(r => !players.some(p => rolesOfPlayer(p).includes(r.id))) : true;
     return status("lobby-status", free ? tt("Pick a role first! (Or watch without a role 🍿)", "Erst eine Rolle aussuchen! (Oder ohne Rolle einfach zuschauen 🍿)") : tt("All roles taken — you're a spectator and still see the premiere! 🍿", "Alle Rollen sind weg — du bist Zuschauer und siehst die Premiere trotzdem! 🍿"), !free ? false : true), free && SFX.err();
   }
   if (!isHost && !videoBlobUrl && !scene?.videoUrl) return status("lobby-status", tt("Video still loading …", "Video lädt noch …"), true);
   if (scene?.videoUrl && !myVideoReady) {
+    // Download war gescheitert: nochmal laden — die Meldung hier überschrieb sonst den Knopf „Erneut laden“
+    if (!sceneVideoBusy) return retrySceneVideoLoad(sceneVideoSrc());
     return status("lobby-status", tt("Video still loading (", "Video lädt noch (") + myLoadPct + tt("%) — wait until it finishes, then “I'm ready”.", "%) — warte bis es bei dir fertig ist, dann „Bin bereit“."), true), SFX.err();
   }
+  const szeneVorher = szenenKennung();
   if (!(await ensureMic())) return;
-  if (isHost) { me.ready = true; broadcastState(); }
+  // Die Mikrofon-Frage kann dauern: Inzwischen können Szene, Rolle oder der ganze Bildschirm gewechselt haben
+  const ich = players.find(p => p.id === myId);
+  if (!ich || aktuellePhase() !== "scr-lobby") return;
+  if (ich.role == null || szeneVorher !== szenenKennung()) return status("lobby-status", tt("The scene has changed — check your role and press “I’m ready” again.", "Die Szene hat gewechselt — schau nach deiner Rolle und drück nochmal „Bin bereit“."), true);
+  if (isHost) { ich.ready = true; broadcastState(); }
   else {
-    me.ready = true; // lokal sofort — Host bestätigt per state
+    ich.ready = true; // lokal sofort — Host bestätigt per state
     renderPlayers();
-    sendHost({ t: "ready", role: me.role });
+    sendHost({ t: "ready", role: ich.role, szene: szeneVorher });
   }
   status("lobby-status", tt("✅ Ready! Waiting for the others …", "✅ Bereit! Warten auf die anderen …"));
   SFX.ok();
@@ -8554,9 +9634,15 @@ $("btn-ready").onclick = async () => {
 
 function checkStartable() {
   if (!iAmLogicalHost()) return;
+  // Welcher der beiden Start-Knöpfe da ist, hängt nur vom Stand ab — nicht davon, auf welchem Weg man hergekommen ist
+  const inRunde = (match.mode === "rounds" || match.mode === "elimination") && !!scene;
+  $("btn-go-round").style.display = inRunde ? "" : "none";
+  $("btn-start").style.display = inRunde ? "none" : "";
+  if (aktuellePhase() === "scr-lobby") $("host-start").style.display = match.mode === "duell" || match.mode === "team" ? "none" : "";   // die haben eigene Start-Knöpfe
   if (match.mode === "duell" || match.mode === "team") {
     // Duell/Team-Battle haben ihren eigenen Start-Button (🥊 Duell starten) — der normale Button bleibt aussen vor
     $("btn-start").style.display = "none";
+    $("start-hint").textContent = tt("Set it up and start it in the card above.", "Einstellen und starten: in der Karte oben.");
     return;
   }
   if ((match.mode === "rounds" || match.mode === "elimination") && !scene) {
@@ -8568,8 +9654,10 @@ function checkStartable() {
       $("start-hint").textContent = players.length < 2 ? tt("Need at least 2 players!", "Mindestens 2 Spieler nötig!") : tt("Random scenes & roles — after each round the worst is out until one remains!", "Zufalls-Szenen & -Rollen — nach jeder Runde fliegt der Schlechteste raus, bis nur noch einer übrig ist!");
     } else {
       $("btn-start").textContent = tt("🎲 Start match (", "🎲 Match starten (") + match.rounds + tt(" rounds)", " Runden)");
-      $("start-hint").textContent = tt("Random scene & roles for everyone. Go as soon as you start!", "Zufalls-Szene & zufällige Rollen für alle. Los geht's, sobald du startest!");
+      $("start-hint").textContent = players.length < 2 ? tt("Need at least 2 players!", "Mindestens 2 Spieler nötig!") : tt("Random scene & roles for everyone. Go as soon as you start!", "Zufalls-Szene & zufällige Rollen für alle. Los geht's, sobald du startest!");
     }
+    // „Andere Szene“ oder Ladefehler mitten im Match: es geht in derselben Runde weiter, nicht von vorn
+    if (match.round > 1) $("btn-start").textContent = matchRundeText() + tt(": roll a scene", ": Szene auswürfeln");
     return;
   }
   $("btn-start").textContent = t("host.start");
@@ -8616,17 +9704,18 @@ function voiceRecorder() {
 
 $("btn-mic-test").onclick = async () => {
   if (!(await ensureMic())) return;
+  const me = players.find(p => p.id === myId);
+  const role = scene?.roles.find(r => r.id === me?.role) || { pan: 0, effect: "none", gain: 1 };
   await runMicTest("lobby-status", (ctx, audio) => new Promise(res => {
     status("lobby-status", tt("Playing with your role effect …", "Abspielen mit deinem Rollen-Effekt …"));
-    const me = players.find(p => p.id === myId);
-    const role = scene?.roles.find(r => r.id === me?.role) || { pan: 0, effect: "none", gain: 1 };
     const src = ctx.createBufferSource();
     src.buffer = audio;
-    src.playbackRate.value = effectPitch(role.effect);
-    connectChain(src, ctx, role, ctx.destination);
+    src.playbackRate.value = effectPitch(role.effect, role.fxAmount);
+    const when = ctx.currentTime + 0.01;
+    connectChain(src, ctx, role, ctx.destination, lineEnvelope(ctx, src, when, audio.duration / src.playbackRate.value), undefined, when);
     src.onended = () => { status("lobby-status", tt("This is how you sound in the take. Good? Then “I'm ready”.", "So klingst du im Take. Passt? Dann „Bin bereit“.")); res(); };
-    src.start();
-  }));
+    src.start(when);
+  }), role);
 };
 
 // ═════════════════════════════════════════════════════════════
@@ -8636,18 +9725,39 @@ $("btn-mic-test").onclick = async () => {
 // Im Runden-Modus: Zufalls-Szene laden + Rollen würfeln (Host)
 // ── FAIRE Szenen-Auswahl: solange nicht alle Szenen dran waren, wird keine wiederholt.
 // Nach einer vollen Runde durch den Pool startet ein neuer, frisch gemischter Durchlauf.
-let scenePool = [];
-async function pickRandomScene() {
+let scenePool = [], sceneRolling = null;
+/** Keine Szene im Raum: Karte weg, Rollen frei, im Match steht wieder „Match starten“ da. */
+function clearRoomScene() {
+  stopPremPlayback();
+  scene = null; clearSceneVideoState(); clearSceneCaches();
+  players.forEach(p => { p.role = null; p.extraRoles = []; p.ready = false; });
+  $("scene-card").style.display = "none";
+}
+/** Zufalls-Szene für alle laden: true = steht, false = keine ließ sich laden (dann steht wieder „Match starten“ da). */
+function pickRandomScene() {
+  return sceneRolling ||= rollScene().catch(e => { console.warn("Zufalls-Szene:", e); return false; }).finally(() => { sceneRolling = null; });
+}
+async function rollScene() {
+  const mode = match.mode, darf = () => isHost && !!raumCode && match.mode === mode;
+  if (!sceneList.length) await loadSceneList();
+  for (let i = 0; i < 3 && darf(); i++) if (await rollOneScene(darf)) return true;
+  if (!darf()) return false;                      // Raum verlassen oder Modus gewechselt
+  clearRoomScene();
+  broadcast({ t: "sceneReset" }); broadcastSettings(); broadcastState(); checkStartable();
+  status("lobby-status", tt("📡 No scene could be loaded — check your connection and try again.", "📡 Es ließ sich keine Szene laden — Verbindung prüfen und nochmal versuchen."), true); SFX.err();
+  return false;
+}
+async function rollOneScene(darf) {
   // Mit dem schlanken Index sind die Zeilen noch nicht geladen -- dann zaehlt lineCount,
   // sonst wuerde hier faelschlich KEINE Szene als spielbar gelten.
   const hasLines = s => (s.lines && s.lines.length) || (s.lineCount > 0);
   const playable = sceneList.filter(s => hasLines(s) && s.id !== "testplace");
   if (!scenePool.length) {
-    scenePool = [...playable].sort(() => Math.random() - 0.5);   // frisch mischen, erst wenn der Stapel leer ist
+    scenePool = mischen(playable);   // frisch mischen, erst wenn der Stapel leer ist
   }
   const s = scenePool.pop();
-  if (!s) return;
-  if (!await prepareSceneSelection(s, "lobby-status", () => isHost)) return;
+  if (!s) return false;
+  if (!await prepareSceneSelection(s, "lobby-status", darf)) return false;
   scene = JSON.parse(JSON.stringify(s));
   scene.blind = $("blind-mode") ? $("blind-mode").checked : false;
   clearSceneVideoState();
@@ -8657,6 +9767,13 @@ async function pickRandomScene() {
   broadcast({ t: "scene", scene });
   broadcastSettings();
   broadcastState();
+  return true;
+}
+function matchRundeText() {
+  const n = match.round || 1;
+  return match.mode === "elimination"
+    ? "🔪 " + tt("Round ", "Runde ") + n + (n > 1 ? " — " + players.filter(p => !p.eliminated).length + tt(" still in", " noch im Rennen") : "")
+    : "🎲 " + tt("Round ", "Runde ") + n + "/" + match.rounds;
 }
 // ── FAIRE Rollenverteilung: wer schon (öfter) Zuschauer war, ist garantiert bevorzugt dran.
 // Bei exakt gleichem Zuschauer-Stand entscheidet der Zufall — sonst nie.
@@ -8695,30 +9812,28 @@ $("btn-start").onclick = async () => {
   if ((match.mode === "rounds" || match.mode === "elimination") && !scene) {
     if (!isHost) {
       sendHost({ t: "hostCmd", cmd: "pickRandom" });
-      status("lobby-status", "🎲 " + tt("Picking a random scene …", "Szene wird ausgewürfelt …"));
-      $("btn-start").style.display = "none";
-      $("btn-go-round").style.display = "";
+      $("btn-start").disabled = true;
       return;
     }
     // Match-Kickoff: Zufalls-Szene laden, dann warten auf Bereit
-    await pickRandomScene();
-    const label = match.mode === "elimination"
-      ? tt("🔪 Round 1: scene & roles rolled!", "🔪 Runde 1: Szene & Rollen ausgewürfelt!")
-      : tt("🎲 Round 1: scene & roles rolled!", "🎲 Runde 1: Szene & Rollen ausgewürfelt!");
-    status("lobby-status", label + tt(" Everyone hit “I’m ready”.", " Alle „Bin bereit“ drücken."));
-    $("btn-start").style.display = "none";
-    $("btn-go-round").style.display = "";
+    $("btn-start").disabled = true;
+    $("start-hint").textContent = tt("🎲 Picking a random scene …", "🎲 Szene wird ausgewürfelt …");
+    if (await pickRandomScene()) status("lobby-status", matchRundeText() + tt(": scene & roles rolled! Everyone hit “I’m ready”.", ": Szene & Rollen ausgewürfelt! Alle „Bin bereit“ drücken."));
+    checkStartable();
     return;
   }
-  if (!isHost) {
-    sendHost({ t: "hostCmd", cmd: "start" });
-    return;
-  }
+  if (!isHost) { proxyStart(); return; }
   startSession();
 };
+/** Weitergegebener Host: fehlende Spieler gleich hier melden, nicht auf dem Gerät des Raum-Besitzers. */
+function proxyStart() {
+  const da = players.filter(p => p.role != null && !p.offline);
+  if (!da.length || !da.every(p => p.ready && p.videoReady)) { status("lobby-status", tt("All speakers need to be “ready” first!", "Es müssen erst alle Sprecher „bereit“ sein!"), true); SFX.err(); return; }
+  sendHost({ t: "hostCmd", cmd: "start" });
+}
 $("btn-go-round").onclick = () => {
   if (!iAmLogicalHost()) return;
-  if (!isHost) { sendHost({ t: "hostCmd", cmd: "start" }); return; }
+  if (!isHost) { proxyStart(); return; }
   startSession();
 };
 function startSession() {
@@ -8736,8 +9851,8 @@ function startSession() {
   }
   stopLobbyPreview();
   rerollChaos();
-  if (scene.lines?.length) { broadcast({ t: "goLines" }); startBooth(); }
-  else { broadcast({ t: "go" }); startRealtime(); }
+  if (scene.lines?.length) { starteRunde("goLines"); startBooth(); }
+  else { starteRunde("go"); startRealtime(); }
 }
 
 
@@ -8755,6 +9870,14 @@ let packRefFp = null;          // Fingerabdruck, auf den sich alle einigen müss
 let packJob = 0;               // laufendes Einlesen — ein neues Pack oder Verlassen bricht das alte ab
 let packPct = 0;               // eigener Fortschritt beim Umwandeln (sehen die anderen in der Liste)
 
+/** Dateiname im ZIP: UTF-8, sonst die alte DOS-Tabelle (so packt der Windows-Explorer Umlaute). NFC, weil macOS „ä“ als a+¨ speichert. */
+const CP437 = "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u00a0";
+function zipName(bytes) {
+  let s;
+  try { s = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
+  catch { s = Array.from(bytes, b => b < 128 ? String.fromCharCode(b) : CP437[b - 128]).join(""); }
+  return s.replace(/\\/g, "/").replace(/^(\.\/)+/, "").normalize("NFC");   // alte Windows-Packer schreiben „\“
+}
 /** Liest ein ZIP im Browser, ohne es komplett in den Speicher zu laden: Unkomprimiertes (Videos)
  *  bleibt ein Ausschnitt der Datei, nur Gepacktes wird entpackt. Ergebnis: Name -> Blob. */
 async function readZipEntries(file) {
@@ -8780,7 +9903,7 @@ async function readZipEntries(file) {
     const flags = dv.getUint16(p + 8, true), method = dv.getUint16(p + 10, true);
     let compSize = dv.getUint32(p + 20, true), rawSize = dv.getUint32(p + 24, true), lfhOff = dv.getUint32(p + 42, true);
     const nameLen = dv.getUint16(p + 28, true), extraLen = dv.getUint16(p + 30, true), cmtLen = dv.getUint16(p + 32, true);
-    const name = new TextDecoder("utf-8").decode(cd.subarray(p + 46, p + 46 + nameLen)).replace(/\\/g, "/");   // alte Windows-Packer schreiben „\“
+    const name = zipName(cd.subarray(p + 46, p + 46 + nameLen));
     for (let x = p + 46 + nameLen, end = x + extraLen; x + 4 <= end;) {
       const id = dv.getUint16(x, true), len = dv.getUint16(x + 2, true);
       if (id === 1) {
@@ -8794,7 +9917,7 @@ async function readZipEntries(file) {
     p += 46 + nameLen + extraLen + cmtLen;
     if (name.endsWith("/")) continue;                      // Ordnereintrag
     // Beiwerk von macOS/Windows — sonst gälte dasselbe Pack nach neuem Zippen als „anderes Pack“
-    if (/(^|\/)(__MACOSX\/|\.|thumbs\.db$|desktop\.ini$)/i.test(name)) continue;
+    if (/(^|\/)(__MACOSX\/|\._|\.[\w-]+$|thumbs\.db$|desktop\.ini$)/i.test(name)) continue;
     if (flags & 1) throw new PackError(tt("This ZIP is password-protected — please re-zip it without a password.", "Diese ZIP ist mit einem Passwort geschützt — bitte ohne Passwort neu zippen."));
     // Lokaler Kopf: dort stehen die echten Längen der Namens-/Extrafelder
     const lh = await read(lfhOff, 30);
@@ -8855,7 +9978,8 @@ function packText(bytes) {
  *  Danach die Anführungszeichen abziehen, auch die typografischen. */
 function saeubereBildunterschrift(roh) {
   let t = String(roh || "").trim();
-  t = t.replace(/^["“]?\s*\[[^\]]{1,60}\]\s*/, "");   // führendes [Name], auch kaputt zitiert: „"[Light] "Text“
+  const ohneName = t.replace(/^["“]?\s*\[[^\]]{1,60}\]\s*/, "");   // führendes [Name], auch kaputt zitiert: „"[Light] "Text“
+  if (/[^\s"“”'.…]/.test(ohneName)) t = ohneName;                    // „[Stöhnt]“ allein ist der Text, kein Name
   t = t.replace(/\(\s*VFX:[^)]*\)/gi, " ").replace(/\*([^*]+)\*/g, "($1)").replace(/\s{2,}/g, " ").trim();
   if ((t.match(/"/g) || []).length % 2) t = t.replace(/^"/, "").replace(/"$/, "").trim();
   // Anführungszeichen außen nur entfernen, wenn sie den GANZEN Text umschließen —
@@ -8930,13 +10054,13 @@ async function buildSceneFromEditorZip(files, packName) {
     return u;
   };
   const roles = (Array.isArray(s?.roles) ? s.roles : []).filter(r => r && Number.isFinite(+r.id))
-    .map(r => ({ id: +r.id, name: String(r.name || "?").slice(0, 60), pan: +r.pan || 0, effect: Object.hasOwn(EFFECTS, r.effect) ? r.effect : "none", gain: Number.isFinite(+r.gain) ? +r.gain : 1 }));
+    .map(r => ({ id: +r.id, name: String(r.name || "?").slice(0, 60), pan: +r.pan || 0, effect: hasOwn(EFFECTS, r.effect) ? r.effect : "none", gain: Number.isFinite(+r.gain) ? +r.gain : 1 }));
   const ids = new Set(roles.map(r => r.id));
   const lines = (Array.isArray(s?.lines) ? s.lines : []).map(l => {
     const chars = (Array.isArray(l?.chars) ? l.chars : []).map(Number).filter(c => ids.has(c));
     const text = String(l?.text || l?.de || "…");
     const line = { t: +l?.t, end: +l?.end, chars, who: String(l?.who || ""), text, de: String(l?.de || text), orig: url(l?.orig, PACK_AUDIO) };
-    if (Object.hasOwn(EFFECTS, l?.effect)) line.effect = l.effect;
+    if (hasOwn(EFFECTS, l?.effect)) line.effect = l.effect;
     return line;
   }).filter(l => l.chars.length && l.t >= 0 && l.end > l.t).sort((a, b) => a.t - b.t);
   if (!lines.length) throw new PackError(tt("No usable lines found in the pack.", "Im Pack wurden keine brauchbaren Zeilen gefunden."));
@@ -8952,7 +10076,7 @@ async function buildSceneFromEditorZip(files, packName) {
   if (title.length > 100) title = title.slice(0, 97) + "…";
   return {
     scene: { id: "localpack", title: "📦 " + title, videoUrl: url(video, PACK_VIDEO), avatars, roles, lines, localPack: true },
-    urls, media: { video: files.get(video), backing: backing ? files.get(backing) : null, keepAudio: !!fertig }
+    urls, media: { video: new Blob([files.get(video)], { type: PACK_VIDEO[packExt(video)] || "" }), backing: backing ? files.get(backing) : null, keepAudio: !!fertig }
   };
 }
 
@@ -9029,9 +10153,10 @@ async function buildSceneFromPack(files, packName) {
     effect: "none", gain: 1
   }));
 
-  // ── Avatare: pro Rolle das erste Bild, das dazu auftaucht ──
+  // ── Avatare: Zu Beginn der ersten Zeile ist die Figur oft noch nicht im Bild → das Bild der längsten Zeile, in der sie allein spricht ──
   const avatars = {};
-  zeilen.forEach(z => { const id = idFuer(z.wer[0]); if (z.bildName && !avatars[id]) avatars[id] = blobFor(kurz.get(z.bildName), PACK_IMAGE[packExt(z.bildName)] || "image/png"); });
+  zeilen.filter(z => z.bildName).sort((p, q) => (p.wer.length - q.wer.length) || ((q.dur || 0) - (p.dur || 0)))
+    .forEach(z => { const id = idFuer(z.wer[0]); if (!avatars[id]) avatars[id] = blobFor(kurz.get(z.bildName), PACK_IMAGE[packExt(z.bildName)] || "image/png"); });
   // Sonst <name>_avatar.png/.jpg/.webp (so legt der Szenen-Editor die Charakterbilder ab)
   roles.forEach(r => {
     if (avatars[r.id]) return;
@@ -9044,11 +10169,11 @@ async function buildSceneFromPack(files, packName) {
   // (Früher immer bis zur nächsten Zeile: nach langen Pausen hatte man 20 Sekunden Aufnahmefenster,
   // redeten zwei gleichzeitig, wurde der Take nach 0,8 s abgeschnitten.)
   const lines = zeilen.map((z, i) => {
-    const next = zeilen[i + 1];
+    const next = zeilen.find((n, j) => j > i && n.t - z.t >= 0.8);   // reden zwei gleichzeitig, zählt die nächste Zeile danach
     const len = z.dur > 0.2 ? z.dur : next ? Math.min(4, next.t - z.t) : 3;
     return {
       t: +z.t.toFixed(3), end: +(z.t + Math.max(len, 0.8)).toFixed(3),
-      chars: z.wer.map(idFuer), who: z.wer.map(w => roles[idFuer(w) - 1].name).join(" & "),
+      chars: [...new Set(z.wer.map(idFuer))], who: [...new Set(z.wer.map(idFuer))].map(id => roles[id - 1].name).join(" & "),
       text: z.text, de: z.de || z.text, orig: z.origUrl
     };
   });
@@ -9089,10 +10214,13 @@ async function startPackEngine(onPct) {
   const base = new URL("editor/ffmpeg/", location.href).href;
   const workers = [], warten = new Map(), urls = [];
   let nr = 0, tot = false;
+  const laden = new AbortController();
   const eng = {
     stop() {
       tot = true;
+      laden.abort();                          // sonst lädt das Handy die 32 MB trotz Abbruch zu Ende
       workers.forEach(w => w.terminate());
+      keepAwake("pack", false);
       warten.forEach(j => j.reject(new Error("stopped")));
       warten.clear();
       urls.forEach(u => URL.revokeObjectURL(u));
@@ -9122,9 +10250,10 @@ async function startPackEngine(onPct) {
     }
   };
   packEngine = eng;
+  keepAwake("pack", true);                    // sonst schläft das Handy beim Umwandeln ein
   const [core, wasm] = await Promise.all([
-    StudioReliability.downloadBlob(base + "ffmpeg-core.js", { type: "text/javascript" }),
-    StudioReliability.downloadBlob(base + "ffmpeg-core.wasm", { type: "application/wasm", onProgress: onPct })
+    StudioReliability.downloadBlob(base + "ffmpeg-core.js", { type: "text/javascript", signal: laden.signal }),
+    StudioReliability.downloadBlob(base + "ffmpeg-core.wasm", { type: "application/wasm", onProgress: onPct, signal: laden.signal })
   ]);
   if (tot) throw new Error("stopped");
   urls.push(URL.createObjectURL(core), URL.createObjectURL(wasm));
@@ -9138,6 +10267,7 @@ function packSeekOk(blob, times) {
   return new Promise(resolve => {
     const v = document.createElement("video"), url = URL.createObjectURL(blob);
     let i = -1, timer;
+    const bis = performance.now() + 15000;                 // zusammen höchstens 15 s — auf Handys dauert jeder Sprung
     const ende = (ok) => {
       clearTimeout(timer);
       v.onerror = v.onseeked = v.onloadedmetadata = null;
@@ -9146,7 +10276,7 @@ function packSeekOk(blob, times) {
       resolve(ok);
     };
     const weiter = () => {
-      if (++i >= times.length) { ende(true); return; }
+      if (++i >= times.length || performance.now() > bis) { ende(true); return; }
       clearTimeout(timer);
       timer = setTimeout(() => ende(true), 8000);          // langsam ist nicht kaputt
       v.currentTime = times[i];
@@ -9156,6 +10286,7 @@ function packSeekOk(blob, times) {
     v.onerror = () => ende(false);
     v.onloadedmetadata = () => {
       if (!times) times = Array.from({ length: Math.min(80, Math.floor(v.duration / 1.5) || 1) }, (_, k, n = Math.min(80, Math.floor(v.duration / 1.5) || 1)) => v.duration * (k + 0.5) / n);
+      times = [0, 1, 2, 3, 4, 5].flatMap(r => times.filter((_, k) => k % 6 === r));   // erst grob über das ganze Video, dann dazwischen
       weiter();
     };
     v.onseeked = () => setTimeout(() => { if (v.error) ende(false); else weiter(); }, 30);
@@ -9164,7 +10295,8 @@ function packSeekOk(blob, times) {
 }
 
 /** Macht aus den Pack-Medien ein Video, das dieser Browser sicher abspielt. */
-async function preparePackMedia(media, scene, onProgress, neuKodieren = false) {
+async function preparePackMedia(media, scene, onProgress, neuKodieren = false, weg = () => false) {
+  if (weg()) throw new Error("stopped");      // inzwischen abgebrochen → keine neue Engine mehr starten
   const { video, backing, keepAudio, audioFix = [] } = media;
   const eng = await startPackEngine(p => onProgress(Math.round(p * 0.1), true));
   const first = await eng.add();
@@ -9173,12 +10305,23 @@ async function preparePackMedia(media, scene, onProgress, neuKodieren = false) {
   const d = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(info);
   const vid = /Video:\s*(\w+)[^\n]*/.exec(info);
   if (!vid) throw new PackError(tt("The video in this pack is damaged or not a video.", "Das Video in diesem Pack ist beschädigt oder gar kein Video."));
-  const dur = d ? +d[1] * 3600 + +d[2] * 60 + +d[3] : Math.max(...scene.lines.map(l => l.end)) + 2;
+  let dur = d ? +d[1] * 3600 + +d[2] * 60 + +d[3] : 0;
+  if (!dur) {                                 // Browser-Aufnahmen haben oft keine Länge im Kopf → einmal durchzählen
+    const z = (await first.call({ type: "exec", files: [{ name: "v", blob: video }], args: ["-hide_banner", "-i", "@/v", "-map", "0:v:0", "-c", "copy", "-f", "null", "-"] })).log;
+    const t = [...z.matchAll(/time=\s*(\d+):(\d+):(\d+(?:\.\d+)?)/g)].pop();
+    dur = t ? +t[1] * 3600 + +t[2] * 60 + +t[3] : Math.max(...scene.lines.map(l => l.end)) + 2;
+  }
   if (!(dur > 0.2)) throw new PackError(tt("The video in this pack is empty.", "Das Video in diesem Pack ist leer."));
   const h264 = canPlay('video/mp4; codecs="avc1.4D4028"');
-  const mp4 = vid[1] !== "vp8" && vid[1] !== "vp9" ? h264 : false;
+  // AV1 kann die Engine nur einpacken, nicht umwandeln
+  const av1 = vid[1] === "av1";
+  if (av1 && !canPlay('video/mp4; codecs="av01.0.08M.08"')) throw new PackError(tt("This pack’s video is in the AV1 format, which this device can’t play. Please convert it to MP4 (H.264) and zip it again.",
+    "Das Video in diesem Pack ist im AV1-Format, das dieses Gerät nicht abspielt. Bitte in MP4 (H.264) umwandeln und neu zippen."));
+  // VP8/VP9 nur lassen, wenn das Gerät es abspielt (iPhones erst ab iOS 17.4) — sonst wird ein MP4 daraus
+  const webm = /^vp[89]$/.test(vid[1]) && canPlay(`video/webm; codecs="${vid[1]}"`);
+  const mp4 = (h264 || av1) && !webm;
   // Bild unverändert übernehmen, wenn der Browser es ohnehin kann — geht in Sekunden und ohne Verlust
-  const copy = neuKodieren ? false : mp4 ? /h264[^\n]*yuvj?420p[(,\s]/.test(vid[0]) : /^(vp8|vp9)$/.test(vid[1]) && canPlay(`video/webm; codecs="${vid[1]}"`);
+  const copy = av1 || !neuKodieren && (webm || mp4 && /h264[^\n]*yuvj?420p[(,\s]/.test(vid[0]));
 
   // ── Aufträge: Ton, Bild-Stücke, nicht lesbare Zeilen ── mehrere Helfer arbeiten sie parallel ab
   const jobs = [], teile = [];
@@ -9190,7 +10333,8 @@ async function preparePackMedia(media, scene, onProgress, neuKodieren = false) {
   if (backing || /Audio:/.test(info)) {
     // Ohne Backing-Track: Videoton nehmen, aber dort stumm, wo Zeilen gesprochen werden (sonst redet das Original mit)
     const stumm = scene.lines.map(l => `between(t,${Math.max(0, l.t - 0.06).toFixed(2)},${(l.end + 0.06).toFixed(2)})`).join("+");
-    const af = backing || keepAudio ? "apad" : `volume=enable='${stumm}':volume=0,apad`;
+    // Beginnt der Ton erst nach dem Bild, die Lücke mit Stille füllen — sonst rutscht er beim Zusammensetzen an den Anfang
+    const af = "aresample=async=1:first_pts=0," + (backing || keepAudio ? "apad" : `volume=enable='${stumm}':volume=0,apad`);
     jobs.push({
       cost: dur * 0.05, files: [backing ? { name: "v", blob: backing } : vf], out: aName,
       args: ["-i", "@/v", "-map", "0:a:0", "-vn", "-af", af, "-t", len, "-ac", "2", ...ac, aName], done: b => { ton = b; }, optional: true
@@ -9220,41 +10364,49 @@ async function preparePackMedia(media, scene, onProgress, neuKodieren = false) {
   const laeuft = new Map();
   const melden = () => onProgress(10 + Math.round(85 * Math.min(1, (fertig + [...laeuft.values()].reduce((a, b) => a + b, 0)) / total)));
   const queue = [...jobs].sort((a, b) => b.cost - a.cost);
-  const arbeite = async (w) => {
+  const arbeite = async (w, bonus) => {
     while (queue.length) {
       const j = queue.shift();
-      const r = await w.call({ type: "exec", files: j.files, args: ["-hide_banner", ...j.args], out: j.out },
-        sec => { laeuft.set(w, Math.min(j.cost, j.cost * sec / (j.cost === dur * 0.05 ? dur : j.cost))); melden(); });
+      try {
+        const r = await w.call({ type: "exec", files: j.files, args: ["-hide_banner", ...j.args], out: j.out },
+          sec => { laeuft.set(w, Math.min(j.cost, j.cost * sec / (j.cost === dur * 0.05 ? dur : j.cost))); melden(); });
+        if (r.ret === 0 && r.out?.size > 200) j.done(r.out);
+        else if (!j.optional) throw new Error("ffmpeg: " + r.log.split("\n").slice(-3).join(" / "));
+      } catch (e) {
+        laeuft.delete(w);
+        if (!bonus) throw e;
+        queue.push(j); w.terminate();         // Helfer ausgefallen (wenig Speicher) → der erste macht seinen Auftrag mit
+        return;
+      }
       laeuft.delete(w); fertig += j.cost; melden();
-      if (r.ret === 0 && r.out?.length > 200) j.done(new Blob([r.out]));
-      else if (!j.optional) throw new Error("ffmpeg: " + r.log.split("\n").slice(-3).join(" / "));
     }
   };
   const helfer = Math.min(jobs.length, IS_PHONE ? 2 : Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1)));
   const alle = [arbeite(first)];
   // Weitere Helfer sind Bonus: klappt einer nicht (wenig Speicher), macht der erste alles allein
-  for (let i = 1; i < helfer; i++) alle.push(eng.add().catch(() => null).then(w => w && arbeite(w)));
+  for (let i = 1; i < helfer; i++) alle.push(eng.add().catch(() => null).then(w => w && arbeite(w, true)));
   await Promise.all(alle);
+  await arbeite(first);                       // was ausgefallene Helfer liegen ließen
 
   // ── Zusammensetzen ──
-  const files = copy ? [vf] : [...teile, { name: "list.txt", blob: new Blob([teile.map(s => `file ${s.name}\nduration ${s.step.toFixed(6)}\n`).join("")]) }];
+  const files = copy ? [vf] : [...teile, { name: "list.txt", blob: new Blob([teile.map(s => `file ${s.name}\ninpoint 0\nduration ${s.step.toFixed(6)}\n`).join("")]) }];
   if (ton) files.push({ name: "ton", blob: ton });
   const out = "/out." + (mp4 ? "mp4" : "webm");
   const r = await first.call({
     type: "exec", files, out, args: ["-hide_banner", ...(copy ? ["-i", "@/v"] : ["-f", "concat", "-safe", "0", "-i", "@/list.txt"]),
-      ...(ton ? ["-i", "@/ton", "-map", "0:v:0", "-map", "1:a:0"] : ["-map", "0:v:0"]), "-c", "copy", "-t", len, ...(mp4 ? ["-movflags", "+faststart"] : []), out]
+      ...(ton ? ["-i", "@/ton", "-map", "0:v:0", "-map", "1:a:0"] : ["-map", "0:v:0"]), "-c", "copy", "-t", len, out]
   });
-  if (r.ret !== 0 || !(r.out?.length > 1000)) throw new Error("ffmpeg: " + r.log.split("\n").slice(-3).join(" / "));
+  if (r.ret !== 0 || !(r.out?.size > 1000)) throw new Error("ffmpeg: " + r.log.split("\n").slice(-3).join(" / "));
   const blob = new Blob([r.out], { type: mp4 ? "video/mp4" : "video/webm" });
-  if (copy) {
+  if (copy && !av1) {
     // An jede Einsprungstelle einmal springen; klemmt eine, wird das Bild doch neu kodiert
     const k = await first.call({ type: "exec", files: [{ name: "v", blob }], out: "/k.txt", args: ["-hide_banner", "-i", "@/v", "-map", "0:v:0", "-c", "copy", "-bsf:v", "noise=drop=not(key)", "-f", "framecrc", "/k.txt"] });
-    const txt = k.out ? new TextDecoder().decode(k.out) : "", tb = /#tb 0: (\d+)\/(\d+)/.exec(txt);
+    const txt = k.out ? await k.out.text() : "", tb = /#tb 0: (\d+)\/(\d+)/.exec(txt);
     const keys = tb ? [...txt.matchAll(/^0,\s*-?\d+,\s*(\d+),/gm)].map(m => +m[1] * tb[1] / tb[2] + 0.15).filter(t => t < dur - 0.1) : [];
     const jeder = Math.ceil(keys.length / 120) || 1;
     if (!await packSeekOk(blob, keys.length ? keys.filter((_, i) => i % jeder === 0) : null)) {
       eng.stop();
-      return preparePackMedia(media, scene, onProgress, true);
+      return preparePackMedia(media, scene, onProgress, true, weg);
     }
   }
   onProgress(100);
@@ -9274,6 +10426,7 @@ function clearPack(on) {
   releasePack();
   Object.keys(packPeers).forEach(k => delete packPeers[k]);
   packStatus("", "");
+  if (!on) status("lobby-status", "");
   if (pendingPhaseRestore?.needsPack) pendingPhaseRestore = null;
   if (scene?.localPack) {
     scene = null; clearSceneVideoState();
@@ -9298,6 +10451,7 @@ function sendPackStateTo(conn) {
 function localPackScene(s) {
   if (!s?.localPack || !myPack || myPack.fp !== s.packFp) return null;
   const mein = myPack.scene;
+  if (typeof s.title === "string" && s.title) mein.title = s.title.slice(0, 120);
   // Namen/Pan vom Host übernehmen, damit alle dieselbe Beschriftung sehen
   if (Array.isArray(s.roles) && s.roles.length === mein.roles.length) {
     s.roles.forEach((r, i) => Object.assign(mein.roles[i], { name: r.name, pan: r.pan, effect: r.effect, gain: r.gain }));
@@ -9340,8 +10494,8 @@ function packVideoHasPicture(url) {
 // ── Was passiert, wenn jemand eine Datei auswählt ──
 async function onPackFile(file) {
   if (!file) return;
-  releasePack();
-  const job = packJob;
+  packJob++; packPct = 0; stopPackEngine();   // laufendes Einlesen abbrechen — das geladene Pack bleibt, falls die neue Datei gar keins ist
+  let job = packJob;
   const weg = () => job !== packJob;      // inzwischen anderes Pack gewählt oder Raum verlassen
   let urls = [];
   packStatus(tt("📦 Reading pack …", "📦 Pack wird gelesen …"), "");
@@ -9352,6 +10506,10 @@ async function onPackFile(file) {
         "RAR/7z kann der Browser nicht lesen — bitte den Ordner als ZIP neu packen."));
     }
     const { files, mehrere } = await openPack(file);
+    if (weg()) return;
+    if (aktuellePhase() !== "scr-lobby") { packStatus("", ""); return; }   // das Spiel ist inzwischen losgegangen
+    releasePack(); job = packJob;             // erst jetzt zählt das neue
+    announceMyPack();
     const fp = await packFingerprint(files);
     const { scene: sc, urls: u, media } = await buildSceneFromPack(files, file.name);
     urls = u;
@@ -9364,8 +10522,12 @@ async function onPackFile(file) {
         packStatus(laden ? tt("🎬 Loading the video converter (first time only) …", "🎬 Video-Umwandler wird geladen (nur beim ersten Mal) …")
           : tt("🎬 Preparing the video for your device … ", "🎬 Video wird für dein Gerät vorbereitet … ") + pct + " %" + tt(" — keep this tab open", " — Tab bitte offen lassen"), "");
         if (pct >= packPct + 5) { packPct = pct; announceMyPack(); }
-      });
+      }, false, weg);
       if (weg()) return;
+      // Zeilen hinter dem Videoende kann niemand einsprechen — die Aufnahme wartet auf ein laufendes Bild
+      // (nur bei Packs, die JEDES Gerät umwandelt — sonst hätten die Spieler verschieden viele Zeilen)
+      if (!media.keepAudio) sc.lines = sc.lines.filter(l => l.t < fertig.dur - 0.3);
+      if (!sc.lines.length) throw new PackError(tt("No usable lines found in the pack.", "Im Pack wurden keine brauchbaren Zeilen gefunden."));
       URL.revokeObjectURL(sc.videoUrl);
       sc.videoUrl = URL.createObjectURL(fertig.blob);
       urls.push(sc.videoUrl);
@@ -9385,13 +10547,13 @@ async function onPackFile(file) {
     myPack = { fp, title: sc.title, scene: sc, urls };
     urls = [];
     packPct = 0;
-    packStatus(tt("✅ Pack loaded: ", "✅ Pack geladen: ") + sc.title + " — " +
-      sc.lines.length + tt(" lines, ", " Zeilen, ") + sc.roles.length + tt(" roles", " Rollen"), "ok");
+    packStatus(tt("✅ Pack loaded: ", "✅ Pack geladen: ") + sceneTitleDisplay(sc.title) + " — " +
+      sc.lines.length + tt(" lines, ", " Zeilen, ") + roleCountLabel(sc.roles.length), "ok");
     if (hinweis) packStatus(hinweis, "warn", true);
     if (mehrere > 1) packStatus(tt("ℹ This ZIP contains several scenes — the first one was loaded.", "ℹ In dieser ZIP stecken mehrere Szenen — geladen wurde die erste."), "warn", true);
   } catch (e) {
     if (weg()) return;
-    releasePack();
+    stopPackEngine(); packPct = 0;
     packStatus("❌ " + ((e && e.name === "PackError") ? e.message
       : tt("The pack couldn’t be prepared. Check your internet and try again — if it keeps failing, the video may be too big for this device.",
         "Das Pack konnte nicht vorbereitet werden. Prüf kurz dein Internet und versuch es nochmal — klappt es nie, ist das Video wohl zu groß für dieses Gerät.")), "err");
@@ -9442,16 +10604,21 @@ function applyPackSceneIfReady() {
 
 /** Gast: eigene Pack-Szene übernehmen, Rollenzuschnitt kommt vom Host. */
 function adoptPackScene(msg) {
-  const mein = localPackScene({ localPack: true, packFp: msg.fp, roles: msg.roles });
+  const mein = localPackScene({ localPack: true, packFp: msg.fp, roles: msg.roles, title: msg.title });
   if (!mein) return;   // anderes oder noch kein Pack — Gate schlägt sowieso an
   if (pendingPhaseRestore?.needsPack) {
     const m = pendingPhaseRestore;
     pendingPhaseRestore = null;
-    scene = null;
-    applyPhaseRestore(m);
+    if (m.scene?.packFp === msg.fp) {   // sonst hat der Host inzwischen das Pack gewechselt → ganz normal übernehmen
+      scene = null;
+      applyPhaseRestore(m);
+      return;
+    }
+  }
+  if (scene === mein) {                // schon übernommen — nicht nochmal laden, sonst ginge ein gemerkter Start verloren
+    reportLoadProgress(myLoadPct, myVideoReady);   // der Host hat seine Häkchen evtl. gerade zurückgesetzt
     return;
   }
-  if (scene === mein) return;          // schon übernommen — nicht nochmal laden, sonst ginge ein gemerkter Start verloren
   scene = mein;
   clearSceneVideoState();
   clearSceneCaches();
@@ -9509,7 +10676,7 @@ function renderPackList() {
 
 /** Schalter + Sichtbarkeit der Pack-Karte. */
 function renderPackUi() {
-  const inLobby = !!document.querySelector("#scr-lobby.active");
+  const inLobby = aktuellePhase() === "scr-lobby";
   const karte = $("pack-card");
   if (karte) karte.style.display = (packMode && inLobby) ? "" : "none";
   const sw = $("pack-mode");
@@ -9532,7 +10699,7 @@ function renderPackUi() {
       t.innerHTML = !frei
         ? tt("⏳ Waiting for the host's pack …", "⏳ Warten auf das Pack des Hosts …")
         : (myPack
-          ? "✅ " + esc(myPack.title)
+          ? "✅ " + esc(sceneTitleDisplay(myPack.title))
           : (iAmLogicalHost()
             ? tt("📦 Drop the ZIP here — you go first", "📦 ZIP hier ablegen — du machst den Anfang")
             : tt("📦 Drop the same ZIP here", "📦 Dieselbe ZIP hier ablegen")));
@@ -9561,6 +10728,8 @@ if ($("pack-file")) $("pack-file").onchange = (e) => {
   if (!zone) return;
   const gesperrt = () => !(iAmLogicalHost() || packRefFp);
   zone.onclick = () => { if (!gesperrt() && $("pack-file")) $("pack-file").click(); };
+  zone.setAttribute("role", "button");
+  zone.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); zone.click(); } };
   const stop = e => { e.preventDefault(); e.stopPropagation(); };
   ["dragenter", "dragover"].forEach(ev => zone.addEventListener(ev, e => {
     stop(e);
@@ -9576,6 +10745,10 @@ if ($("pack-file")) $("pack-file").onchange = (e) => {
       packStatus(tt("The host has to drop their pack first.", "Erst muss der Host sein Pack ablegen."), "warn");
       return;
     }
+    if (e.dataTransfer?.items?.[0]?.webkitGetAsEntry?.()?.isDirectory) {
+      packStatus(tt("❌ That’s a folder — please compress it to a ZIP first, then drop the ZIP here.", "❌ Das ist ein Ordner — bitte zuerst als ZIP komprimieren, dann die ZIP hier ablegen."), "err");
+      return;
+    }
     const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
     if (f) onPackFile(f);
   });
@@ -9583,7 +10756,7 @@ if ($("pack-file")) $("pack-file").onchange = (e) => {
 // Das ganze Fenster abfangen, damit ein danebengegangenes ZIP nicht den Browser
 // dazu bringt, die Datei einfach anzuzeigen und das Spiel zu verlassen.
 ["dragover", "drop"].forEach(ev => window.addEventListener(ev, e => {
-  if (packMode && document.querySelector("#scr-lobby.active")) e.preventDefault();
+  if ([...(e.dataTransfer?.types || [])].includes("Files") && !e.target.closest?.('input[type="file"]')) e.preventDefault();
 }));
 
 // ═════════════════════════════════════════════════════════════
@@ -9639,18 +10812,27 @@ function dedupeOuttakes(list) {
   }
   return [...map.values()];
 }
+const myOuttakeIds = new Set();   // Kennungen der eigenen Outtakes — der Name taugt dafür nicht (zwei gleiche Namen im Raum)
 function pushLocalOuttake(ot) {
   if (!ot) return;
   if (!ot.uid) ot.uid = outtakeUid();
+  myOuttakeIds.add(ot.uid);
   if (!outtakeBufOk(ot.buf)) return;
   const key = outtakeKey(ot);
   outtakes = outtakes.filter(o => outtakeKey(o) !== key);
   outtakes.push(ot);
-  if (outtakes.length > OUTTAKE_MAX) outtakes.shift();
+  // Nur die eigenen zählen: beim Nachbessern steht hier schon der ganze Pool — sonst flögen die der anderen raus
+  const eigene = outtakes.filter(o => myOuttakeIds.has(o.uid));
+  if (eigene.length > OUTTAKE_MAX) outtakes.splice(outtakes.indexOf(eigene[0]), 1);
 }
 let lineRec = null, recTimer = null, recStartT = 0, recMax = 0;
 let recAbortOuttake = false;   // Abbrechen → Clip als Outtake, Take nicht ersetzen
-let recPrepCancel = false;     // Countdown/Vorbereitung abbrechen
+// Jeder Aufnahme-Start bekommt eine Nummer; Abbrechen macht sie ungültig. Mit einem gemeinsamen
+// „abgebrochen“-Schalter lief nach „Abbrechen“ und schnellem Neustart der alte Countdown weiter und
+// startete eine zweite Aufnahme mitten in der ersten.
+let recRun = 0;
+let recCountStop = null;       // beendet den laufenden Countdown sofort
+function cancelRecPrep() { recRun++; if (recCountStop) recCountStop(); }
 
 
 function myRole() { return players.find(p => p.id === myId)?.role; }
@@ -9670,6 +10852,12 @@ function rolesOfPlayer(p) {
 function myRoles() { return rolesOfPlayer(players.find(p => p.id === myId)); }
 /** Wem gehört diese Zeile? Zeilen haben in der Praxis genau eine Rolle. */
 function roleOfLine(l) { return l && l.chars && l.chars.length ? l.chars[0] : null; }
+/** Unter welcher Rolle läuft MEINE Aufnahme dieser Line? Sprechen zwei Rollen sie zusammen, ist es die eigene —
+ *  unter der ersten Rolle abgegeben, löschte sie sonst alle Takes des anderen Spielers. */
+function myRoleOfLine(l) {
+  const meine = myRoles();
+  return (l && l.chars ? l.chars.find(c => meine.includes(c)) : undefined) ?? roleOfLine(l);
+}
 /** Alle Rollen, die gerade gesprochen werden. nurOnline blendet Abwesende aus. */
 function besetzteRollen(nurOnline) {
   const s = new Set();
@@ -9689,13 +10877,9 @@ function nochInSchonzeit(p) {
 }
 /** Rollen, auf deren Aufnahme die Premiere warten muss. */
 function benoetigteRollen() {
-  const s = new Set();
-  // Sind ALLE anderen gleichzeitig weg, liegt es fast sicher am Host selbst (sein Internet
-  // war weg) — dann auf alle warten, sonst startet die Premiere nur mit der Host-Spur.
-  const andere = players.filter(p => p.id !== myId);
-  const hostSelbstWeg = andere.length > 0 && andere.every(p => p.offline);
+  const s = new Set(), selbstWeg = alleWeg();
   players.forEach(p => {
-    if (p.offline && !hostSelbstWeg && !nochInSchonzeit(p)) return;   // lange weg → nicht mehr warten
+    if (p.offline && !selbstWeg && !nochInSchonzeit(p)) return;   // lange weg → nicht mehr warten
     rolesOfPlayer(p).forEach(r => s.add(r));
   });
   return s;
@@ -9740,7 +10924,8 @@ function nextSameRoleStart(lineIdx) {
   for (let i = 0; i < scene.lines.length; i++) {
     if (i === lineIdx) continue;
     const other = scene.lines[i];
-    if (other.t > l.t + 0.01 && other.chars.some(c => roleSet.has(c))) {
+    // Liegt die andere Zeile mitten in dieser, sollen beide zusammen klingen (Schrei, Keuchen) — dann nicht abschneiden
+    if (other.t > l.t + 0.01 && other.t > l.end - 0.6 && other.chars.some(c => roleSet.has(c))) {
       if (best === null || other.t < best) best = other.t;
     }
   }
@@ -9750,10 +10935,12 @@ function nextSameRoleStart(lineIdx) {
 
 // ── Duell-Setup: Szene wählen, dann Rolle + beide Duellanten festlegen ──
 function populateDuelSceneSelect() {
-  const sel = $("duel-scene-select");
-  sel.innerHTML = sceneList.length
+  const sel = $("duel-scene-select"), keep = sel.value;
+  if (!sceneList.length && !sceneListLoading && !sceneListTries) loadSceneList().catch(() => {});   // füllt diese Auswahl danach selbst nach
+  const neu = setHtmlIfChanged(sel, sceneList.length
     ? sceneList.map((s, i) => `<option value="${i}">${esc(sceneTitleDisplay(s.title))}</option>`).join("")
-    : `<option>— ${tt("Loading scenes…", "Szenen laden…")} —</option>`;
+    : `<option>— ${tt("Loading scenes…", "Szenen laden…")} —</option>`);
+  if (neu && keep && [...sel.options].some(o => o.value === keep)) sel.value = keep;
 }
 $("btn-duel-load-scene").onclick = async () => {
   const s = sceneList[$("duel-scene-select").value];
@@ -9761,26 +10948,40 @@ $("btn-duel-load-scene").onclick = async () => {
   if (!await prepareSceneSelection(s, "duel-setup-status", iAmLogicalHost)) return;
   duelStagedScene = JSON.parse(JSON.stringify(s));
   $("duel-role-select").innerHTML = duelStagedScene.roles.map(r => `<option value="${r.id}">${esc(r.name)}</option>`).join("");
-  const playerOpts = players.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join("");
-  $("duel-player-a").innerHTML = playerOpts;
-  $("duel-player-b").innerHTML = playerOpts;
-  if (players[1]) $("duel-player-b").value = players[1].id;
   $("duel-pickers").style.display = "flex";
+  syncDuelPickers();
   status("duel-setup-status", tt("Scene loaded — now pick a role & both duelists.", "Szene geladen — jetzt Rolle & beide Duellanten wählen."));
 };
-$("btn-duel-start").onclick = () => {
-  if (!iAmLogicalHost() || !duelStagedScene) return;
-  const roleId = parseInt($("duel-role-select").value);
-  const aId = $("duel-player-a").value, bId = $("duel-player-b").value;
-  if (aId === bId) return status("duel-setup-status", tt("Duelist A and B must be different people!", "Duellant A und B müssen unterschiedlich sein!"), true), SFX.err();
-  if (!isHost) {
-    sendHost({ t: "hostCmd", cmd: "duelStart", sceneId: duelStagedScene.id, roleId, aId, bId });
-    status("duel-setup-status", tt("🥊 Starting the duel …", "🥊 Duell wird gestartet …"));
-    return;
-  }
-  duelInfo = { roleId, aId, bId };
+const duelWunsch = [];   // wer dort stehen soll (Schlüssel): nach einem kurzen Aussetzer stehen wieder dieselben zwei da
+/** Duellanten-Auswahl aktuell halten: wer später dazukommt oder neu verbindet, muss wählbar sein — wer weg ist, nicht. */
+function syncDuelPickers() {
+  const a = $("duel-player-a"), b = $("duel-player-b");
+  if (!a || !b || $("duel-pickers").style.display === "none") return;
+  const list = onlinePlayers();
+  const opts = list.map(p => `<option value="${esc(p.id)}" data-key="${esc(p.key || p.id)}">${esc(p.name)}</option>`).join("");
+  if (a._opts === opts) return;
+  a._opts = opts;
+  const vorher = [a, b].map((sel, i) => {
+    const jetzt = sel.selectedOptions[0]?.dataset.key;
+    if (jetzt && jetzt !== sel._auto) duelWunsch[i] = jetzt;   // vom Host selbst ausgesucht
+    return list.some(p => (p.key || p.id) === duelWunsch[i]) ? duelWunsch[i] : jetzt;
+  });
+  let pa = list.find(p => (p.key || p.id) === vorher[0]);
+  let pb = list.find(p => (p.key || p.id) === vorher[1]);
+  if (!pa) pa = list.find(p => p !== pb);
+  if (!pb) pb = list.find(p => p !== pa);
+  a.innerHTML = b.innerHTML = opts;
+  [[a, pa], [b, pb]].forEach(([sel, p], i) => { if (p) { sel.value = p.id; sel._auto = p.key || p.id; duelWunsch[i] ||= sel._auto; } });
+}
+/** Host: Duell starten — vom eigenen Knopf oder von dem, der gerade Host-Rechte hat. */
+function startDuel(s, roleId, aId, bId) {
+  const da = id => players.some(p => p.id === id && !p.offline);
+  if (aId === bId || !da(aId) || !da(bId) || !s.roles.some(r => r.id === roleId)) return false;
+  duelStagedScene = JSON.parse(JSON.stringify(s));
+  duelInfo = newDuelInfo(roleId, aId, bId);
   scene = JSON.parse(JSON.stringify(duelStagedScene));
   clearSceneVideoState();
+  clearSceneCaches();
   players.forEach(p => {
     p.role = (p.id === aId || p.id === bId) ? roleId : null; p.extraRoles = [];
     p.ready = true;
@@ -9793,20 +10994,48 @@ $("btn-duel-start").onclick = () => {
   showScene(sceneVideoSrc());
   broadcast({ t: "duelSetupInfo", duelInfo });
   broadcastState();
-  status("duel-setup-status", tt("🥊 Duel set: ", "🥊 Duell steht: ") + nameOf(aId) + " vs " + nameOf(bId) + tt(" as ", " als ") + duelStagedScene.roles.find(r => r.id === roleId).name + tt(" — waiting for the video download …", " — warte auf Video-Download …"));
   rerollChaos();
-  broadcast({ t: "goLines" });
+  starteRunde("goLines");
   queueOrStartBooth();
+  return true;
+}
+/** Läuft schon, nur das eigene Video lädt noch: Ein zweiter Start würde die anderen aus der Kabine werfen und den Download von vorn beginnen. */
+function alreadyStarted() {
+  if (pendingGoLines) showToast(tt("⏳ Video still loading — you’ll join automatically", "⏳ Video lädt noch — du kommst automatisch dazu"), "join");
+  return pendingGoLines;
+}
+$("btn-duel-start").onclick = () => {
+  if (!iAmLogicalHost() || !duelStagedScene || alreadyStarted()) return;
+  const roleId = parseInt($("duel-role-select").value);
+  const aId = $("duel-player-a").value, bId = $("duel-player-b").value;
+  if (!aId || !bId || aId === bId) return status("duel-setup-status", tt("Duelist A and B must be different people!", "Duellant A und B müssen unterschiedlich sein!"), true), SFX.err();
+  if (!isHost) {
+    sendHost({ t: "hostCmd", cmd: "duelStart", sceneId: duelStagedScene.id, roleId, aId, bId });
+    status("duel-setup-status", tt("🥊 Starting the duel …", "🥊 Duell wird gestartet …"));
+    return;
+  }
+  const text = tt("🥊 Duel set: ", "🥊 Duell steht: ") + nameOf(aId) + " vs " + nameOf(bId) + tt(" as ", " als ") + (duelStagedScene.roles.find(r => r.id === roleId) || {}).name + tt(" — waiting for the video download …", " — warte auf Video-Download …");
+  if (startDuel(duelStagedScene, roleId, aId, bId)) status("duel-setup-status", text);
+  else { status("duel-setup-status", duelStartFailText(), true); SFX.err(); }
 };
+const duelStartFailText = () => tt("The duel could not start: one of the two is not connected right now.", "Duell konnte nicht starten: Einer der beiden ist gerade nicht verbunden.");
 
+// Offene Fenster (Anleitung, Profil, Erfolge, Patch Notes) verdeckten sonst Kabine und Film. Der Problembericht bleibt: da tippt vielleicht gerade jemand
+function schliesseFenster() {
+  closeTutorial(); closeProfile(); closeAchievements();
+  $("patchnotes-overlay").style.display = "none";
+}
 function startBooth() {
+  schliesseFenster();
+  premiereLocked = false; pendingPremGo = false; redoMode = null;
   rememberPlayedScene();
+  dailyRound = isSceneOfTheDay(scene) ? localDayKey() : null;
   stopLobbyPreview();
   const rid = myRole();
+  $("duel-waiting-note").style.display = rid == null && match.mode === "duell" ? "" : "none";
   if (rid == null) {                      // Zuschauer
     show("scr-wait");
     renderBoothPlayers();
-    $("duel-waiting-note").style.display = match.mode === "duell" ? "" : "none";
     const me0 = players.find(p => p.id === myId);
     const bench = me0 ? (me0.timesSpectated || 0) : 0;
     status("wait-status", match.mode === "team"
@@ -9816,6 +11045,7 @@ function startBooth() {
       : tt("🍿 You’re watching — the premiere starts automatically when everyone’s done.", "🍿 Du bist Zuschauer — die Premiere startet automatisch, wenn alle fertig sind.") + (match.mode === "rounds" ? tt(" (Next round you’re guaranteed a preferred slot, banked ", " (Nächste Runde bist du garantiert bevorzugt dran, ") + bench + tt("× so far.)", "x gebankt bisher.)") : ""));
     return;
   }
+  aufnahmeRollen = myRoles().join();
   // Alle Zeilen ALLER eigenen Rollen — wer zwei Rollen übernommen hat, spricht
   // sie in einem Durchgang nacheinander ab. Die Zuordnung steckt in l.chars.
   const meineRollen = myRoles();
@@ -9828,15 +11058,16 @@ function startBooth() {
     : r.name;
   const av = scene.avatars?.[String(rid)];
   $("booth-avatar").style.display = av ? "" : "none";
-  if (av) $("booth-avatar").src = assetUrl(av);
+  if (av) $("booth-avatar").src = av;
   const bv = $("booth-video");
-  bv.src = sceneVideoSrc();
+  setSceneFilm(bv);
   $("btn-line-rec").disabled = true;
   status("booth-status", tt("⏳ Loading video — one moment …", "⏳ Video lädt — einen Moment …"));
   setBar("booth-bar", 30);
   prepareBoothVideo();
   sendProgress();
   show("scr-booth");
+  renderBoothPlayers();   // jetzt ohne die Knöpfe, die es nur in der Lobby gibt
   $("onair").classList.add("live");
   SFX.go();
   startVizOn("viz");
@@ -9844,7 +11075,9 @@ function startBooth() {
   renderLine();
 }
 
+let boothVideoRetry = null;   // Kabinen-Video ging nicht: der Aufnahme-Knopf versucht es nochmal
 function prepareBoothVideo() {
+  boothVideoRetry = null;
   const video = $("booth-video");
   const source = video.src;
   const selectedScene = scene;
@@ -9856,7 +11089,9 @@ function prepareBoothVideo() {
     status("booth-status", t("booth.status"));
   }).catch(() => {
     if (scene !== selectedScene || video.src !== source) return;
-    loadFailure("booth-status", () => { video.load(); prepareBoothVideo(); });
+    boothVideoRetry = () => { video.load(); prepareBoothVideo(); };
+    $("btn-line-rec").disabled = false;
+    loadFailure("booth-status", boothVideoRetry);
   });
 }
 
@@ -9875,12 +11110,9 @@ function lineSecondaryText(l) {
 
 function renderLine() {
   const l = myLines[curLine];
-  stopBoothPlayback();
+  stopBoothSound();
   if (!l) return finishBooth();
-  origReqId++;   // Line gewechselt -> jede noch wartende "Original anhören"-Anfrage von vorher wird ungültig
-  if (origSrc) { try { origSrc.stop(); } catch {} origSrc = null; }
-  stopRecCue();
-  const ob = $("btn-line-orig"); if (ob) ob.textContent = t("booth.orig");
+  currentRefPeaks = null; liveVoicePeaks = null; liveVoiceIdx = -1;   // gehören zur vorigen Line
   syncBoothGateUI();
   $("booth-count").innerHTML = `${curLine + 1}/${myLines.length}<small>Voiceline</small>`;
   $("line-who").textContent = l.who + (l.chars.length > 1 ? tt(" (together!)", " (zusammen!)") : "");
@@ -9898,7 +11130,9 @@ function renderLine() {
   $("btn-line-next").textContent = redoMode !== null
     ? tt("✅ Done", "✅ Fertig")
     : t("booth.next");
-  const sk = $("btn-line-skip"); if (sk) sk.style.display = lineHasOrig(l) ? "" : "none";
+  // Zeile hinter dem Ende des Videos (fehlerhaftes Pack): Dort lässt sich nichts aufnehmen — dann wenigstens weiterkommen
+  const ende = $("booth-video").duration, hinterEnde = Number.isFinite(ende) && l.t >= ende - 0.05;
+  const sk = $("btn-line-skip"); if (sk) sk.style.display = lineHasOrig(l) || hinterEnde ? "" : "none";
   const og = $("btn-line-orig"); if (og) og.style.display = (lineHasOrig(l) && !scene.blind) ? "" : "none";
   const cueWrap = $("rec-cue-wrap");
   if (cueWrap) cueWrap.style.display = (lineHasOrig(l) && !scene.blind) ? "" : "none";
@@ -9912,7 +11146,11 @@ function renderLine() {
   $("rectime-fill").style.width = "0";
   if (lineHasOrig(l)) previewRefViz(l); else { cancelAnimationFrame(vizRAF); const c = $("viz"); if (c) { const g = c.getContext("2d"); g.clearRect(0,0,c.width,c.height); } }
   if (takes[l.idx] && takes[l.idx] !== "SKIP") showTakeWave(l);
-  status("booth-status", takes[l.idx] ? tt("Take saved — listen, re-record or continue.", "Take gespeichert — anhören, neu aufnehmen oder weiter.") : t("booth.status"));
+  const da = takes[l.idx] && takes[l.idx] !== "SKIP";
+  if (!recording) $("btn-line-rec").textContent = da ? tt("⏺ Again", "⏺ Nochmal") : t("booth.rec");
+  if (boothVideoRetry) loadFailure("booth-status", boothVideoRetry);
+  else status("booth-status", da ? tt("Take saved — listen, re-record or continue.", "Take gespeichert — anhören, neu aufnehmen oder weiter.")
+    : takes[l.idx] ? tt("Original voice stays in — record or continue.", "Die Original-Stimme bleibt drin — aufnehmen oder weiter.") : t("booth.status"));
 }
 
 // Szenen-Ausschnitt zum Reinhören
@@ -9925,7 +11163,7 @@ function renderLine() {
 const voiceTrackCache = new Map();     // url -> AudioBuffer
 const voiceTrackLoading = new Map();   // url -> laufender Ladevorgang
 async function getVoiceTrack() {
-  const url = scene && scene.voiceTrack && assetUrl(scene.voiceTrack);
+  const url = scene && scene.voiceTrack && withSceneVersion(assetUrl(scene.voiceTrack), scene);
   if (!url) return null;
   if (voiceTrackCache.has(url)) return voiceTrackCache.get(url);
   if (voiceTrackLoading.has(url)) return voiceTrackLoading.get(url);
@@ -10013,7 +11251,8 @@ let origSrc = null, origReqId = 0;
 $("btn-line-orig").onclick = async () => {
   const l = myLines[curLine];
   if (!lineHasOrig(l)) return;
-  if (origSrc) { try { origSrc.stop(); } catch {} origSrc = null; $("btn-line-orig").textContent = t("booth.orig"); $("booth-video").pause(); return; }
+  if (origSrc) { stopOrig(); $("booth-video").pause(); return; }
+  stopBoothPlayback(); stopScenePreview();
   boothFocusVideo();
   const ctx = getCtx();
   const myReqId = ++origReqId;   // eigener Zähler-Wert -- wenn sich die Line inzwischen geändert hat, brechen wir unten ab
@@ -10054,25 +11293,39 @@ let sceneStopHandler = null;
 $("btn-line-scene").onclick = () => {
   const l = myLines[curLine];
   const v = $("booth-video");
-  if (sceneStopHandler) { v.removeEventListener("timeupdate", sceneStopHandler); sceneStopHandler = null; }
-  if (!v.paused) { v.pause(); $("btn-line-scene").textContent = t("booth.scene"); return; }   // 2. Klick = Stopp
+  if (sceneStopHandler) { stopScenePreview(); return; }   // 2. Klick = Stopp
+  stopBoothPlayback(); stopOrig(); v.pause();
   boothFocusVideo();
   v.currentTime = Math.max(0, l.t - 0.5);
-  v.volume = boothVol; v.playbackRate = practiceSpeed;
-  playMedia(v).catch(() => { $("btn-line-scene").textContent = t("booth.scene"); });
+  setVolume(v, boothVol); v.playbackRate = practiceSpeed;
+  playMedia(v).catch(stopScenePreview);
   $("btn-line-scene").textContent = tt("⏹ Stop", "⏹ Stopp");
   sceneStopHandler = () => {
-    if (v.currentTime >= l.end + 0.3) {
-      v.pause();
-      v.removeEventListener("timeupdate", sceneStopHandler); sceneStopHandler = null;
-      $("btn-line-scene").textContent = t("booth.scene");
-    }
+    // Die letzte Zeile endet oft erst mit dem Video — dann kommt der Zeitpunkt nie, der Knopf blieb auf „Stopp“
+    if (v.ended || v.currentTime >= Math.min(l.end + 0.3, (v.duration || Infinity) - 0.05)) stopScenePreview();
   };
   v.addEventListener("timeupdate", sceneStopHandler);
 };
 
-let recBusy = false;
+let recBusy = false, recStopT = -1e9;   // recStopT: wann zuletzt gestoppt wurde
 let recCueSrc = null, recCueGain = null;   // Original-Cue nur im Ohr, nie im MediaRecorder
+function stopOrig() {
+  origReqId++;   // auch eine noch wartende „Original anhören“-Anfrage wird ungültig
+  if (origSrc) { try { origSrc.stop(); } catch {} origSrc = null; }
+  const ob = $("btn-line-orig"); if (ob) ob.textContent = t("booth.orig");
+}
+function stopScenePreview() {
+  if (!sceneStopHandler) return;
+  const v = $("booth-video");
+  v.removeEventListener("timeupdate", sceneStopHandler); sceneStopHandler = null;
+  v.pause();
+  $("btn-line-scene").textContent = t("booth.scene");
+}
+/** Alles still, was in der Kabine gerade klingt — sonst lief es im Warteraum, über der Premiere oder in der Lobby weiter. */
+function stopBoothSound() {
+  stopBoothPlayback(); stopOrig(); stopScenePreview(); stopRecCue();
+  try { $("booth-video").pause(); } catch {}
+}
 function stopRecCue() {
   if (recCueSrc) { try { recCueSrc.stop(); } catch {} recCueSrc = null; }
   recCueGain = null;
@@ -10090,15 +11343,17 @@ async function startRecCue(l) {
   stopRecCue();
   if (!cueWhileRecOn() || !lineHasOrig(l)) return;
   try {
-    const ctx = getCtx();
+    const ctx = getCtx(), run = recRun;
     const buffer = await getLineOrigBuffer(l);
-    if (!buffer || !recording) return;   // Aufnahme schon wieder vorbei
+    if (!buffer || !recording || run !== recRun) return;   // diese Aufnahme ist schon vorbei
+    const spaet = Math.max(0, (performance.now() - recStartT) / 1000);   // Original kam erst während der Aufnahme an
+    if (spaet >= buffer.duration) return;
     const src = ctx.createBufferSource();
     src.buffer = buffer;
     const g = ctx.createGain();
     g.gain.value = cueVolNow();
     src.connect(g); g.connect(ctx.destination);   // nur Lautsprecher/Kopfhörer — nicht ins Mic-Rec
-    src.start();
+    src.start(0, spaet);
     recCueSrc = src;
     recCueGain = g;
     src.onended = () => { if (recCueSrc === src) { recCueSrc = null; recCueGain = null; } };
@@ -10113,7 +11368,6 @@ function setAbortBtn(show) {
 function abortLineRec() {
   // Countdown / Vorbereitung: sauber abbrechen, nichts speichern
   if (recBusy && !recording) {
-    recPrepCancel = true;
     forceRecReset();
     status("booth-status", tt("Recording cancelled.", "Aufnahme abgebrochen."));
     SFX.click();
@@ -10143,50 +11397,53 @@ function boothFocusVideo() {
 }
 $("btn-line-rec").onclick = async () => {
   if (lineRec && lineRec.state === "recording") { stopLineRec(); return; }
+  if (performance.now() - recStopT < 500) return;   // Doppeltipp auf „Stopp“ (oder kurz nach dem automatischen Ende)
+  if (boothVideoRetry) { status("booth-status", tt("⏳ Loading video — one moment …", "⏳ Video lädt — einen Moment …")); boothVideoRetry(); return; }
   if (recBusy) {
     // Notaus: Falls ein früherer Start hängen geblieben ist, nach 6s Reset erlauben
     if (performance.now() - (recBusy.t || 0) > 6000) forceRecReset();
     return;
   }
   recBusy = { t: performance.now() };
-  stopBoothPlayback();   // sonst nimmt das Mikro die eigene Vorschau mit auf
+  stopBoothSound();   // sonst nimmt das Mikro die eigene Vorschau mit auf — und das Bild vom „Original“ lief samt Ton durch den Countdown
   boothFocusVideo();
-  recPrepCancel = false;
+  const run = ++recRun, cancelled = () => run !== recRun;
+  const checkCancel = () => { if (cancelled()) throw recCancelError(); };
   recAbortOuttake = false;
-  stopRecCue();
-  // Original-Anhören stoppen, sonst doppelt mit Cue
-  if (origSrc) { try { origSrc.stop(); } catch {} origSrc = null; const ob = $("btn-line-orig"); if (ob) ob.textContent = t("booth.orig"); }
   ["btn-line-scene","btn-line-play","btn-line-next","btn-line-skip","btn-line-orig","btn-line-prev"].forEach(id => { const el = $(id); if (el) el.disabled = true; });
   setAbortBtn(true);
   status("booth-status", tt("🎯 Getting ready to record …", "🎯 Bereite Aufnahme vor …"));
   try {
-    if (!(await ensureMic())) throw new Error("Microphone unavailable");
+    const micOk = await ensureMic();
+    checkCancel();
+    if (!micOk) throw Object.assign(new Error("Microphone unavailable"), { name: "MicError" });
     if ($("rec-timer").checked) {
       if ($("rec-wipe") && $("rec-wipe").checked) await wipeCountdown();
       else await recCountdown();
     }
-    if (recPrepCancel) throw Object.assign(new Error("cancel"), { name: "RecCancel" });
+    checkCancel();
     const l = myLines[curLine];
     // Adaptiver Puffer: nicht in die nächste Line reinlaufen
     recMax = recWindowFor(l);
     const v = $("booth-video");
-    v.pause(); v.volume = boothVol; v.playbackRate = 1;
-    await StudioReliability.seekMedia(v, l.t, { cancelled: () => recPrepCancel });
+    v.pause(); setVolume(v, boothVol); v.playbackRate = 1;
+    await StudioReliability.seekMedia(v, l.t, { cancelled });
+    checkCancel();
 
     lineRec = takeRecorder();
     const takeSignal = sceneAudioController.signal;
-    lineRec.onstop = buf => onLineRecorded(buf, l, takeSignal);
+    lineRec.onstop = buf => onLineRecorded(buf, l, takeSignal, run);
     await playMedia(v);
     // KEIN Event-Warten mehr (Race!): pollen, bis das Video wirklich läuft
     await new Promise((res, rej) => {
       const t0 = performance.now();
       const iv = setInterval(() => {
-        if (recPrepCancel) { clearInterval(iv); rej(Object.assign(new Error("cancel"), { name: "RecCancel" })); return; }
+        if (cancelled()) { clearInterval(iv); rej(recCancelError()); return; }
         if (v.currentTime > l.t + 0.03) { clearInterval(iv); res(); }
         else if (performance.now() - t0 > 2500) { clearInterval(iv); rej(new Error("Video did not start")); }
       }, 16);
     });
-    if (recPrepCancel) throw Object.assign(new Error("cancel"), { name: "RecCancel" });
+    checkCancel();
     lineRec.start();
     recBusy = false;
     recording = true;
@@ -10207,21 +11464,18 @@ $("btn-line-rec").onclick = async () => {
     const cueHint = cueWhileRecOn() && lineHasOrig(l) ? tt(" · original in your ear", " · Original im Ohr") : "";
     status("booth-status", tt("🔴 Recording … Stop = keep take · Cancel = outtake", "🔴 Aufnahme läuft … Stopp = Take behalten · Abbrechen = Outtake") + cueHint);
   } catch (e) {
-    if (e && e.name === "RecCancel") {
-      forceRecReset();
-      status("booth-status", tt("Recording cancelled.", "Aufnahme abgebrochen."));
-      return;
-    }
+    // Abgebrochen: aufgeräumt ist schon — und womöglich läuft bereits der nächste Start
+    if (cancelled()) return;
     console.error("Rec-Start fehlgeschlagen:", e);
     forceRecReset();
-    status("booth-status", tt("⚠ Record start stuck — press again!", "⚠ Aufnahme-Start hakte — nochmal drücken!"), true);
-  } finally {
-    recPrepCancel = false;
+    status("booth-status", e?.name === "MicError" ? micFehler : tt("⚠ Record start stuck — press again!", "⚠ Aufnahme-Start hakte — nochmal drücken!"), true);
   }
 };
+function recCancelError() { return Object.assign(new Error("cancel"), { name: "RecCancel" }); }
 
 // Alles zurücksetzen, falls ein Start hängen bleibt
 function forceRecReset() {
+  cancelRecPrep();
   recBusy = false;
   recording = false;
   recAbortOuttake = false;
@@ -10229,13 +11483,14 @@ function forceRecReset() {
   stopRecCue();
   try { $("booth-video").pause(); } catch {}
   if (lineRec && lineRec.state === "recording") {
+    lineRec.onstop = () => parkMic();   // halber Clip nach einem Fehler — nicht als Take speichern
     try { lineRec.stop(); } catch {}
   }
   setAbortBtn(false);
   $("btn-line-rec").textContent = t("booth.rec");
   $("btn-line-rec").classList.remove("recording");
   $("btn-line-rec").disabled = false;
-  ["btn-line-scene","btn-line-orig"].forEach(id => { const el = $(id); if (el) el.disabled = false; });
+  ["btn-line-scene","btn-line-orig","btn-line-skip"].forEach(id => { const el = $(id); if (el) el.disabled = false; });
   renderLine();
 }
 
@@ -10248,15 +11503,11 @@ function recCountdown() {
     b.textContent = "⏱ " + n + " …";
     setAbortBtn(true);
     SFX.beep();
+    const ende = () => { clearInterval(iv); recCountStop = null; b.disabled = false; };
+    recCountStop = () => { ende(); rej(recCancelError()); };
     const iv = setInterval(() => {
-      if (recPrepCancel) {
-        clearInterval(iv);
-        b.disabled = false;
-        rej(Object.assign(new Error("cancel"), { name: "RecCancel" }));
-        return;
-      }
       n--;
-      if (n === 0) { clearInterval(iv); b.disabled = false; SFX.go(); res(); }
+      if (n === 0) { ende(); SFX.go(); res(); }
       else { b.textContent = "⏱ " + n + " …"; SFX.beep(); }
     }, 800);
   });
@@ -10276,24 +11527,20 @@ function wipeCountdown() {
     if (num) num.textContent = n;
     setAbortBtn(true);
     SFX.beep();
+    let flash = null;
+    const ende = () => {
+      clearInterval(iv); clearTimeout(flash); recCountStop = null;
+      el.classList.remove("show", "run", "flash");
+      if (num) num.textContent = "3";
+    };
+    recCountStop = () => { ende(); rej(recCancelError()); };
     const iv = setInterval(() => {
-      if (recPrepCancel) {
-        clearInterval(iv);
-        el.classList.remove("show", "run", "flash");
-        if (num) num.textContent = "3";
-        rej(Object.assign(new Error("cancel"), { name: "RecCancel" }));
-        return;
-      }
       n--;
       if (n <= 0) {
         clearInterval(iv);
         el.classList.add("flash");
         SFX.go();
-        setTimeout(() => {
-          el.classList.remove("show", "run", "flash");
-          if (num) num.textContent = "3";
-          res();
-        }, 100);
+        flash = setTimeout(() => { ende(); res(); }, 100);
       } else {
         if (num) num.textContent = n;
         SFX.beep();
@@ -10336,6 +11583,7 @@ function curtainsClose() {
 }
 
 function stopLineRec() {
+  recStopT = recAbortOuttake ? -1e9 : performance.now();   // nach „Abbrechen“ darf es sofort weitergehen
   recBusy = { t: performance.now() };   // bis der Take geprüft ist — onLineRecorded gibt wieder frei
   recording = false;
   clearInterval(recTimer);
@@ -10350,13 +11598,16 @@ function stopLineRec() {
   SFX.stop();
 }
 
-async function onLineRecorded(buf, l, signal) {
+async function onLineRecorded(buf, l, signal, run) {
   const wasAbort = recAbortOuttake;
-  recAbortOuttake = false;
-  recBusy = false;
-  parkMic();
-  setAbortBtn(false);
-  ["btn-line-scene","btn-line-skip","btn-line-orig"].forEach(id => { const el = $(id); if (el) el.disabled = false; });
+  if (run === recRun || !(recBusy || recording)) {   // kommt der Take sehr spät, läuft womöglich schon die nächste Aufnahme
+    recAbortOuttake = false;
+    recBusy = false;
+    parkMic();
+    setAbortBtn(false);
+    ["btn-line-scene","btn-line-skip","btn-line-orig"].forEach(id => { const el = $(id); if (el) el.disabled = false; });
+    if ($("btn-line-prev")) $("btn-line-prev").disabled = curLine <= 0;
+  }
   if (signal.aborted) return;
   // Abbrechen mitten in der Line → Blooper behalten, bisherigen Take nicht anfassen
   if (wasAbort) {
@@ -10384,7 +11635,7 @@ async function onLineRecorded(buf, l, signal) {
 
   const prev = takes[l.idx];
   // Alten Take als Outtake behalten (Blooper-Reel nach der Premiere)
-  if (prev && prev !== "SKIP" && outtakeBufOk(prev)) {
+  if (prev && prev !== "SKIP" && outtakeBufOk(prev) && outtakeBufOk(buf)) {   // neue Aufnahme leer → der alte Take bleibt ja
     try {
       pushLocalOuttake({
         lineIdx: l.idx,
@@ -10419,7 +11670,7 @@ async function onLineRecorded(buf, l, signal) {
  * Sekunden es schon weiter ist — der Ton steigt dann genau dort ein, statt hinterherzuhinken.
  */
 async function rollBoothVideo(v, l, volume, rate, alive) {
-  v.pause(); v.volume = volume; v.playbackRate = rate;
+  v.pause(); setVolume(v, volume); v.playbackRate = rate;
   try {
     await StudioReliability.seekMedia(v, l.t, { timeoutMs: 1500, cancelled: () => !alive() });
     await v.play();
@@ -10444,8 +11695,7 @@ function stopBoothPlayback() {
 $("btn-line-play").onclick = async () => {
   const l = myLines[curLine];
   if (!l || !takes[l.idx] || takes[l.idx] === "SKIP") return;
-  if (previewSrc) { try { previewSrc.stop(); } catch {} previewSrc = null; }
-  stopFxPreview();
+  stopBoothPlayback(); stopOrig(); stopScenePreview();
   const token = ++previewToken;   // schnelles Mehrfachklicken spielte den Take mehrmals übereinander
   try {
     const ctx = getCtx();
@@ -10460,11 +11710,12 @@ $("btn-line-play").onclick = async () => {
     if (token !== previewToken || recording || recBusy || myLines[curLine] !== l) return;
     const src = ctx.createBufferSource();
     src.buffer = buf;
-    src.playbackRate.value = effectPitch(effRole.effect);
-    connectChain(src, ctx, effRole, ctx.destination);
+    src.playbackRate.value = effectPitch(effRole.effect, effRole.fxAmount);
     // Der Take begann erst, als das Video schon minimal lief (siehe Aufnahme-Start)
-    const wait = l.t + lineShift(l) + 0.04 - from - ahead;
-    src.start(ctx.currentTime + Math.max(0, wait), Math.max(0, -wait) * src.playbackRate.value);
+    const wait = l.t + lineShift(l) + 0.04 - from - ahead, when = ctx.currentTime + Math.max(0, wait);
+    const spaet = Math.max(0, -wait), rest = Math.max(0.05, buf.duration / src.playbackRate.value - spaet);
+    connectChain(src, ctx, effRole, ctx.destination, lineEnvelope(ctx, src, when, rest), undefined, when);   // kurze Blende wie in der Premiere: mitten im Wort gestoppte Takes knackten hier
+    src.start(when, spaet * src.playbackRate.value);
     previewSrc = src;
     src.onended = () => { if (previewSrc === src) previewSrc = null; v.pause(); };
   } catch (e) {
@@ -10484,6 +11735,11 @@ function bufferPeak(buf) {
   return p;
 }
 
+const _takePeaks = new WeakMap();   // Take -> Promise<Spitzenpegel>: der Regler fragt bei jeder Bewegung nach
+function takePeak(t) {
+  if (!_takePeaks.has(t)) _takePeaks.set(t, toArrayBuffer(t).then(ab => getCtx().decodeAudioData(ab.slice(0))).then(bufferPeak));
+  return _takePeaks.get(t);
+}
 function syncLineGainUI(l) {
   const sl = $("my-line-gain"), val = $("my-line-gain-val"), warn = $("my-line-gain-warn");
   if (!sl || !l) return;
@@ -10497,10 +11753,9 @@ function syncLineGainUI(l) {
     if (!t || t === "SKIP") { warn.style.display = "none"; }
     else {
       // Async Peak-Check, damit die UI nicht hakt und ArrayBuffer nicht falsch gelesen wird
-      const gainNow = parseFloat(sl.value);
-      toArrayBuffer(t).then(ab => getCtx().decodeAudioData(ab.slice(0))).then(buf => {
-        if (myLines[curLine] !== l) return; // Line inzwischen gewechselt
-        warn.style.display = (bufferPeak(buf) * gainNow > 0.99) ? "" : "none";
+      takePeak(t).then(p => {
+        if (myLines[curLine] !== l || takes[l.idx] !== t) return; // Line inzwischen gewechselt
+        warn.style.display = (p * (myLineGains[l.idx] ?? 1) > 0.99) ? "" : "none";
       }).catch(() => { warn.style.display = "none"; });
     }
   }
@@ -10530,7 +11785,7 @@ function syncBoothTools(l) {
   const amt = myEffectAmounts[l.idx], eff = myEffectiveRole(l).effect || "none";
   set("tool-fx-val", fxName(eff) + (amt !== undefined && eff !== "none" ? " " + Math.round(amt * 100) + "%" : ""), myEffectOverrides[l.idx]);
   document.querySelector('#booth-tools [data-tool="shift"]').disabled = !take;
-  set("tool-shift-val", !take ? tt("needs a take", "erst mit Take") : Math.abs(s) < 0.005 ? "±0 s" : (s > 0 ? "+" : "−") + Math.abs(s).toFixed(2).replace(".", tt(".", ",")) + " s", take && Math.abs(s) >= 0.005);
+  set("tool-shift-val", !take ? tt("no take yet", "ohne Take") : Math.abs(s) < 0.005 ? "±0 s" : (s > 0 ? "+" : "−") + Math.abs(s).toFixed(2).replace(".", tt(".", ",")) + " s", take && Math.abs(s) >= 0.005);
   set("tool-voice-val", Math.round((gain ?? 1) * 100) + "%" + (pan ? " · " + panLabel(pan) : ""), gain !== undefined || pan);
   if (boothTool === "shift" && !take) openBoothTool(null);
 }
@@ -10581,8 +11836,7 @@ function syncLinePanUI(l) {
       else myLinePans[l.idx] = preset.pan;
       syncLinePanUI(l);
       syncBoothTools(l);
-      fxPreviewCacheKey = null;
-      if (fxPreviewSrc) { clearTimeout(fxRestartT); fxRestartT = setTimeout(startFxPreview, 220); }
+      if (fxPreviewSrc || fxPreviewBusy) { clearTimeout(fxRestartT); fxRestartT = setTimeout(startFxPreview, 220); }
       SFX.click();
     };
   });
@@ -10604,7 +11858,7 @@ function syncFxAmountUI(l) {
 // ── Effekt-Auswahl: antippen = nehmen und sofort hören ──
 const FX_RECENT_MAX = 6;
 function loadFxList(key) {
-  try { const v = JSON.parse(localStorage.getItem(key)); return Array.isArray(v) ? v.filter(k => k !== "none" && Object.hasOwn(EFFECTS, k)) : []; } catch { return []; }
+  try { const v = JSON.parse(localStorage.getItem(key)); return Array.isArray(v) ? v.filter(k => k !== "none" && hasOwn(EFFECTS, k)) : []; } catch { return []; }
 }
 function saveFxList(key, list) { try { localStorage.setItem(key, JSON.stringify(list)); } catch {} }
 let fxFavs = loadFxList("ss_fx_fav"), fxRecent = loadFxList("ss_fx_recent"), fxGroup = 0;
@@ -10624,7 +11878,7 @@ function renderFxPicker(l) {
   syncFxPicker(l);
 }
 function renderFxQuick(l) {
-  const base = roleOf(roleOfLine(l) ?? myRole()) || { effect: "none" };
+  const base = roleOf(myRoleOfLine(l) ?? myRole()) || { effect: "none" };
   const std = stripRoleFx ? "none" : effectiveRole(base, l).effect;
   // Der Standard steht immer vorn: ein Tipp, und der eigene Effekt ist wieder weg
   $("fx-quick").innerHTML = `<button type="button" class="ghost fx-chip" data-fx="">🎭 ${esc(tt("Default", "Standard"))}<small>${esc(fxName(std))}</small></button>`
@@ -10661,7 +11915,7 @@ $("tool-fx").addEventListener("click", e => {
     syncFxPicker(l);
   } else if (b.dataset.fx !== undefined) {
     const v = b.dataset.fx;
-    if (v === (myEffectOverrides[l.idx] || "") && fxPreviewSrc) { stopFxPreview(); return; }   // nochmal antippen = Stopp
+    if (v === (myEffectOverrides[l.idx] || "") && (fxPreviewSrc || fxPreviewBusy)) { stopFxPreview(); return; }   // nochmal antippen = Stopp
     if (v) myEffectOverrides[l.idx] = v; else delete myEffectOverrides[l.idx];
     syncFxPicker(l);
     playFxPreview(true);
@@ -10682,7 +11936,7 @@ $("my-effect-amount") && ($("my-effect-amount").oninput = e => {
   if (val) val.textContent = Math.round(v * 100) + "%";
   syncBoothTools(l);
   // laeuft gerade eine Vorschau? Dann mit der neuen Staerke direkt neu abspielen
-  if (fxPreviewSrc) { clearTimeout(fxRestartT); fxRestartT = setTimeout(startFxPreview, 220); }
+  if (fxPreviewSrc || fxPreviewBusy) { clearTimeout(fxRestartT); fxRestartT = setTimeout(startFxPreview, 220); }
 });
 let fxRestartT = null;
 
@@ -10693,7 +11947,7 @@ $("my-line-gain") && ($("my-line-gain").oninput = e => {
   if (Math.abs(v - 1) < 0.001) delete myLineGains[l.idx]; else myLineGains[l.idx] = v;
   syncLineGainUI(l);
   syncBoothTools(l);
-  if (fxPreviewSrc) { clearTimeout(fxRestartT); fxRestartT = setTimeout(startFxPreview, 220); }
+  if (fxPreviewSrc || fxPreviewBusy) { clearTimeout(fxRestartT); fxRestartT = setTimeout(startFxPreview, 220); }
 });
 
 // 🔊 Vorhoeren: spielt den eigenen Take (oder ersatzweise das Original) durch den aktuell
@@ -10708,9 +11962,8 @@ function setFxPlaying(on, loading) {
 async function playFxPreview(auto) {
   const l = myLines[curLine];
   if (!l || recording || recBusy) return;
-  stopBoothPlayback();
-  if (origSrc) { try { origSrc.stop(); } catch {} }
-  const token = ++fxPreviewToken;
+  stopBoothSound();   // auch „Szene“ und ein Original, das noch lädt — sonst zwei Stimmen gleichzeitig
+  const token = ++fxPreviewToken; fxPreviewBusy = true;
   try {
     const ctx = getCtx();
     const take = hasTake(l) ? takes[l.idx] : null;
@@ -10722,7 +11975,7 @@ async function playFxPreview(auto) {
       else if (!scene.blind && lineHasOrig(l)) { try { raw = await getLineOrigBuffer(l); } catch {} }   // Blind-Modus: Original nicht verraten
       if (token !== fxPreviewToken || myLines[curLine] !== l || recording || recBusy) return;
       if (!raw) {
-        setFxPlaying(false);
+        setFxPlaying(false); fxPreviewBusy = false;
         status("booth-status", auto ? tt("Effect set — record a take to hear it.", "Effekt gewählt — nimm auf, dann hörst du ihn.")
           : tt("Record first to preview.", "Zum Vorhören erst aufnehmen."), !auto);
         return;
@@ -10732,32 +11985,34 @@ async function playFxPreview(auto) {
     await startFxPreview();
   } catch (e) {
     console.error("Vorhören fehlgeschlagen:", e);
-    setFxPlaying(false);
+    if (token === fxPreviewToken) { setFxPlaying(false); fxPreviewBusy = false; }
     status("booth-status", tt("Preview didn’t work — try again.", "Vorhören hat nicht geklappt — nochmal versuchen."), true);
   }
 }
 
 function stopFxPreview() {
-  fxPreviewToken++;
+  fxPreviewToken++; fxPreviewBusy = false; clearTimeout(fxRestartT);
   if (fxPreviewSrc) { try { fxPreviewSrc.stop(); } catch {} fxPreviewSrc = null; }
   setFxPlaying(false);
 }
 
-let fxPreviewToken = 0;
+let fxPreviewToken = 0, fxPreviewBusy = false;   // busy = wird gerade berechnet, der Ton kommt gleich
 async function startFxPreview() {
   const l = myLines[curLine];
   if (!l || !fxPreviewRaw) return;
   if (fxPreviewSrc) { try { fxPreviewSrc.stop(); } catch {} fxPreviewSrc = null; }
-  const token = ++fxPreviewToken;
+  const token = ++fxPreviewToken; fxPreviewBusy = true;
+  try {
   const ctx = getCtx();
   const role = myEffectiveRole(l);
   // Aufbereitung kann bei „Studio" rechenintensiv sein -> Ergebnis je Einstellung merken,
   // damit man am Stärke-Regler ziehen kann, ohne dass es jedes Mal neu rechnet und hakt.
-  const key = role.effect + "|" + (role.fxAmount === undefined ? 1 : role.fxAmount) + "|" + (role.gain ?? 1) + "|" + (role.pan ?? 0) + "|" + micSettings.gate + "|" + (fxPreviewIsTake ? "t" : "o") + "|" + stripRoleFx;
+  const key = takePrepKey(role) + (fxPreviewIsTake ? "|t" : "|o");
   let buf;
   if (fxPreviewCacheKey === key && fxPreviewCacheBuf) buf = fxPreviewCacheBuf;
   else {
-    buf = fxPreviewIsTake ? await processTake(ctx, fxPreviewRaw, micSettings.gate, role.effect, role.fxAmount) : fxPreviewRaw;
+    setFxPlaying(false, true);
+    buf = await processTake(ctx, fxPreviewRaw, fxPreviewIsTake ? micSettings.gate : 0, !fxPreviewIsTake && role.effect === "studio" ? "none" : role.effect, role.fxAmount);
     if (token !== fxPreviewToken || myLines[curLine] !== l) return;
     fxPreviewCacheKey = key; fxPreviewCacheBuf = buf;
   }
@@ -10765,20 +12020,26 @@ async function startFxPreview() {
   if (token !== fxPreviewToken || myLines[curLine] !== l) return;   // inzwischen neu gestartet / andere Line
   const src = ctx.createBufferSource();
   src.buffer = buf;
-  src.playbackRate.value = effectPitch(role.effect);
-  connectChain(src, ctx, role, ctx.destination);
-  src.start();
+  src.playbackRate.value = effectPitch(role.effect, role.fxAmount);
+  const when = ctx.currentTime + 0.01;
+  connectChain(src, ctx, role, ctx.destination, lineEnvelope(ctx, src, when, buf.duration / src.playbackRate.value), undefined, when);
+  src.start(when);
   fxPreviewSrc = src;
   setFxPlaying(true);
   src.onended = () => { if (fxPreviewSrc === src) { fxPreviewSrc = null; setFxPlaying(false); } };
+  } finally { if (token === fxPreviewToken) { fxPreviewBusy = false; setFxPlaying(!!fxPreviewSrc); } }
 }
-$("btn-fx-preview").onclick = () => { if (fxPreviewSrc) stopFxPreview(); else playFxPreview(false); };
+$("btn-fx-preview").onclick = () => { if (fxPreviewSrc || fxPreviewBusy) stopFxPreview(); else playFxPreview(false); };
 $("btn-line-prev").onclick = () => {
   if (recording || recBusy) return;
   if (redoMode !== null || curLine <= 0) return;
   curLine--; renderLine(); SFX.click();
 };
+// Der Knopf bleibt unter dem Finger liegen: Ein nervöser Doppel-Tipp übersprang sonst gleich zwei Zeilen
+let letzterZeilenTipp = 0;
+const doppelTipp = () => { const jetzt = performance.now(), zuSchnell = jetzt - letzterZeilenTipp < 350; if (!zuSchnell) letzterZeilenTipp = jetzt; return zuSchnell || !myLines[curLine]; };
 $("btn-line-next").onclick = () => {
+  if (doppelTipp()) return;
   noteFxUsed(myLines[curLine]);
   if (redoMode !== null) { finishRedo(); return; }
   SFX.ok();
@@ -10787,6 +12048,7 @@ $("btn-line-next").onclick = () => {
   renderLine();
 };
 $("btn-line-skip").onclick = () => {
+  if (doppelTipp()) return;
   const l = myLines[curLine];
   takes[l.idx] = "SKIP";              // Marker: diese Line behält das Original-Audio
   SFX.ok();
@@ -10806,7 +12068,7 @@ function sendProgress(force) {
 
 function serializeOuttakes(onlyMine) {
   let list = dedupeOuttakes(outtakes).filter(o => outtakeBufOk(o && o.buf));
-  if (onlyMine) list = list.filter(o => (o.name || myName) === myName);
+  if (onlyMine) list = list.filter(o => myOuttakeIds.has(o.uid));
   return list.map(o => {
     let buf = o.buf;
     try {
@@ -10825,11 +12087,65 @@ function serializeOuttakes(onlyMine) {
   });
 }
 
+/** So heißt der Spieler im Raum — unter diesem Namen stehen seine Outtakes im Pool. */
+function outtakeOwner(id) { const p = players.find(p => p.id === id); return p ? stripHostTag(p.name) : ""; }
+/** Ein Clip aus dem Pool mit Kopie der Audiodaten — das Senden darf die eigenen nicht leeren. */
+function outtakePoolItem(o) {
+  let buf = o.buf;
+  try {
+    if (buf instanceof ArrayBuffer) buf = buf.slice(0);
+    else if (ArrayBuffer.isView(buf)) buf = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+  } catch {}
+  return { lineIdx: o.lineIdx, text: o.text, t: o.t, end: o.end, name: o.name, uid: o.uid, buf };
+}
+// Clip für Clip und nur, wenn die Leitung frei ist: am Stück (bis zu 2–3 MB je Gast) stand sonst alles
+// Weitere — auch der Premieren-Start — dahinter in der Schlange.
+let outtakesSendGen = 0, poolSent = "";   // poolSent: Kennungen des Topfs, der zuletzt an alle ging
+const poolIds = () => outtakes.map(o => o.uid).sort().join();
+/** Auch für alle, die (wieder) dazukommen, während die Premiere schon da ist. */
+function sendOuttakesPoolTo(conn, known) {
+  if (!finalTracksData || !outtakes.length || known === outtakes.length) return;
+  const gen = outtakesSendGen, list = outtakes.slice(), id = newShowId();
+  let i = 0;
+  const weiter = () => {
+    while (i < list.length && gen === outtakesSendGen && finalTracksData && conn.open) {   // eine nachgebesserte Line (neue showId) darf den Topf nicht abschneiden
+      if (conn.bufferSize > 0 || (conn.dataChannel?.bufferedAmount || 0) > 65536) { setTimeout(weiter, 40); return; }
+      try { conn.send({ t: "outtakesPool", id, i, n: list.length, items: [outtakePoolItem(list[i])] }); }
+      catch (e) { console.warn("Outtakes an einen Gast:", e); return; }
+      i++;
+    }
+  };
+  weiter();
+}
+function outtakesPoolToAll() {
+  outtakesSendGen++; poolSent = poolIds();
+  if (outtakes.length) conns.forEach(c => sendOuttakesPoolTo(c, -1));
+  else broadcast({ t: "outtakesPool", items: [] });
+}
+let poolIn = null;   // Gast: was vom Pool schon da ist
+function onOuttakesPool(msg) {
+  let items = Array.isArray(msg.items) ? msg.items : [];
+  if (msg.n > 1) {
+    if (msg.i === 0) poolIn = { id: msg.id, items: [] };
+    if (!poolIn || poolIn.id !== msg.id) return;
+    poolIn.items.push(...items);
+    if (msg.i < msg.n - 1) return;
+    items = poolIn.items; poolIn = null;
+  }
+  // Bessert hier gerade jemand nach, fehlen dem Pool dessen neueste Versprecher noch
+  const eigene = redoMode !== null ? outtakes.filter(o => myOuttakeIds.has(o.uid)) : [];
+  outtakes = dedupeOuttakes(items).map(o => ({ ...o, buf: outtakePoolItem(o).buf })).filter(o => outtakeBufOk(o.buf));
+  if (eigene.length) outtakes = dedupeOuttakes(outtakes.concat(eigene));
+  outtakesCutStale();
+  resolveOuttakesCachePending(null);
+  updateOuttakesBtn();
+  scheduleOuttakesPrecache();
+}
 /** Host: Outtakes eines Spielers im gemeinsamen Pool ersetzen und an alle schicken. */
 function ingestOuttakesFromPlayer(fromId, playerName, ots) {
   if (!Array.isArray(ots) || !ots.length) return;
-  const name = playerName || (players.find(p => p.id === fromId) || {}).name || myName || "?";
-  const keep = outtakes.filter(o => o && o.name !== name);
+  const name = outtakeOwner(fromId) || playerName || "?";
+  const keep = outtakes.filter(o => o && o.name !== name && !ots.some(n => n && n.uid && n.uid === o.uid));
   const incoming = ots.map(o => {
     let buf = o && o.buf;
     try {
@@ -10841,27 +12157,20 @@ function ingestOuttakesFromPlayer(fromId, playerName, ots) {
       text: o.text,
       t: o.t,
       end: o.end,
-      name: o.name || name,
+      name,
       uid: o.uid || outtakeUid(),
       buf
     };
   }).filter(o => outtakeBufOk(o.buf));
+  // Runde läuft noch: nur für den gemeinsamen Pool merken — ein Pool an alle überschriebe deren eigene Versprecher
+  if (isHost && !finalTracksData) { collectedOuttakes.set(fromId, incoming); return; }
   outtakes = fairTrimOuttakes(dedupeOuttakes(keep.concat(incoming)), OUTTAKE_POOL_MAX);
-  outtakesCache = null;
+  if (outtakes.length && poolIds() === poolSent) return;   // kein neuer Patzer (nur verschoben): Topf nicht nochmal an alle
+  outtakesCutStale();
   resolveOuttakesCachePending(null);
   updateOuttakesBtn();
   if (isHost) {
-    broadcast({
-      t: "outtakesPool",
-      items: outtakes.map(o => {
-        let buf = o.buf;
-        try {
-          if (buf instanceof ArrayBuffer) buf = buf.slice(0);
-          else if (ArrayBuffer.isView(buf)) buf = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
-        } catch {}
-        return { lineIdx: o.lineIdx, text: o.text, t: o.t, end: o.end, name: o.name, uid: o.uid, buf };
-      })
-    });
+    outtakesPoolToAll();
     scheduleOuttakesPrecache();
   }
 }
@@ -10899,6 +12208,7 @@ function attachPans(items, panByIdx) {
   }
   return items;
 }
+const nurItems = v => Array.isArray(v) ? v.filter(i => i && typeof i === "object" && i.buf) : [];
 function attachTrackMeta(items, msg) {
   return attachPans(attachBoosts(items, msg && msg.boostByIdx), msg && msg.panByIdx);
 }
@@ -10931,9 +12241,11 @@ function applyLocalLineMeta(tracks) {
 }
 /** Mix an alle schicken — Boost/Pan extra, weil sie neben Audio-Buffern oft verloren gehen. */
 function publishMix(data) {
-  finalTracksData = data;
+  clearShow();
+  finalTracksData = data; showId = newShowId();
+  players.forEach(p => { p.prem = false; p.premPct = 0; });   // „fertig“ galt nur für den alten Mix
   const maps = metaMapsFromTracks(data);
-  broadcast({ t: "mix", data, ...maps });
+  broadcast({ t: "mix", showId, data, ...maps });
   loadMix(data);
 }
 
@@ -10944,6 +12256,7 @@ function finishBooth() {
   sendProgress(true);   // letzten Fortschritt sofort pushen (kein Debounce-Rest)
   show("scr-wait");
   renderBoothPlayers();
+  renderRedoPanel("redo-panel-wait");   // sonst stehen im Duell/Team-Battle noch Zeilen der letzten Runde da
   const items = myLines.filter(l => takes[l.idx] && takes[l.idx] !== "SKIP")
     .map(l => ({ startAt: l.t + lineShift(l), idx: l.idx, buf: takes[l.idx], effect: submitEffectFor(l), fxAmount: myEffectAmounts[l.idx], boost: myLineGains[l.idx], pan: submitPanFor(l), gate: micSettings.gate }));
   const ots = serializeOuttakes(true);
@@ -10969,7 +12282,7 @@ function finishBooth() {
   const proRolle = new Map();
   for (const it of items) {
     const l = scene.lines[it.idx];
-    const rid = roleOfLine(l);
+    const rid = myRoleOfLine(l);
     if (rid == null) continue;
     if (!proRolle.has(rid)) proRolle.set(rid, []);
     proRolle.get(rid).push(it);
@@ -10990,12 +12303,13 @@ function finishBooth() {
 // 7) REALTIME-MODUS (Szenen ohne Line-Timings)
 // ═════════════════════════════════════════════════════════════
 function stopSceneRecordings() {
-  recPrepCancel = true;
+  cancelRecPrep();
   recBusy = false;
   recording = false;
   rtMicHold = false;
   clearInterval(recTimer);
   stopRecCue();
+  cancelCountdown();
   for (const recorder of [lineRec, rtRecorder]) {
     if (!recorder) continue;
     recorder.onstop = null;
@@ -11003,12 +12317,19 @@ function stopSceneRecordings() {
     try { if (recorder.state !== "inactive") recorder.stop(); } catch {}
   }
   const v = $("rec-video");
-  if (v) { v.onended = null; v.pause(); }
+  if (v) { v.onended = v.onpause = null; v.pause(); }
   $("onair").classList.remove("live");
+  // Knöpfe der Kabine zurück in den Ruhezustand — sonst steht in der nächsten Runde noch „⏹ Stopp“ da
+  setAbortBtn(false);
+  const rb = $("btn-line-rec");
+  if (rb) { rb.textContent = t("booth.rec"); rb.classList.remove("recording"); }
+  ["btn-line-scene", "btn-line-orig", "btn-line-skip"].forEach(id => { const el = $(id); if (el) el.disabled = false; });
 }
 let rtRecorder = null;
 
 async function startRealtime() {
+  schliesseFenster();
+  premiereLocked = false; pendingPremGo = false; redoMode = null;
   rememberPlayedScene();
   const signal = sceneAudioController.signal, selectedScene = scene;
   const stale = () => signal.aborted || selectedScene !== scene;
@@ -11017,20 +12338,22 @@ async function startRealtime() {
   if (rid == null) {                       // Zuschauer — wie im Line-Booth, sonst stürzt die Seite ab
     show("scr-wait");
     renderBoothPlayers();
-    const dn = $("duel-waiting-note"); if (dn) dn.style.display = "none";
     status("wait-status", tt("🍿 You’re watching — the premiere starts automatically when everyone’s done.", "🍿 Du bist Zuschauer — die Premiere startet automatisch, wenn alle fertig sind."));
     return;
   }
+  aufnahmeRollen = myRoles().join();
+  myLines = [];   // eigenes Video hat keine Zeilen — sonst zählte die Fortschrittsanzeige die der letzten Szene
   try {
   rtMicHold = true;
-  if (!(await ensureMic())) throw new Error("Microphone unavailable");
+  show("scr-record");                       // vor dem Mikro: sonst steht eine Fehlermeldung unsichtbar im falschen Bildschirm
+  status("rec-status", t("rec.status"));    // alte Fehlermeldung nach „Nochmal“ weg
+  if (!(await ensureMic())) throw Object.assign(new Error("Microphone unavailable"), { name: "MicError" });
   if (stale()) return;
   const role = roleOf(rid) || { name: "—" };
   $("rec-role").textContent = tt("🎭 You are: ", "🎭 Du bist: ") + role.name;
   const v = $("rec-video");
-  v.src = sceneVideoSrc();
+  setSceneFilm(v);
   attachPrompter(v, $("rec-prompter"), myRoles());
-  show("scr-record");
   await waitCanPlay(v);
   if (stale()) return;
   await countdown();
@@ -11043,15 +12366,33 @@ async function startRealtime() {
     $("onair").classList.remove("live");
     status("rec-status", tt("Recording done — collecting all tracks …", "Aufnahme fertig — sammle alle Spuren ein …"));
     if (stale()) return;
-    const items = buf ? [{ startAt: 0, buf }] : [];
-    if (isHost) collectTracks(myRole(), items);
-    else abgeben({ t: "tracks", role: myRole(), items });
+    if (buf) { achOnTake(); achOnRoundDone(); }
+    const items = buf ? [{ startAt: 0, buf, gate: micSettings.gate }] : [];
+    // Links/rechts-Regler der Rollen gilt nur beim eigenen Video (Katalog-Szenen klingen mittig)
+    if (items.length && !scene.videoUrl) items[0].pan = +role.pan || 0;
+    // Eine Aufnahme für alle eigenen Rollen. Die weiteren Rollen leer melden, sonst wartet die Premiere ewig auf sie
+    // In den Warteraum: nur dort gibt es „Premiere trotzdem starten“, falls jemand hängen bleibt
+    show("scr-wait");
+    renderBoothPlayers(); renderRedoPanel("redo-panel-wait");
+    status("wait-status", tt("Recording done — collecting all tracks …", "Aufnahme fertig — sammle alle Spuren ein …"));
+    myRoles().forEach((role, i) => {
+      if (isHost) collectTracks(role, i ? [] : items);
+      else abgeben({ t: "tracks", role, items: i ? [] : items });
+    });
   };
   v.currentTime = 0;
   await playMedia(v);
   if (stale()) return;
   rtRecorder.start();
   v.onended = () => { if (rtRecorder.state !== "inactive") rtRecorder.stop(); };
+  v.onpause = () => {   // App gewechselt, Handy gesperrt, Anruf, Kopfhörer abgezogen: Film steht, der Ton liefe versetzt weiter
+    if (v.ended || stale() || rtRecorder.state === "inactive") return;
+    v.onended = v.onpause = null;
+    rtRecorder.onstop = null; rtRecorder.stop();
+    rtMicHold = false;
+    $("onair").classList.remove("live");
+    loadFailure("rec-status", () => startRealtime(), tt("⏸ Recording was interrupted — the film stopped. Please start it again.", "⏸ Aufnahme unterbrochen — der Film ist stehen geblieben. Bitte neu starten."));
+  };
   } catch (error) {
     if (stale()) return;
     rtMicHold = false;
@@ -11061,7 +12402,7 @@ async function startRealtime() {
       rtRecorder.onstop = null;
       if (rtRecorder.state !== "inactive") rtRecorder.stop();
     }
-    loadFailure("rec-status", () => startRealtime());
+    loadFailure("rec-status", () => startRealtime(), error?.name === "MicError" ? micFehler : "");
   }
 }
 
@@ -11070,6 +12411,7 @@ function countdown(opts = {}) {
   if (opts.wipe !== false && preferWipe() && document.querySelector("#scr-booth.active")) {
     return wipeCountdown();
   }
+  cancelCountdown();
   return new Promise(res => {
     const el = $("countdown"), num = el.querySelector("div");
     el.classList.add("show");
@@ -11077,17 +12419,23 @@ function countdown(opts = {}) {
     num.textContent = n; SFX.beep();
     const iv = setInterval(() => {
       n--;
-      if (n === 0) { clearInterval(iv); el.classList.remove("show"); SFX.go(); res(); }
+      if (n === 0) { SFX.go(); countdownEnd(); }
       else { num.textContent = n; SFX.beep(); }
     }, 900);
+    countdownEnd = () => { clearInterval(iv); countdownEnd = null; el.classList.remove("show"); res(); };
   });
 }
+// Zurück in die Lobby oder Raum verlassen, während „3 … 2 … 1“ läuft: früher zählte es dort weiter.
+// Wer auf den Countdown wartet, prüft danach selbst, ob es noch losgehen soll.
+let countdownEnd = null;
+function cancelCountdown() { if (countdownEnd) countdownEnd(); }
 
 
 // ═════════════════════════════════════════════════════════════
 // WARTE-ARENA: TicTacToe (Host verwaltet, alle im Warte-Screen)
 // ═════════════════════════════════════════════════════════════
-let ttt = { p: [], board: Array(9).fill(null), turn: 0, winner: null };
+const newTTT = (p = []) => ({ p, board: Array(9).fill(null), turn: 0, winner: null });
+let ttt = newTTT();
 const TTT_WINS = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
 
 function tttAction(a) { if (isHost) tttHandle(a, myId); else sendHost({ t: "ttt", a }); }
@@ -11096,13 +12444,43 @@ function tttHandle(a, pid) {
   if (a.k === "move" && ttt.winner == null && Number.isInteger(a.i) && a.i >= 0 && a.i < 9 &&
       ttt.p.length === 2 && ttt.p[ttt.turn] === pid && ttt.board[a.i] == null) {
     ttt.board[a.i] = ttt.turn === 0 ? "X" : "O";
-    for (const w of TTT_WINS) if (w.every(i => ttt.board[i] === ttt.board[w[0]] && ttt.board[i])) { ttt.winner = ttt.turn; addWin(ttt.p[ttt.turn]); }
+    for (const w of TTT_WINS) if (w.every(i => ttt.board[i] === ttt.board[w[0]] && ttt.board[i])) { ttt.winner = ttt.turn; addWin(ttt.p[ttt.turn]); break; }   // zwei Reihen auf einmal = trotzdem nur ein Sieg
     if (ttt.winner == null && ttt.board.every(c => c)) ttt.winner = -1;   // Unentschieden
     if (ttt.winner == null) ttt.turn = 1 - ttt.turn;
   }
-  if (a.k === "reset") { ttt = { p: ttt.winner != null ? [...ttt.p].reverse() : [], board: Array(9).fill(null), turn: 0, winner: null }; if (a.hard) ttt.p = []; }
+  if (a.k === "reset") ttt = newTTT(ttt.winner != null && !a.hard ? [...ttt.p].reverse() : []);
   broadcast({ t: "tttState", ttt });
   renderTTT();
+}
+/** Host: Stand aller Warte-Spiele an alle (z. B. wenn jemand mit neuer Adresse wiederkommt). */
+function broadcastArenaState() {
+  if (Object.keys(mgWins).length) broadcast({ t: "wins", wins: mgWins });
+  broadcast({ t: "tttState", ttt });
+  broadcast({ t: "rpsState", rps });
+  broadcast({ t: "diceState", dice });
+  renderWins(); renderTTT(); renderRPS(); renderDice();
+}
+/** Host: Wer den Raum verlässt, gibt seine Plätze in den Warte-Spielen frei — sonst blockierte er sie für immer. */
+function arenaForget(pid) {
+  const rest = list => list.filter(id => id !== pid);
+  if (![ttt, rps, dice].some(g => g.p.includes(pid))) return;
+  if (ttt.p.includes(pid)) ttt = newTTT(rest(ttt.p));
+  if (rps.p.includes(pid)) rps = newRPS(rest(rps.p));
+  if (dice.p.includes(pid)) dice = newDice(rest(dice.p));
+  broadcastArenaState();
+}
+/** Neue Runde: Plätze frei, sonst sind sie von Leuten besetzt, die gerade einsprechen. */
+function arenaFreeSeats() {
+  if (!isHost) return;
+  ttt = newTTT(); rps = newRPS(); dice = newDice();
+  broadcastArenaState();
+}
+/** Raum verlassen: nichts aus der Arena in den nächsten Raum mitnehmen. */
+function resetArena() {
+  ttt = newTTT(); rps = newRPS(); dice = newDice();
+  mgAbort();
+  cbShowResult([]); mgShowResult("rx", []); mgShowResult("tp", []);
+  renderTTT(); renderRPS(); renderDice(); renderWins();
 }
 function nameOf(pid) { return players.find(p => p.id === pid)?.name || "?"; }
 function onWaitScreen() { return !!document.querySelector("#scr-wait.active"); }   // nur Sound spielen, wenn man die Warte-Arena wirklich SIEHT
@@ -11113,7 +12491,7 @@ function renderTTT() {
   const iAmIn = ttt.p.includes(myId);
   const myTurn = iAmIn && ttt.p[ttt.turn] === myId && ttt.p.length === 2 && ttt.winner == null;
   board.innerHTML = ttt.board.map((c, i) =>
-    `<button class="tttcell" data-i="${i}" ${c || !myTurn ? "disabled" : ""} style="${c === "X" ? "color:var(--amber)" : c === "O" ? "color:var(--violet)" : ""}">${c || ""}</button>`
+    `<button class="tttcell" data-i="${i}" ${c || !myTurn ? "disabled" : ""} style="${c === "X" ? "color:var(--amber)" : c === "O" ? "color:var(--violet)" : ""}">${esc(c || "")}</button>`
   ).join("");
   board.querySelectorAll(".tttcell").forEach(b => b.onclick = () => tttAction({ k: "move", i: parseInt(b.dataset.i) }));
   $("btn-ttt-join").style.display = (!iAmIn && ttt.p.length < 2) ? "" : "none";
@@ -11137,7 +12515,7 @@ document.addEventListener("DOMContentLoaded", () => {
   initDrawCanvas("draw-canvas", "draw-colors", "draw-size", "btn-draw-clear", "btn-draw-eraser");
   $("bg-start") && ($("bg-start").onclick = () => bgStart());
   $("bg-stop") && ($("bg-stop").onclick = () => bgStop(true, true));
-  $("bg-vol") && ($("bg-vol").oninput = e => { BG.vol = parseFloat(e.target.value); if (BG.audio) BG.audio.volume = BG.vol; });
+  $("bg-vol") && ($("bg-vol").oninput = e => { BG.vol = parseFloat(e.target.value); if (BG.audio) setVolume(BG.audio, BG.vol); });
   startFunFactRotation();
 });
 
@@ -11147,11 +12525,14 @@ document.addEventListener("DOMContentLoaded", () => {
 // ═════════════════════════════════════════════════════════════
 let cbActive = false, cbClicks = 0, cbTimer = null;
 function cbStart() {
-  if (isHost) { broadcast({ t: "cbGo" }); cbRun(); }
+  if (isHost) mgHostStart("cb");
   else sendHost({ t: "cb", a: { k: "start" } });
 }
 function cbRun() {
+  if (!onWaitScreen()) return;   // wer gerade einspricht, spielt nicht mit (stand sonst mit 0 Klicks in der Liste)
+  mgJoin("cb");
   cbActive = true; cbClicks = 0;
+  $("cb-btn").textContent = t("wait.cb.click");
   $("cb-btn").style.display = ""; $("btn-cb-start").style.display = "none";
   $("cb-result").innerHTML = "";
   let left = 10;
@@ -11173,32 +12554,35 @@ const cbScores = new Map();
 function cbScore(pid, n) {
   // Wert kommt vom Gast — nur echte Zahlen annehmen (landet später in der Ergebnisliste)
   n = Math.max(0, Math.min(500, Math.floor(Number(n)) || 0));
+  if (!mgOpen.cb) return;        // Runde ist schon ausgewertet (z. B. Handy war gesperrt)
   cbScores.set(pid, n);
-  clearTimeout(cbScore._t);
-  cbScore._t = setTimeout(() => {
-    const list = [...cbScores.entries()].sort((a, b) => b[1] - a[1]);
-    broadcast({ t: "cbResult", list });
-    cbShowResult(list);
-    if (list.length) addWin(list[0][0]);
-    cbScores.clear();
-  }, 1500);
+  mgFinishIn("cb", mgAllIn("cb") ? 600 : 1500);
 }
+// Gleiche Werte = gleiche Medaille (Gleichstand); 0 Klicks und „zu früh“ bekommen keine
+const mgMedal = (list, wert, gilt) => (gilt && ["🏆", "🥈", "🥉"][list.findIndex(x => Number(x[1]) === Number(wert))]) || "•";
 function cbShowResult(list) {
-  $("cb-result").innerHTML = list.map(([pid, n], i) =>
-    `<div>${i === 0 ? "🏆" : i === 1 ? "🥈" : i === 2 ? "🥉" : "•"} <b>${esc(nameOf(pid))}</b> — ${n} ${tt("clicks", "Klicks")}</div>`).join("");
-  $("cb-info").textContent = list.length ? tt("Results! Rematch?", "Ergebnis! Revanche?") : tt("Two waiting, one button — who clicks faster?", "Zwei Wartende, ein Button — wer klickt schneller?");
-  if (onWaitScreen()) SFX.done();
+  clearInterval(cbTimer); cbActive = false;
+  $("cb-btn").style.display = "none"; $("btn-cb-start").style.display = "";
+  $("cb-result").innerHTML = list.map(([pid, n]) =>
+    `<div>${mgMedal(list, n, n > 0)} <b>${esc(nameOf(pid))}</b> — ${zahl(n)} ${tt("clicks", "Klicks")}</div>`).join("");
+  $("cb-info").textContent = list.length ? tt("Results! Rematch?", "Ergebnis! Revanche?") : t("wait.cb.info");
+  if (list.length && onWaitScreen()) SFX.done();
 }
 document.addEventListener("DOMContentLoaded", () => {
   $("btn-cb-start").onclick = cbStart;
-  $("cb-btn").onclick = () => { if (cbActive) { cbClicks++; $("cb-btn").textContent = "🔥 " + cbClicks; } };
+  // pointerdown statt click: zählt jeden Finger — bei zwei überlappenden Daumen gibt es gar keinen click
+  const zaehl = () => { if (cbActive) { cbClicks++; $("cb-btn").textContent = "🔥 " + cbClicks; } };
+  $("cb-btn").addEventListener("pointerdown", e => { if (!e.button) zaehl(); });
+  $("cb-btn").onclick = e => { if (!e.detail) zaehl(); };                  // Tastatur (Enter / Leertaste) …
+  $("cb-btn").onkeydown = e => { if (e.repeat) e.preventDefault(); };      // … aber gedrückt halten ist kein Dauerfeuer
 });
 
 
 // ═════════════════════════════════════════════════════════════
 // WARTE-ARENA 5: Schnick-Schnack-Schnuck (2 Wartende)
 // ═════════════════════════════════════════════════════════════
-let rps = { p: [], picks: {}, wins: {}, lastResult: null };
+const newRPS = (p = []) => ({ p, picks: {}, wins: Object.fromEntries(p.map(id => [id, 0])), lastResult: null });
+let rps = newRPS();
 const RPS_ICON = { rock: "✊", paper: "✋", scissors: "✌️" };
 const RPS_BEATS = { rock: "scissors", paper: "rock", scissors: "paper" };
 function rpsAction(a) { if (isHost) rpsHandle(a, myId); else sendHost({ t: "rps", a }); }
@@ -11213,11 +12597,16 @@ function rpsHandle(a, pid) {
       if (winner) { rps.wins[winner]++; addWin(winner); }
       rps.lastResult = { c1, c2, winner };
       broadcast({ t: "rpsState", rps }); renderRPS();
-      setTimeout(() => { rps.picks = {}; rps.lastResult = null; broadcast({ t: "rpsState", rps }); renderRPS(); }, 2200);
+      const played = rps;
+      setTimeout(() => {
+        if (rps !== played) return;   // inzwischen neu gestartet oder Raum verlassen
+        rps.picks = {}; rps.lastResult = null; broadcast({ t: "rpsState", rps }); renderRPS();
+      }, 2200);
       return;
     }
   }
-  if (a.k === "reset") rps = { p: Object.keys(rps.wins).length ? [...rps.p].reverse() : [], picks: {}, wins: {}, lastResult: null };
+  // Nach mindestens einer Entscheidung: Revanche bei 0:0. Sonst Plätze freigeben.
+  if (a.k === "reset") rps = newRPS(rps.p.some(id => rps.wins[id] > 0) ? [...rps.p].reverse() : []);
   broadcast({ t: "rpsState", rps });
   renderRPS();
 }
@@ -11248,7 +12637,8 @@ function renderRPS() {
 // ═════════════════════════════════════════════════════════════
 // WARTE-ARENA 6: Würfel-Duell (2 Wartende)
 // ═════════════════════════════════════════════════════════════
-let dice = { p: [], rolls: {}, winner: null };
+const newDice = (p = []) => ({ p, rolls: {}, winner: null });
+let dice = newDice();
 function diceAction(a) { if (isHost) diceHandle(a, myId); else sendHost({ t: "dice", a }); }
 function diceHandle(a, pid) {
   if (a.k === "join" && dice.p.length < 2 && !dice.p.includes(pid)) dice.p.push(pid);
@@ -11260,7 +12650,8 @@ function diceHandle(a, pid) {
       else dice.winner = "tie";
     }
   }
-  if (a.k === "reset") dice = { p: dice.winner && dice.winner !== "tie" ? [...dice.p].reverse() : dice.p, rolls: {}, winner: null };
+  // Nach einem Ergebnis: Revanche. Sonst Plätze freigeben — vorher blieben sie für immer besetzt.
+  if (a.k === "reset") dice = newDice(dice.winner ? [...dice.p].reverse() : []);
   broadcast({ t: "diceState", dice });
   renderDice();
 }
@@ -11294,7 +12685,7 @@ $("btn-dice-roll") && ($("btn-dice-roll").onclick = () => diceAction({ k: "roll"
 let drawBoard = { strokes: [] };
 let drawEpoch = 0;   // steigt bei jedem Raum-Wechsel — fremde Boards ignorieren
 let drawColor = "#ffc95c", drawSize = 4;
-let drawing = false, curStroke = null, lastSentLen = 0, drawThrottle = null;
+let drawing = false, curStroke = null, lastSentLen = 0, drawThrottle = null, strokeNr = 0;
 const DRAW_COLORS = ["#ffc95c", "#ff5470", "#7c5cff", "#4ade80", "#4ac9e8", "#f5f5f5", "#3a3a46",
   "#ff8a3d", "#ff4dd8", "#4d7bff", "#2fbf71", "#e8e037", "#8a4b2f", "#000000"];
 const DRAW_CANVAS_IDS = ["draw-canvas"];   // nur noch EIN Canvas -- festes Seitenpanel statt Duplikat pro Screen
@@ -11305,41 +12696,69 @@ function resetDrawBoard() {
   drawing = false; curStroke = null; lastSentLen = 0;
   try { renderDrawBoard(); } catch {}
 }
-/** Strokes mergen — kürzere/ältere Versionen dürfen längere nicht „wegwischen“. */
-function mergeDrawBoard(incoming) {
-  if (!incoming || !Array.isArray(incoming.strokes)) return;
-  if (!incoming.strokes.length && drawBoard.strokes.length && incoming._clear) {
-    drawBoard = { strokes: [] };
-    return;
-  }
-  const byId = new Map();
-  for (const s of drawBoard.strokes) if (s && s.id) byId.set(s.id, s);
-  for (const s of incoming.strokes) {
-    if (!s || !s.id) continue;
-    const prev = byId.get(s.id);
-    const nNew = (s.points && s.points.length) || 0;
-    const nOld = (prev && prev.points && prev.points.length) || 0;
-    if (!prev || nNew >= nOld) byId.set(s.id, s);
-  }
-  drawBoard = { strokes: [...byId.values()] };
+const DRAW_MAX_STROKES = 1500;   // danach verschwinden die ältesten Striche
+const DRAW_MAX_POINTS = 120;     // längere Striche laufen als neuer Strich weiter
+/** Nur vollständige Striche annehmen — ein halber (abgeschnitten übertragen) ließ das Brett abstürzen. */
+function cleanStroke(s) {
+  if (!s || typeof s !== "object" || !s.id || !Array.isArray(s.points)) return null;
+  const points = s.points.filter(p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1])).slice(0, 5000);
+  if (!points.length) return null;
+  return { id: String(s.id).slice(0, 80), color: String(s.color || DRAW_COLORS[0]).slice(0, 20), size: Math.max(1, Math.min(40, Number(s.size) || 4)), points };
 }
-function drawAction(a) { if (isHost) drawHandle(a, myId); else sendHost({ t: "draw", a }); }
+/**
+ * Einen Strich eintragen — kürzere/ältere Fassungen dürfen längere nicht „wegwischen“.
+ * Rückgabe: ab welchem Punkt er neu ist, oder -1, wenn nichts dazugekommen ist.
+ */
+function putStroke(s) {
+  const list = drawBoard.strokes;
+  let i = list.length - 1;
+  while (i >= 0 && list[i].id !== s.id) i--;
+  if (i >= 0) {
+    const bisher = list[i].points.length;
+    if (s.points.length <= bisher) return -1;
+    list[i] = s;
+    return bisher;
+  }
+  list.push(s);
+  if (list.length > DRAW_MAX_STROKES) list.splice(0, list.length - DRAW_MAX_STROKES);
+  return 0;
+}
+/** Ganzes Brett übernehmen (beim Beitreten oder Wiederkommen). */
+function setDrawBoard(strokes) {
+  drawBoard = { strokes: [] };
+  strokes.slice(-DRAW_MAX_STROKES).forEach(x => { const s = cleanStroke(x); if (s) drawBoard.strokes.push(s); });
+  renderDrawBoard();
+}
+/** Neue Striche vom Host dazumalen, ohne das ganze Brett neu aufzubauen. */
+function mergeDrawBoard(strokes) {
+  strokes.forEach(x => {
+    const s = cleanStroke(x);
+    const ab = s ? putStroke(s) : -1;
+    if (ab >= 0) drawStrokePart(s, ab);
+  });
+}
+function drawAction(a) {
+  if (isHost) { drawHandle(a, myId); return; }
+  if (a.k === "stroke") { const s = cleanStroke(a.stroke); if (s) putStroke(s); }   // eigener Strich steht schon auf dem Brett
+  sendHost({ t: "draw", a });
+}
 function drawHandle(a, pid) {
   // Ohne Aktion nichts tun: eine unvollstaendige Nachricht (z.B. abgeschnitten
   // uebertragen) hat den Empfaenger sonst abstuerzen lassen.
   if (!a || typeof a !== "object") return;
-  if (a.k === "stroke" && a.stroke) {
-    const idx = drawBoard.strokes.findIndex(s => s.id === a.stroke.id);
-    const nNew = (a.stroke.points && a.stroke.points.length) || 0;
-    if (idx >= 0) {
-      const nOld = (drawBoard.strokes[idx].points && drawBoard.strokes[idx].points.length) || 0;
-      if (nNew >= nOld) drawBoard.strokes[idx] = a.stroke;
-    } else drawBoard.strokes.push(a.stroke);
+  if (a.k === "stroke") {
+    const s = cleanStroke(a.stroke);
+    const ab = s ? putStroke(s) : -1;
+    if (ab < 0) return;
+    // Nur den geänderten Strich verschicken. Vorher ging 11× pro Sekunde das GANZE Brett an alle — ein volles
+    // Bild sind schnell mehrere hundert Kilobyte, und dahinter stauten sich Stimmen, Videos und Knopfdrücke.
+    broadcast({ t: "drawState", drawBoard: { strokes: [s] }, drawEpoch });
+    if (pid !== myId) drawStrokePart(s, ab);
   } else if (a.k === "clear") {
     drawBoard = { strokes: [] };
+    broadcast({ t: "drawState", drawBoard, drawEpoch, _clear: true });
+    renderDrawBoard();
   }
-  broadcast({ t: "drawState", drawBoard, drawEpoch, _clear: a.k === "clear" });
-  renderDrawBoard();
 }
 // Offscreen-Puffer: nie clearRect auf dem sichtbaren Canvas — Opera zeigt sonst kurz ein leeres Board (Flackern).
 let drawOffscreen = null;
@@ -11363,21 +12782,31 @@ function strokeVisual(color, size) {
   // "eraser" ist keine echte Farbe -- male stattdessen mit der Canvas-Hintergrundfarbe und etwas dicker
   return color === "eraser" ? { color: DRAW_BG, width: size * 2.2 } : { color, width: size };
 }
-function drawOneStroke(g, w, h, s) {
-  if (!s || !s.points.length) return;
+function drawOneStroke(g, w, h, s, ab = 0) {
+  if (!s || !s.points || s.points.length <= ab) return;
   const v = strokeVisual(s.color, s.size || 4);
   g.strokeStyle = v.color; g.lineWidth = v.width * (window.devicePixelRatio || 1);
   g.lineCap = "round"; g.lineJoin = "round";
   g.beginPath();
-  s.points.forEach((p, i) => {
-    const x = p[0] * w, y = p[1] * h;
-    if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
-  });
+  g.moveTo(s.points[ab][0] * w, s.points[ab][1] * h);
+  // Einzelner Tipper: ein Strich ohne Länge ist mit runden Enden ein Punkt (vorher blieb er unsichtbar)
+  if (s.points.length === ab + 1) g.lineTo(s.points[ab][0] * w, s.points[ab][1] * h);
+  for (let i = ab + 1; i < s.points.length; i++) g.lineTo(s.points[i][0] * w, s.points[i][1] * h);
   g.stroke();
+}
+/** Nur den neuen Teil eines Strichs aufs sichtbare Brett malen. */
+function drawStrokePart(s, ab) {
+  DRAW_CANVAS_IDS.forEach(id => {
+    const c = $(id);
+    if (!c || !c.clientWidth) return;   // Brett gerade nicht zu sehen — wird beim Anzeigen komplett gezeichnet
+    const { w, h, resized } = ensureDrawCanvasSize(c);
+    if (resized) renderDrawBoardOn(id);
+    else drawOneStroke(c.getContext("2d"), w, h, s, Math.max(0, ab - 1));
+  });
 }
 function renderDrawBoardOn(canvasId) {
   const c = $(canvasId);
-  if (!c) return;
+  if (!c || !c.clientWidth) return;   // Handy: das Brett gibt es dort nicht — nicht unsichtbar mitmalen
   const { w, h } = ensureDrawCanvasSize(c);
   if (!drawOffscreen) drawOffscreen = document.createElement("canvas");
   if (drawOffscreen.width !== w || drawOffscreen.height !== h) {
@@ -11426,22 +12855,30 @@ function initDrawCanvas(canvasId, colorsId, sizeId, clearId, eraserId) {
   const posOf = (e) => {
     const r = c.getBoundingClientRect();
     if (!r.width || !r.height) return [0.5, 0.5];   // Canvas noch nicht fertig gelayoutet -> keine kaputten/verzerrten Punkte erzeugen
-    const cx = (e.touches ? e.touches[0].clientX : e.clientX) - r.left;
-    const cy = (e.touches ? e.touches[0].clientY : e.clientY) - r.top;
-    return [Math.min(1, Math.max(0, cx / r.width)), Math.min(1, Math.max(0, cy / r.height))];
+    const finger = e.targetTouches ? e.targetTouches[0] : e;   // nicht touches[0]: das kann der Handballen neben dem Brett sein
+    const cx = finger.clientX - r.left, cy = finger.clientY - r.top;
+    const fein = n => Math.round(Math.min(1, Math.max(0, n)) * 1e4) / 1e4;   // mehr Stellen sieht niemand, sie kosten nur Datenmenge
+    return [fein(cx / r.width), fein(cy / r.height)];
   };
+  const newStroke = p => { curStroke = { id: (myId || "ich") + "_" + Date.now() + "_" + (++strokeNr), color: drawColor, size: drawSize, points: [p] }; lastSentLen = 0; };
   const start = (e) => {
+    if (e.button) return;                      // Rechtsklick: das Kontextmenü verschluckt das Loslassen → der Stift klebte
     e.preventDefault();
+    if (drawing) end();   // zweiter Finger: ersten Strich abschließen statt verlieren
     drawing = true;
-    curStroke = { id: myId + "_" + Date.now(), color: drawColor, size: drawSize, points: [posOf(e)] };
-    lastSentLen = 0;
-    renderDrawBoardOn(canvasId); drawLiveSegment();
+    newStroke(posOf(e));
+    renderDrawBoardOn(canvasId);
   };
   const move = (e) => {
     if (!drawing) return;
+    if (e.type === "mousemove" && !e.buttons) { end(); return; }
     e.preventDefault();
-    curStroke.points.push(posOf(e));
+    const p = posOf(e), pts = curStroke.points, last = pts[pts.length - 1];
+    if (Math.abs(p[0] - last[0]) + Math.abs(p[1] - last[1]) < 0.002) return;   // kaum bewegt
+    pts.push(p);
     drawLiveSegment();
+    // Lange Striche in Stücke teilen: sonst wird jede Übertragung länger, je länger man nicht absetzt
+    if (pts.length >= DRAW_MAX_POINTS) { flushStroke(); newStroke(p); return; }
     if (!drawThrottle) drawThrottle = setTimeout(() => { drawThrottle = null; flushStroke(); }, 90);
   };
   const end = () => {
@@ -11467,10 +12904,11 @@ function initDrawCanvas(canvasId, colorsId, sizeId, clearId, eraserId) {
     lastSentLen = curStroke.points.length;
     drawAction({ k: "stroke", stroke: { ...curStroke, points: [...curStroke.points] } });
   }
-  c.addEventListener("mousedown", start); c.addEventListener("mousemove", move);
+  c.addEventListener("mousedown", start);
+  window.addEventListener("mousemove", move);   // am Fenster: sonst zog ein Strich, der das Brett kurz verlässt, quer rüber
   window.addEventListener("mouseup", end);
   c.addEventListener("touchstart", start, { passive: false }); c.addEventListener("touchmove", move, { passive: false });
-  c.addEventListener("touchend", end);
+  c.addEventListener("touchend", end); c.addEventListener("touchcancel", end);
   $(sizeId) && ($(sizeId).oninput = e => drawSize = parseInt(e.target.value));
   $(clearId) && ($(clearId).onclick = () => drawAction({ k: "clear" }));
   $(eraserId) && ($(eraserId).onclick = () => { drawColor = "eraser"; syncDrawToolUI(); });
@@ -11483,18 +12921,44 @@ let pendingRate = false, myStars = {}, myBuddy = null, rateSent = false;
 const allRatings = new Map();   // Host: voterId → { scores, buddy }
 const BUDDY_BONUS = 1.0;        // Extra-Punkte pro erhaltenem SynchroBuddy
 
+// Die Karte klappt unter dem Film auf und war auf keinem Gerät zu sehen — hinscrollen, sobald der Kinosaal zu ist
+function zeigeRateCard() {
+  setTimeout(() => {
+    renderPremState();   // „Alle fertig geladen — warte auf den Host“ stimmt jetzt nicht mehr
+    const c = $("rate-card");
+    if (aktuellePhase() !== "scr-playback" || c.style.display === "none" || document.body.classList.contains("cinema")) return;
+    if (c.getBoundingClientRect().top > innerHeight * 0.55) c.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, 400);
+}
 function showRateCard() {
   setTimeout(markPremWatched, 1500);
+  zeigeRateCard();
   exitCinemaMode();
   const c = $("cinema-curtains"); if (c) c.classList.remove("show", "open");
+  if (roundOutcome && roundOutcome.t === "rateResult") {   // Auswertung kam schon, während hier noch der Film lief
+    $("rate-card").style.display = "";
+    showRateResult(roundOutcome.results, roundOutcome.eliminatedName);
+    return;
+  }
+  if (absichtlichWeg) return;   // Raum inzwischen geschlossen: keine Sterne mehr, auf deren Ergebnis man ewig wartet
   const speakers = players.filter(p => p.role != null && !p.offline && p.id !== myId);
   const anySpeakers = players.filter(p => p.role != null && !p.offline).length >= 2;
   if (!anySpeakers) {
     status("play-status", tt("Not enough speakers for a rating — continuing without stars.", "Zu wenig Sprecher für eine Bewertung — weiter ohne Sterne."));
+    // Im Match steckt der Weiter-Knopf in der Bewertungs-Karte. Ohne sie ging es nie weiter, wenn einer
+    // von zwei Sprechern während der Premiere rausgeflogen war.
+    if (match.mode === "rounds" || match.mode === "elimination") {
+      showNoRating();
+      if (isHost) finishRating(true);
+    }
+    // Andere sehen evtl. noch genug Sprecher (gerade erst dazugekommen, Sprecher kurz weg) und warten auf diese Stimme
+    if (!isHost) sendHost(myLastVote = { t: "rate", scores: {}, buddy: null });
+    else if (!ratingDone) { allRatings.set(myId, { scores: {}, buddy: null }); maybeFinishRating(); }
     return;
   }
-  myStars = {}; myBuddy = null; rateSent = false; ratingDone = false; allRatings.clear();
+  myStars = {}; myBuddy = null; rateSent = false;
   const rp = $("rate-progress"); if (rp) rp.textContent = "";
+  if (isHost && allRatings.size) updateRateProgress();   // jemand war schneller und hat schon abgestimmt
   $("rate-card").style.display = "";
   $("rate-result").innerHTML = "";
   $("btn-rate-submit").style.display = "";
@@ -11515,14 +12979,14 @@ function showRateCard() {
     return;
   }
   $("rate-rows").innerHTML = speakers.map(p => `
-    <div class="raterow" data-p="${p.id}">
+    <div class="raterow" data-p="${esc(p.id)}">
       ${avatarHTML(p)}
       <div class="rateinfo">
         <span class="ratename">${esc(p.name)}</span>
         <span class="tag">🎭 ${esc(rolesOfPlayer(p).map(x => scene.roles.find(r => r.id === x)?.name || "").filter(Boolean).join(" + "))}</span>
       </div>
       <div class="starrow" role="group" aria-label="${esc(tt("Stars for ", "Sterne für ") + p.name)}">${[1,2,3,4,5].map(n => `<button type="button" class="starbtn" data-n="${n}" title="${n} ${n > 1 ? tt("stars", "Sterne") : tt("star", "Stern")}">★</button>`).join("")}</div>
-      ${canBuddy ? `<button type="button" class="buddy-btn" data-buddy="${p.id}" title="${esc(tt("Give SynchroBuddy (1× per match)", "SynchroBuddy geben (1× pro Match)"))}">Buddy</button>` : ""}
+      ${canBuddy ? `<button type="button" class="buddy-btn" data-buddy="${esc(p.id)}" title="${esc(tt("Give SynchroBuddy (1× per match)", "SynchroBuddy geben (1× pro Match)"))}">Buddy</button>` : ""}
     </div>`).join("");
   $("rate-rows").querySelectorAll(".raterow").forEach(row => {
     row.querySelectorAll(".starbtn").forEach(b => b.onclick = () => {
@@ -11546,6 +13010,7 @@ function showRateCard() {
     };
   });
   $("btn-rate-submit").disabled = true;
+  $("btn-rate-submit").textContent = tt("Submit rating", "Bewertung abschicken");
 }
 
 $("btn-rate-submit").onclick = () => {
@@ -11559,30 +13024,49 @@ $("btn-rate-submit").onclick = () => {
   sendRating(myStars, buddy);
 };
 let rateForceTimer = null;
+/** Karte ohne Sterne: nur der Hinweis und (für den Host) der Weiter-Knopf. */
+function showNoRating() {
+  $("rate-card").style.display = "";
+  $("rate-rows").innerHTML = "";
+  $("btn-rate-submit").style.display = "none"; $("btn-rate-force").style.display = "none";
+  const hint = $("buddy-hint"); if (hint) hint.style.display = "none";
+  const rp = $("rate-progress"); if (rp) rp.textContent = "";
+  $("rate-result").innerHTML = `<p class="sub">${tt("Not enough speakers for a rating — continuing without stars.", "Zu wenig Sprecher für eine Bewertung — weiter ohne Sterne.")}</p>`;
+  renderPremState();
+}
 function sendRating(scores, buddy) {
+  renderPremState();
   if (isHost) {
     collectRating(myId, scores, buddy);
     clearTimeout(rateForceTimer);
     rateForceTimer = setTimeout(() => {
-      const need = onlinePlayers().length;
-      if (allRatings.size < need) {
-        const btn = $("btn-rate-force");
-        if (btn) btn.style.display = "";
-      }
+      // Nicht allRatings.size vergleichen: Stimmen von inzwischen Offline-Spielern zählen dort mit
+      if (!ratingDone && $("btn-rate-force")) $("btn-rate-force").style.display = "";
     }, 25000);
-  } else sendHost({ t: "rate", scores, buddy: buddy || null });
+  } else {
+    sendHost(myLastVote = { t: "rate", scores, buddy: buddy || null });
+    // Gast mit der Host-Rolle: stimmt jemand nie ab, konnte bisher nur der Raum-Besitzer die Auswertung auslösen
+    clearTimeout(rateForceTimer);
+    rateForceTimer = setTimeout(() => { if (iAmLogicalHost() && !roundOutcome && $("btn-rate-force")) $("btn-rate-force").style.display = ""; }, 25000);
+  }
 }
 function collectRating(voterId, scores, buddy) {
+  if (ratingDone) return;   // Auswertung steht schon
   if (!match.buddyGivers) match.buddyGivers = {};
+  // Dieselbe Stimme nochmal (nach einem Verbindungsabbruch): der Buddy von eben zählt weiter
+  const vorher = allRatings.get(voterId);
+  if (vorher && vorher.buddy) delete match.buddyGivers[voterId];
   // Nur 1–5 Sterne für echte Mitspieler (nicht für sich selbst) zählen
   const clean = {};
   if (scores && typeof scores === "object") {
-    for (const [pid, n] of Object.entries(scores)) {
+    for (const [k, n] of Object.entries(scores)) {
+      const pid = jetzigeId(k);
       if (pid === voterId || !players.some(p => p.id === pid)) continue;
       if (Number.isInteger(n) && n >= 1 && n <= 5) clean[pid] = n;
     }
   }
   scores = clean;
+  buddy = jetzigeId(buddy);
   if (buddy != null && (typeof buddy !== "string" || buddy === voterId || !players.some(p => p.id === buddy))) buddy = null;
   // SynchroBuddy nur einmal pro Match und Wähler
   let okBuddy = buddy || null;
@@ -11592,16 +13076,25 @@ function collectRating(voterId, scores, buddy) {
   updateRateProgress();
   maybeFinishRating();
 }
+/** Auf wessen Stimme noch gewartet wird: alle, die da sind — und wer gerade erst rausgeflogen ist. Ein Aussetzer von einer
+ *  Sekunde beendete die Abstimmung sonst sofort ohne diese Stimme (im Battle Royale entscheidet die, wer fliegt). */
+const KURZ_WEG_MS = 12000;
+function nochErwartet() {
+  const selbstWeg = alleWeg(2);
+  return players.filter(p => (!p.offline || p.kurzWeg || selbstWeg) && !ohnePack(p));
+}
 function maybeFinishRating() {
   if (!isHost || ratingDone) return;
-  const onlineIds = new Set(onlinePlayers().map(p => p.id));
+  const onlineIds = new Set(nochErwartet().map(p => p.id));
   if (!onlineIds.size) return;
   const onlineVoted = [...allRatings.keys()].filter(id => onlineIds.has(id)).length;
+  // Freies Spiel ohne eine einzige Sterne-Vergabe (nur ein Sprecher da): es gibt nichts auszuwerten
+  if (match.mode === "free" && ![...allRatings.values()].some(r => Object.keys(r.scores || {}).length)) return;
   if (onlineVoted >= onlineIds.size) finishRating();
 }
 function updateRateProgress() {
   if (!isHost) return;
-  const onlineIds = new Set(onlinePlayers().map(p => p.id));
+  const onlineIds = new Set(nochErwartet().map(p => p.id));
   const have = [...allRatings.keys()].filter(id => onlineIds.has(id)).length;
   const total = onlineIds.size;
   const el = $("rate-progress");
@@ -11611,8 +13104,9 @@ function updateRateProgress() {
   const btn = $("btn-rate-force");
   if (btn && have >= total) btn.style.display = "none";
 }
-$("btn-rate-force").onclick = () => { if (confirm(tt("Really continue without the missing votes?", "Wirklich ohne die fehlenden Stimmen weiter?"))) finishRating(); };
+$("btn-rate-force").onclick = () => { if (confirm(tt("Really continue without the missing votes?", "Wirklich ohne die fehlenden Stimmen weiter?"))) { if (isHost) finishRating(); else sendHost({ t: "hostCmd", cmd: "rateForce" }); } };
 let ratingDone = false;
+const matchLeute = new Map();   // Host: Spieler-Schlüssel → { id, out }. Wer im Match geht und wiederkommt, behält Punkte und „raus“
 // Wer fliegt im Battle Royale raus?
 // Früher wurde nur ausgewertet, wer in DIESER Runde Sterne bekommen hat. Blieben davon
 // weniger als zwei übrig (z. B. weil ein Sprecher offline war oder der Host ohne die
@@ -11643,7 +13137,7 @@ function waehleAusscheidenden(results) {
   return zufallAus(rang.filter(x => Math.abs(x.sum - schlechteste) < 0.0001)).p;
 }
 
-function finishRating() {
+function finishRating(ohneWertung) {
   if (!isHost || ratingDone) return;
   ratingDone = true;
   clearTimeout(rateForceTimer);
@@ -11670,15 +13164,18 @@ function finishRating() {
       votes: counts[pid]
     };
   }).sort((a, b) => b.avg - a.avg);
-  results.forEach(r => { match.totals[r.id] = (match.totals[r.id] || 0) + r.avg; });
+  if (!match.names) match.names = {};
+  results.forEach(r => { match.totals[r.id] = (match.totals[r.id] || 0) + r.avg; match.names[r.id] = r.name; });
+  players.forEach(p => { if (p.key) matchLeute.set(p.key, { id: p.id, out: !!p.eliminated }); });
 
   let eliminatedName = null;
-  if (match.mode === "elimination") {
+  if (match.mode === "elimination" && !ohneWertung) {   // ohne Sterne fliegt niemand raus
     const raus = waehleAusscheidenden(results);
-    if (raus) { raus.eliminated = true; eliminatedName = raus.name; }
+    if (raus) { raus.eliminated = true; eliminatedName = raus.name; if (matchLeute.has(raus.key)) matchLeute.get(raus.key).out = true; }
   }
 
-  broadcast({ t: "rateResult", results, eliminatedName });
+  roundOutcome = { t: "rateResult", id: newShowId(), results, eliminatedName };
+  broadcast(roundOutcome);
   showRateResult(results, eliminatedName);
   allRatings.clear();
 
@@ -11702,6 +13199,7 @@ $("btn-next-round").onclick = () => {
 // Nur einmal pro Bewertungsrunde weiterschalten — sonst zählte ein Doppelklick (oder Host +
 // weitergegebener Host gleichzeitig) die Runde zweimal hoch.
 let nextRoundArmed = false;
+let advanceRun = 0;
 async function advanceMatch() {
   if (!isHost || !nextRoundArmed) return;
   nextRoundArmed = false;
@@ -11714,26 +13212,38 @@ async function advanceMatch() {
     match.round++;
     if (match.mode === "rounds" || match.mode === "elimination") {
       // Kurze Verschnaufpause mit Countdown, bevor's in die naechste Runde geht
-      for (let s = 3; s >= 1; s--) { $("btn-next-round").style.display = "none"; status("rate-progress", tt("⏳ Next round in ", "⏳ Nächste Runde in ") + s + " …"); await new Promise(r => setTimeout(r, 1000)); }
+      const run = ++advanceRun;
+      for (let s = 3; s >= 1; s--) {
+        $("btn-next-round").style.display = "none";
+        status("rate-progress", tt("⏳ Next round in ", "⏳ Nächste Runde in ") + s + " …");
+        await new Promise(r => setTimeout(r, 1000));
+        // In der Zwischenzeit den Raum verlassen oder schon in der Lobby? Dann nicht dazwischenfunken
+        if (run !== advanceRun || !isHost) return;
+      }
       // Neue Zufalls-Szene + neue Zufalls-Rollen, zurück in die Lobby zum Bereitmachen
       backToLobby(true);
-      await pickRandomScene();
-      const label = match.mode === "elimination"
-        ? (tt("🔪 Round ", "🔪 Runde ") + match.round + tt(" — ", " — ") + activeLeft + tt(" still in!", " noch im Rennen!"))
-        : (tt("🎲 Round ", "🎲 Runde ") + match.round + "/" + match.rounds);
-      status("lobby-status", label + tt(": new scene & roles! Everyone hit “I’m ready”.", ": neue Szene & Rollen! Alle „Bin bereit“."));
-      $("btn-go-round").style.display = "";
+      if (!await pickRandomScene()) return;
+      status("lobby-status", matchRundeText() + tt(": new scene & roles! Everyone hit “I’m ready”.", ": neue Szene & Rollen! Alle „Bin bereit“."));
+      checkStartable();
       broadcast({ t: "nextRound", round: match.round, players, scene });
       return;
     }
     broadcast({ t: "nextRound", round: match.round, players });
     startNewRound();
   } else {
-    const list = Object.entries(match.totals).map(([pid, sum]) => ({ id: pid, name: nameOf(pid), sum }))
-      .sort((a, b) => b.sum - a.sum);
-    const championName = match.mode === "elimination" ? (players.find(p => !p.eliminated)?.name || list[0]?.name) : null;
-    broadcast({ t: "matchEnd", list, rounds: match.rounds, championName });
-    showFinal(list, match.rounds, championName);
+    const list = Object.entries(match.totals)
+      // Wer schon gegangen ist, behält seinen Namen auf dem Podest (sonst stand dort „?“)
+      .map(([pid, sum]) => ({ id: pid, name: players.some(p => p.id === pid) ? nameOf(pid) : (match.names && match.names[pid]) || "?", sum }));
+    const champion = match.mode === "elimination" ? players.find(p => !p.eliminated) : null;
+    // Der Letzte im Rennen gehört aufs Podest, auch wenn er nie Sterne bekommen hat
+    if (champion && !list.some(e => e.id === champion.id)) list.push({ id: champion.id, name: champion.name, sum: 0 });
+    // Wer nie Sterne bekam (nur zugeschaut, zu wenig Sprecher), gehört im Match trotzdem in die Schlussliste
+    if (match.mode === "rounds" || match.mode === "elimination") players.forEach(p => { if (!list.some(e => e.id === p.id)) list.push({ id: p.id, name: nameOf(p.id), sum: 0 }); });
+    list.sort((a, b) => b.sum - a.sum);
+    const championName = match.mode === "elimination" ? (champion?.name || list[0]?.name) : null;
+    const championId = match.mode === "elimination" ? (champion?.id || list[0]?.id) : null;
+    applyOutcome({ t: "matchEnd", id: newShowId(), list, rounds: match.rounds, championName, championId });
+    broadcast(roundOutcome);
   }
 };
 
@@ -11741,7 +13251,7 @@ function startNewRound() {
   resetForNewRound();
   broadcastSettings && isHost && broadcastSettings();
   renderSettingsView();
-  status("lobby-status", tt("🎬 Round ", "🎬 Runde ") + match.round + "/" + match.rounds + (match.autoRoulette ? tt(" — new roles rolled!", " — neue Rollen ausgewürfelt!") : "") + tt(" Everyone “I’m ready” again!", " Alle wieder „Bin bereit“!"));
+  status("lobby-status", tt("🎬 Round ", "🎬 Runde ") + match.round + "/" + match.rounds + tt(" — everyone “I’m ready” again!", " — alle wieder „Bin bereit“!"));
   SFX.go();
 }
 
@@ -11844,7 +13354,13 @@ const PodiumFx = (() => {
     puff(x, y, colors) { confetti(x, y, 40, 70, 7, colors); },
     rain(n = 120) { if (!alive()) return; for (let i = 0; i < n; i++) setTimeout(() => confetti(Math.random() * w, -10, 1, 60, 1, GOLD.concat(PARTY)), i * 12); },
     firework, GOLD, PARTY,
-    rectOf(el) { if (!canvas || !el) return null; const a = canvas.getBoundingClientRect(), b = el.getBoundingClientRect(); return { x: b.left - a.left + b.width / 2, y: b.top - a.top }; },
+    // Oberkante der fertigen Säule aus dem Layout: im Moment der Enthüllung ist sie noch auf Höhe 0 zusammengeschoben
+    rectOf(el) {
+      if (!canvas || !el) return null;
+      let x = el.offsetWidth / 2, y = 0;
+      for (let n = el; n && n !== canvas.parentElement; n = n.offsetParent) { x += n.offsetLeft; y += n.offsetTop; }
+      return { x, y };
+    },
   };
 })();
 function ensureFinalFx(stage) {
@@ -11871,19 +13387,43 @@ function countUpScore(el, target, ms) {
   };
   requestAnimationFrame(step);
 }
-function showFinal(list, rounds, championName) {
-  try { achOnFinal(list, championName); } catch (e) { console.warn("Erfolge:", e); }
+// Die Podest-Show läuft über gut 20 Sekunden nach Zeitplan. Ging der Host vorher zurück in die Lobby, kamen
+// Trommelwirbel, Fanfare, Applaus und Konfetti dort trotzdem noch.
+let finalTimers = [], finalSounds = [];
+function finalLater(fn, ms) { finalTimers.push(setTimeout(fn, ms)); }
+function finalSound(a) { if (a) finalSounds.push(a); return a; }
+function stopFinalShow() {
+  finalTimers.forEach(clearTimeout); finalTimers = [];
+  achRelease();
+  finalSounds.forEach(a => SFX.fadeStop(a, 400)); finalSounds = [];
+  clearTimeout(podiumRestT);
+  PodiumFx.stop();
+  // Liegt über der ganzen Seite — ohne das Zurücksetzen bliebe die Lobby schwarz
+  const dunkel = $("podium-blackout"); if (dunkel) dunkel.className = "podium-blackout";
+  const spot = $("podium-spotlight"); if (spot) spot.className = "spotlight hide";
+}
+function showFinal(list, rounds, championName, championId) {
+  stopFinalShow(); abortOuttakes();
+  achHold = [];   // „Erfolg freigeschaltet: Champion“ erst nach der Enthüllung zeigen
+  try { achOnFinal(list, championName, championId); } catch (e) { console.warn("Erfolge:", e); }
+  // Sonst werden Fanfare und Applaus erst geholt, wenn sie schon klingen sollen — im Handynetz kamen sie zu spät
+  ["riser.mp3", "winner.mp3", "applause.mp3"].forEach(f => { fetch("sfx/" + f).then(r => r.arrayBuffer()).catch(() => {}); });
   show("scr-final");
   $("leave-btn").style.display = "";
   // Kinosaal/Vorhang nur hier am Podest — kurz auf, dann Reveal
   curtainsShow(true);
-  requestAnimationFrame(() => { setTimeout(() => curtainsOpen(), 80); });
+  finalLater(() => curtainsOpen(), 100);
 
   // Bei Battle Royale: Champion steht unabhängig von der Punktsumme immer auf Platz 1
   let ordered = [...list];
   if (championName) {
-    ordered.sort((a, b) => (a.name === championName ? -1 : b.name === championName ? 1 : 0));
+    // Über die Spieler-ID — bei zwei gleichen Namen stand sonst womöglich der Falsche oben
+    const champ = ordered.find(e => e.id === championId) || ordered.find(e => e.name === championName);
+    if (champ) ordered = [champ, ...ordered.filter(e => e !== champ)];
   }
+  // Gleichstand: gleiche Punkte = gleicher Platz (im Battle Royale steht der letzte Überlebende immer allein oben)
+  const place = (e) => championName && e === ordered[0] ? 1
+    : 1 + ordered.filter(o => o !== e && ((championName && o === ordered[0]) || o.sum > e.sum + 1e-4)).length;
   const top3 = ordered.slice(0, 3);
   const also = ordered.slice(3, 5);   // 4. & 5. unter dem Podium
   const rest = ordered.slice(5);
@@ -11907,13 +13447,15 @@ function showFinal(list, rounds, championName) {
     el.style.display = "";
     el.classList.remove("show", "pop");
     const p = players.find(pl => pl.id === entry.id);
-    el.querySelector(".p-avatar-wrap").innerHTML = p ? avatarHTML(p) : "";
+    el.querySelector(".p-avatar-wrap").innerHTML = avatarHTML(p || entry);
     el.querySelector(".p-name").textContent = entry.name;
     el.querySelector(".p-score").textContent = "0.0 ★";
     el.dataset.score = String(entry.sum || 0);
     const medal = document.createElement("span"); medal.className = "p-medal";
     el.querySelector(".p-avatar-wrap").appendChild(medal);
-    medal.textContent = slotId === "podium-1" ? "🥇" : slotId === "podium-2" ? "🥈" : "🥉";
+    const pl = place(entry);
+    medal.textContent = pl === 1 ? "🥇" : pl === 2 ? "🥈" : "🥉";
+    el.dataset.place = pl; el.querySelector(".podium-rank").textContent = pl;
   };
   fillSlot("podium-1", top3[0]);
   fillSlot("podium-2", top3[1]);
@@ -11926,23 +13468,39 @@ function showFinal(list, rounds, championName) {
     el.style.display = "";
     el.classList.remove("show");
     const p = players.find(pl => pl.id === entry.id);
-    el.querySelector(".p-avatar-wrap").innerHTML = p ? avatarHTML(p) : "";
+    el.querySelector(".p-avatar-wrap").innerHTML = avatarHTML(p || entry);
     el.querySelector(".p-name").textContent = entry.name;
     el.querySelector(".p-score").textContent = entry.sum.toFixed(1) + " ★";
     const rk = el.querySelector(".also-rank");
     if (rk) rk.textContent = rank + ".";
   };
-  fillAlso("podium-4", also[0], 4);
-  fillAlso("podium-5", also[1], 5);
+  fillAlso("podium-4", also[0], also[0] && place(also[0]));
+  fillAlso("podium-5", also[1], also[1] && place(also[1]));
 
   $("final-rest").innerHTML = rest.map((r, i) => `
     <div class="finalrow">
-      <span class="tag">${i + 6}.</span>
+      <span class="tag">${place(r)}.</span>
       <span class="fname">${esc(r.name)}</span>
       <span class="fscore">${r.sum.toFixed(1)} ★</span>
     </div>`).join("");
 
-  if (iAmLogicalHost()) $("btn-back-lobby").style.display = "";
+  $("btn-back-lobby").style.display = iAmLogicalHost() ? "" : "none";
+
+  // Scheinwerfer genau auf den Platz richten — zu zweit steht der Sieger nicht in der Mitte
+  const aim = (id) => {
+    const w = $("podium-wrap").getBoundingClientRect(), s = $(id).getBoundingClientRect();
+    if (w.width) spot.style.setProperty("--aim", Math.round(s.left + s.width / 2 - w.left - w.width / 2) + "px");
+  };
+
+  // Abstand Platz 1 ↔ 2 (Battle Royale: überlebt ist überlebt — die Punkte sagen dort nichts)
+  const gap = !top3[1] ? 99 : championName ? 2 : Math.max(0, (top3[0].sum || 0) - (top3[1].sum || 0));
+  // Banner schon jetzt füllen (unsichtbar bis zur Enthüllung) — sonst wächst die Bühne genau in dem Moment und alles springt
+  if (champEl && top3[0]) {
+    const erste = ordered.filter(e => place(e) === 1);
+    const gapTxt = !top3[1] ? "" : gap >= 2.5 ? tt(" · no contest!", " · klare Sache!") : gap < 0.4 ? tt(" · close win!", " · knapper Sieg!") : "";
+    champEl.textContent = erste.length > 1 ? tt("👑 TIE — ", "👑 GLEICHSTAND — ") + (erste.length > 3 ? erste.length + tt(" PLAYERS", " SPIELER") : erste.map(e => e.name.toUpperCase()).join(" & "))
+      : "👑 " + top3[0].name.toUpperCase() + " — CHAMPION" + gapTxt;
+  }
 
   // 🌑 Dunkel + Riser baut Spannung auf → Scheinwerfer → 3 → 2 → 1 → Applaus → 4./5.
   const blackout = $("podium-blackout");
@@ -11954,60 +13512,62 @@ function showFinal(list, rounds, championName) {
   spot.className = "spotlight";
 
   const REVEAL_START = 4200;      // Enthüllung startet, während der Riser (~6.2s) noch hochzieht
-  SFX.riser();
+  finalSound(SFX.riser());
 
   const steps = [];
   if (top3[2]) steps.push({ id: "podium-3", settle: "settle-3", sweepMs: 900, gap: 750 });
   if (top3[1]) steps.push({ id: "podium-2", settle: "settle-2", sweepMs: 850, gap: 900 });
   if (top3[0]) steps.push({ id: "podium-1", settle: "settle-1", sweepMs: 1100, gap: 400, winner: true });
 
-  setTimeout(() => {
+  finalLater(() => {
     blackout.classList.remove("in");
     blackout.classList.add("out");
-    if (stage) stage.classList.add("lit");
+    if (stage) {
+      // Noch im Dunkeln die Bühne ganz ins Bild holen: auf Handys (vor allem quer) lief die Enthüllung sonst unter dem Bildrand
+      const r = stage.getBoundingClientRect(), vh = window.innerHeight;
+      // … und darunter möglichst noch 150 px für „Zurück zur Lobby (alle)“ — alle warten darauf, dass der Host den Knopf sieht
+      if (r.top < 0 || r.bottom > vh - 150) try { window.scrollTo({ top: Math.max(0, window.scrollY + r.top - Math.max(14, Math.min((vh - r.height) / 2, vh - r.height - 150))), behavior: "auto" }); } catch {}
+      stage.classList.add("lit");
+    }
     PodiumFx.start();
   }, REVEAL_START - 400);
 
   let t = REVEAL_START;
   steps.forEach((step, i) => {
-    setTimeout(() => { spot.className = "spotlight sweeping"; }, t);
+    finalLater(() => { spot.className = "spotlight sweeping"; }, t);
     t += step.sweepMs;
-    setTimeout(() => { spot.className = "spotlight " + step.settle; }, t);
-    setTimeout(() => {
+    finalLater(() => { aim(step.id); spot.className = "spotlight " + step.settle; }, t);
+    finalLater(() => {
       const el = $(step.id);
       if (!el) return;
       el.classList.add("show", "pop");
-      setTimeout(() => countUpScore(el.querySelector(".p-score"), Number(el.dataset.score) || 0, step.winner ? 1600 : 900), 550);
+      finalLater(() => countUpScore(el.querySelector(".p-score"), Number(el.dataset.score) || 0, step.winner ? 1600 : 900), 550);
       const pillarPos = PodiumFx.rectOf(el.querySelector(".podium-pillar"));
       if (step.winner) {
-        SFX.winner();
+        finalSound(SFX.winner());
         // Blitz + Ruck + Krone + Feuerwerk
         const fl = $("podium-flash"); if (fl) { fl.classList.remove("go"); void fl.offsetWidth; fl.classList.add("go"); }
         if (stage) { stage.classList.remove("shake"); void stage.offsetWidth; stage.classList.add("shake"); }
-        const aw = el.querySelector(".p-avatar-wrap");
-        if (aw && !aw.querySelector(".podium-crown")) {
+        ["podium-1", "podium-2", "podium-3"].forEach(id => {   // bei Gleichstand bekommt jeder Erste seine Krone
+          const s = $(id), aw = s.style.display !== "none" && s.dataset.place === "1" && s.querySelector(".p-avatar-wrap");
+          if (!aw || aw.querySelector(".podium-crown")) return;
           const cr = document.createElement("span"); cr.className = "podium-crown"; cr.textContent = "👑"; aw.appendChild(cr);
-          setTimeout(() => cr.classList.add("drop"), 650);
-        }
-        setTimeout(() => PodiumFx.cannons(), 300);
-        [900, 1500, 2300, 3200].forEach((d, k) => setTimeout(() => PodiumFx.firework(k % 2 ? PodiumFx.GOLD : PodiumFx.PARTY), d));
-        setTimeout(() => PodiumFx.rain(140), 1200);
+          finalLater(() => cr.classList.add("drop"), 650);
+        });
+        finalLater(() => PodiumFx.cannons(), 300);
+        [900, 1500, 2300, 3200].forEach((d, k) => finalLater(() => PodiumFx.firework(k % 2 ? PodiumFx.GOLD : PodiumFx.PARTY), d));
+        finalLater(() => PodiumFx.rain(140), 1200);
         // Applaus-Stärke nach Abstand Platz 1 ↔ 2
-        const gap = top3[1] ? Math.max(0, (top3[0].sum || 0) - (top3[1].sum || 0)) : 99;
-        let vol = 0.42, holdMs = 9000, label = "knapp";
-        if (!top3[1] || gap >= 2.5) { vol = 0.78; holdMs = 16000; label = "dominant"; }
-        else if (gap >= 1.0) { vol = 0.6; holdMs = 12500; label = "klar"; }
-        else if (gap >= 0.4) { vol = 0.5; holdMs = 10500; label = "solide"; }
-        const applause = SFX.applause(vol);
-        setTimeout(() => SFX.fadeStop(applause, 1800), holdMs);
+        let vol = 0.42, holdMs = 9000;
+        if (!top3[1] || gap >= 2.5) { vol = 0.78; holdMs = 16000; }
+        else if (gap >= 1.0) { vol = 0.6; holdMs = 12500; }
+        else if (gap >= 0.4) { vol = 0.5; holdMs = 10500; }
+        const applause = finalSound(SFX.applause(vol));
+        finalLater(() => SFX.fadeStop(applause, 1800), holdMs);
         burstConfetti(true);   // zusätzlich bildschirmweit, das Bühnen-Konfetti kommt aus den Kanonen
-        if (gap >= 2.5 || !top3[1]) [4200, 5200].forEach(d => setTimeout(() => PodiumFx.firework(PodiumFx.GOLD), d));
-        if (stage) { stage.classList.add("alive"); clearTimeout(podiumRestT); podiumRestT = setTimeout(() => { stage.classList.add("rest"); if (IS_PHONE) PodiumFx.stop(); }, 15000); }
-        if (champEl && top3[0]) {
-          const gapTxt = top3[1] ? (label === "dominant" ? tt(" · no contest!", " · klare Sache!") : label === "knapp" ? tt(" · close win!", " · knapper Sieg!") : "") : "";
-          champEl.textContent = "👑 " + top3[0].name.toUpperCase() + " — CHAMPION" + gapTxt;
-          champEl.classList.add("show");
-        }
+        if (gap >= 2.5 || !top3[1]) [4200, 5200].forEach(d => finalLater(() => PodiumFx.firework(PodiumFx.GOLD), d));
+        if (stage) { stage.classList.add("alive"); clearTimeout(podiumRestT); podiumRestT = setTimeout(() => { stage.classList.add("rest"); PodiumFx.stop(); }, 15000); }
+        if (champEl) champEl.classList.add("show");
       } else {
         SFX.beep();
         if (pillarPos) PodiumFx.puff(pillarPos.x, pillarPos.y, step.id === "podium-2" ? ["#f2f2fa", "#c8c8d4", "#ffffff", "#9a9aac"] : ["#f0a868", "#d4884a", "#ffd0a0", "#a8642a"]);
@@ -12019,9 +13579,9 @@ function showFinal(list, rounds, championName) {
 
   // 4. & 5. nach dem Sieger unter den Säulen einblenden
   const alsoAt = t + 600;
-  setTimeout(() => {
+  finalLater(() => {
     ["podium-4", "podium-5"].forEach((id, i) => {
-      setTimeout(() => {
+      finalLater(() => {
         const el = $(id);
         if (el && el.style.display !== "none") {
           el.classList.add("show");
@@ -12031,10 +13591,11 @@ function showFinal(list, rounds, championName) {
     });
   }, alsoAt);
 
-  setTimeout(() => {
+  finalLater(() => {
     spot.className = "spotlight hide";
     blackout.className = "podium-blackout";
   }, alsoAt + 1800);
+  finalLater(achRelease, alsoAt + 900);
 }
 
 $("btn-back-lobby").onclick = () => {
@@ -12045,22 +13606,39 @@ $("btn-back-lobby").onclick = () => {
   backToLobby();
 };
 function backToLobby(keepMatch) {
-  stopPremPlayback();
+  stopPremPlayback(); invalidatePremCache(); abortOuttakes();
+  premPaused = premPauseAndere = false; if (ctxAsleep()) getCtx();   // Pause der Wiederholung nicht in die nächste Runde mitnehmen (weckt den Ton wieder)
   exitCinemaMode();
   resetTeamRound();
   nextRoundArmed = false;
   const c = $("cinema-curtains"); if (c) c.classList.remove("show", "open");
-  if (!keepMatch) { match.round = 1; match.totals = {}; match.buddyGivers = {}; myBuddyUsed = false; }
+  if (!keepMatch) {
+    match.round = 1; match.totals = {}; match.buddyGivers = {}; match.names = {}; matchLeute.clear(); myBuddyUsed = false;
+    // Nächstes Match von vorn: alle Ausgeschiedenen sind wieder dabei, Szene und Rollen werden neu ausgelost.
+    // Vorher blieb nach einem Battle Royale jeder „eliminiert“ und das zweite war nach einer Runde vorbei.
+    players.forEach(p => { p.eliminated = false; });
+    if (match.mode === "rounds" || match.mode === "elimination") {
+      scene = null; clearSceneVideoState(); clearSceneCaches();
+      players.forEach(p => { p.role = null; p.extraRoles = []; });
+      $("scene-card").style.display = "none";
+      $("btn-go-round").style.display = "none"; $("btn-start").style.display = "";
+    }
+  }
   players.forEach(p => { p.ready = false; p.done = 0; p.total = 0; p.prem = false; p.premPct = 0; });
-  mixItems = []; collected.clear(); collectedOuttakes.clear(); takes = {}; outtakes = []; meineAbgaben = []; outtakesCache = null;
+  mixItems = []; takeCache.clear(); collected.clear(); collectedOuttakes.clear(); takes = {}; outtakes = []; meineAbgaben = []; outtakesCache = null;
+  if (isHost) naechsteNr();   // was von eben noch nachkommt, gehört zu keiner Runde mehr
   finalTracksData = null; premiereLocked = false; pendingPremGo = false; redoMode = null; premWatched = false;
+  pendingGoLines = false; pendingGoRealtime = false;   // Duell abgebrochen, während das eigene Video noch lud: sonst ging es danach allein in die Kabine
+  premOrigOn = true; premOrigUnfilled = []; premOrigMuted = new Set();
   clearTimeout(outtakesPrecacheTimer); outtakesPrecacheTimer = null;
   resetPremPlayerGains();
-  pendingRate = false; rateSent = false; ratingDone = false; allRatings.clear(); myStars = {}; myBuddy = null;
+  pendingRate = false; rateSent = false; myStars = {}; myBuddy = null;
+  clearShow(); stopFinalShow();
   $("rate-card").style.display = "none"; $("rate-rows").innerHTML = ""; $("rate-result").innerHTML = "";
   $("btn-next-round").style.display = "none"; $("btn-rate-submit").disabled = true;
   $("btn-rate-submit").textContent = tt("Submit rating", "Bewertung abschicken");
   updateOuttakesBtn();
+  arenaFreeSeats();
   show("scr-lobby");
   $("leave-btn").style.display = "";
   if (isHost) { broadcastState(); }
@@ -12070,6 +13648,9 @@ function backToLobby(keepMatch) {
 }
 function showRateResult(results, eliminatedName) {
   try { achOnRateResult(results); } catch (e) { console.warn("Erfolge:", e); }
+  // Im Match ist die Runde damit gewertet, weiter geht es nur mit „Nächste Runde“: „Neue Runde“ zählte sie ein zweites Mal,
+  // und im Battle Royale sprach der gerade Ausgeschiedene wieder mit. loadMix() blendet die Knöpfe wieder ein.
+  if (match.mode === "rounds" || match.mode === "elimination") ["btn-again", "btn-back"].forEach(id => { $(id).style.display = "none"; });
   if (!isHost && iAmLogicalHost()) {
     const nb = $("btn-next-round");
     if (nb) { nb.textContent = tt("▶ Continue", "▶ Weiter"); nb.style.display = ""; }
@@ -12079,19 +13660,21 @@ function showRateResult(results, eliminatedName) {
   $("rate-rows").innerHTML = "";
   const hint = $("buddy-hint"); if (hint) hint.style.display = "none";
   const rows = $("rate-result");
-  rows.innerHTML = results.map((r, i) => {
+  if (!results.length && !eliminatedName) { showNoRating(); updateOuttakesBtn(); return; }
+  rows.innerHTML = results.map(r => {
     const p = players.find(pl => pl.id === r.id);
     const buddyBit = r.buddies
-      ? `<span class="buddy-badge">🤝 ×${r.buddies} SynchroBuddy${r.buddies > 1 ? "s" : ""} (+${(r.buddies * BUDDY_BONUS).toFixed(0)})</span>`
+      ? `<span class="buddy-badge">🤝 ×${zahl(r.buddies)} SynchroBuddy${r.buddies > 1 ? "s" : ""} (+${(r.buddies * BUDDY_BONUS).toFixed(0)})</span>`
       : "";
     const scoreLabel = r.avgStars != null
       ? `${r.avg.toFixed(1)} ★` + (r.buddies ? ` <span class="tag" style="color:var(--muted)">(${r.avgStars.toFixed(1)}+Buddy)</span>` : "")
       : `${r.avg.toFixed(1)} ★`;
-    return `<div class="raterow resultrow ${i === 0 ? "winner" : ""}" style="opacity:0;transform:translateX(-14px)">
+    const place = ratingPlace(results, r), votes = zahl(r.votes);
+    return `<div class="raterow resultrow ${place === 0 ? "winner" : ""}" style="opacity:0;transform:translateX(-14px)">
       ${p ? avatarHTML(p) : ""}
       <div class="rateinfo">
-        <span class="ratename">${i === 0 ? "🏆 " : i === 1 ? "🥈 " : i === 2 ? "🥉 " : "• "}${esc(r.name)}</span>
-        ${i === 0 ? `<span class="tag" style="color:var(--amber)">${tt("Best voice actor!", "Bester Synchronsprecher!")}</span>` : `<span class="tag">${r.votes} ${tt("votes", "Stimmen")}</span>`}
+        <span class="ratename">${["🏆 ", "🥈 ", "🥉 "][place] || "• "}${esc(r.name)}</span>
+        ${place === 0 ? `<span class="tag" style="color:var(--amber)">${tt("Best voice actor!", "Bester Synchronsprecher!")}</span>` : `<span class="tag">${votes} ${votes === 1 ? tt("vote", "Stimme") : tt("votes", "Stimmen")}</span>`}
         ${buddyBit}
       </div>
       <span class="resultscore">${scoreLabel}</span>
@@ -12102,6 +13685,10 @@ function showRateResult(results, eliminatedName) {
   });
   SFX.done();
   updateOuttakesBtn();
+  renderPremState();
+  // Wer eben abgeschickt hat, steht am Ende der Karte: Sieger und „Nächste Runde“ lägen über dem Bildrand
+  const karte = $("rate-card");
+  if (karte.getBoundingClientRect().top < 0) karte.scrollIntoView({ block: "start", behavior: "smooth" });
 }
 
 function outtakesCacheReady() {
@@ -12119,7 +13706,6 @@ function updateOuttakesBtn() {
     return;
   }
   if (bar) bar.classList.add("show");
-  try { preloadOuttakesTransition(); } catch {}
   if (otBtn) otBtn.textContent = tt("🎬 Watch outtakes (", "🎬 Outtakes anschauen (") + outtakes.length + ")";
   if (dlBtn) {
     if (outtakesCacheReady()) {
@@ -12147,6 +13733,7 @@ function updateOuttakesBtn() {
 
 // ── Outtakes-Reel: anschauen + Hintergrund-Schnitt für Sofort-Speichern ──
 let outtakeAbort = false;
+let outtakesSkipNow = null;       // beendet den Clip, der gerade läuft
 let outtakesPlaying = false;
 let outtakesQuietJob = false;     // true = stiller Hintergrund-Schnitt (kein Overlay)
 let outtakesCache = null;         // { blob, endung }
@@ -12156,8 +13743,26 @@ let outtakesPrecacheTimer = null;
 let outtakesSaveWhenReady = false; // Speichern anfordern, während stiller Schnitt läuft
 let outtakesDidSaveBlob = false;   // letzter Lauf hat saveBlob bereits ausgelöst
 
+let outtakesWatchWaiting = false;  // „Anschauen“ wartet auf das Ende des stillen Schnitts
+let outtakesCutGen = 0;            // Rauschen umgeschaltet oder neue Versprecher → der laufende Schnitt passt nicht mehr
+function outtakesCutStale() {
+  outtakesCache = null; outtakesCutGen++;
+  if (outtakesPlaying && outtakesQuietJob) abortOuttakes();   // gleich mit dem neuen Stand neu beginnen
+}
+
+/** Reel sofort beenden: Stimme, Rauschen, Bild und Fenster. Nur das Abbruch-Zeichen zu setzen reichte nicht —
+ *  die laufende Stimme sprach weiter, und so lange ließ sich das Reel auch nicht neu starten. */
+function abortOuttakes() {
+  outtakeAbort = true;
+  if (outtakesSkipNow) outtakesSkipNow();
+  silenceOuttakesTransBus();
+  const ov = $("outtakes-overlay"); if (ov) ov.classList.remove("show");
+  const v = $("outtakes-video"); if (v) try { v.pause(); } catch {}
+}
+
+const quoted = s => s ? tt("“", "„") + s + tt("”", "“") : "";
+
 /** Optional: kurzes Rausch-Audio (Bild kommt immer aus Canvas — Datei war oft grün/kaputt). */
-const OUTTAKES_TRANS_URL = "sfx/outtakes-static.mp4";
 const OUTTAKES_TRANS_GAIN = 0.55;
 /**
  * Ein Dauerwert für Anschauen UND Speichern — Bild + Ton müssen gleich lang sein.
@@ -12166,7 +13771,6 @@ const OUTTAKES_TRANS_GAIN = 0.55;
 const OUTTAKES_TRANS_MS = 220;
 /** Ab so vielen Outtakes nur noch jeden 2. Übergang (weniger Spam). */
 const OUTTAKES_TRANS_SPARSE_AT = 10;
-let outtakesTransPreload = null;
 let outtakesTransGainNode = null;
 let outtakesNoiseBuf = null;
 let outtakesNoiseBufDur = 0;
@@ -12210,7 +13814,8 @@ function outtakesTransMs() {
 }
 /** Premiere läuft / schneidet mit — Outtakes-Hintergrund dann pausieren. */
 function premIsBusy() {
-  return !!(premCachePending || premActiveRecorder);
+  const v = $("play-video");   // das Handy schneidet die Premiere nicht mit — deshalb zählt auch „läuft gerade“
+  return !!(premCachePending || premActiveRecorder || premPaused || (v && !v.paused && !v.ended && aktuellePhase() === "scr-playback"));
 }
 function stopOuttakesNoiseSrc() {
   try { if (outtakesNoiseSrc) outtakesNoiseSrc.stop(); } catch {}
@@ -12278,19 +13883,6 @@ function showOuttakesStaticOverlay(on) {
     c.classList.remove("show");
     if (outtakesStaticRaf) { cancelAnimationFrame(outtakesStaticRaf); outtakesStaticRaf = null; }
   }
-}
-
-function preloadOuttakesTransition() {
-  const tv = $("outtakes-transition");
-  if (!tv) return Promise.resolve();
-  try { tv.muted = true; } catch {}
-  if (!tv.getAttribute("src") && !tv.src) tv.src = assetUrl(OUTTAKES_TRANS_URL);
-  else if (tv.src && !String(tv.src).includes("outtakes-static")) tv.src = assetUrl(OUTTAKES_TRANS_URL);
-  if (!outtakesTransPreload) {
-    try { tv.preload = "auto"; tv.playsInline = true; } catch {}
-    outtakesTransPreload = waitCanPlay(tv, 4000).catch(() => {});
-  }
-  return outtakesTransPreload;
 }
 
 function ensureOuttakesNoiseBuf(ctx, durSec) {
@@ -12377,16 +13969,17 @@ async function playOuttakesTransitionClip({ quiet, lab, lineEl, capEl, frames, c
       if (done) return;
       done = true;
       clearTimeout(t);
+      if (outtakesSkipNow === skip) outtakesSkipNow = null;
       r();
     };
     const t = setTimeout(finish, durMs);
+    const skip = () => {
+      try { if (noiseSrc) noiseSrc.stop(); } catch {}
+      finish();
+    };
+    outtakesSkipNow = skip;
     const btn = $("btn-outtakes-skip");
-    if (btn && !quiet) {
-      btn.onclick = () => {
-        try { if (noiseSrc) noiseSrc.stop(); } catch {}
-        finish();
-      };
-    }
+    if (btn && !quiet) btn.onclick = skip;
   });
   // Falls Timeout etwas früher als Audio-Ende: kurz nachziehen (kein abgeschnittener Ton)
   const remain = durMs - (performance.now() - wall0);
@@ -12437,11 +14030,12 @@ function markPremWatched() {
 }
 function scheduleOuttakesPrecache() {
   clearTimeout(outtakesPrecacheTimer);
-  if (!outtakes.length || outtakesCacheReady() || !premWatched) return;
+  if (IS_PHONE || !outtakes.length || outtakesCacheReady() || !premWatched) return;   // Handy: wie beim Premieren-Mitschnitt nicht nebenher schneiden
   outtakesPrecacheTimer = setTimeout(() => {
     if (!outtakes.length || outtakesCacheReady() || outtakesPlaying || outtakesCachePending) return;
-    // Nie parallel zur Premiere — sonst malt outtakesDrawTrans Rauschen in den Original-Mix
-    if (premIsBusy()) {
+    // Nie parallel zur Premiere — sonst malt outtakesDrawTrans Rauschen in den Original-Mix.
+    // Und nicht im Hintergrund-Tab: dort steht das Bild, das gäbe eine Datei mit Standbild.
+    if (premIsBusy() || document.hidden) {
       scheduleOuttakesPrecache();
       return;
     }
@@ -12457,6 +14051,19 @@ async function playOuttakesReel(opts) {
     scheduleOuttakesPrecache();
     return;
   }
+  if (!quiet) {
+    // Der Host startet für alle: nicht über die Kabine (Nachbessern) legen und nicht über den ersten Film, der hier vielleicht noch kurz läuft
+    for (let i = 0; i < 80 && document.body.classList.contains("cinema"); i++) await new Promise(r => setTimeout(r, 100));
+    if (aktuellePhase() !== "scr-playback" || document.body.classList.contains("cinema")) return;
+    // Eine Wiederholung endet dafür — sonst spielten zwei Filme und zwei Stimmen gleichzeitig. Das eigene stille Speichern darf weiterlaufen.
+    const pv = $("play-video");
+    if (pv && (premPaused || !pv.paused) && !pv.ended && !premLeise) {   // auch eine angehaltene: Ihre schon eingeplanten Stimmen redeten sonst in die Outtakes hinein
+      invalidatePremCache(); stopPremPlayback();
+      if (premPaused) { premPaused = false; status("play-status", ""); }
+    }
+    premPauseAndere = false;   // bei den anderen endet sie genauso
+    updatePremPauseBtn();
+  }
   // Schon ein Durchlauf aktiv?
   if (outtakesPlaying) {
     // Zweiter stiller Job: Speichern vormerken statt stillem No-Op
@@ -12466,12 +14073,15 @@ async function playOuttakesReel(opts) {
     }
     // Sichtbares Anschauen unterbricht stillen Precache
     if (outtakesQuietJob) {
-      outtakeAbort = true;
+      if (outtakesWatchWaiting) return;   // ein zweiter Klick wartet nicht noch einmal
+      outtakesWatchWaiting = true;
+      abortOuttakes();
       const t0 = performance.now();
       while (outtakesPlaying && performance.now() - t0 < 8000) {
         await new Promise(r => setTimeout(r, 50));
       }
-      if (outtakesPlaying) return;
+      outtakesWatchWaiting = false;
+      if (outtakesPlaying || aktuellePhase() !== "scr-playback") return;
     } else return;
   }
   if (!outtakes.length) return;
@@ -12497,7 +14107,8 @@ async function playOuttakesReel(opts) {
     return;
   }
 
-  const auchCachen = quiet || saveFile || !outtakesCacheReady();
+  // Handy/Tablet: nicht gleichzeitig abspielen und aufnehmen, das ruckelt — geschnitten wird danach still
+  const auchCachen = quiet || saveFile || (!IS_PHONE && !outtakesCacheReady());
   if (auchCachen) {
     outtakesCache = null;
     if (!outtakesCachePending) {
@@ -12540,14 +14151,24 @@ async function playOuttakesReel(opts) {
   let vidGain = null, hearGain = null, recDest = null, frames = null, fileRec = null;
   let cacheOk = null;
   let outtakesRecT0 = 0;
+  let skipped = false;              // etwas übersprungen → die Datei wäre gekürzt
+  let wasHidden = document.hidden;  // Tab im Hintergrund / Handy gesperrt → Standbild in der Datei
+  let canCut = true;                // Aufnehmen geht hier (gerade) nicht → nicht endlos wiederholen
+  const onHide = () => { if (document.hidden) wasHidden = true; };
+  document.addEventListener("visibilitychange", onHide);
+  const cutGen = outtakesCutGen;
   const chunks = [];
   const mime = outtakesMime();
   const endung = mime.startsWith("video/mp4") ? "mp4" : "webm";
 
   try {
-    v.src = sceneVideoSrc() || "";
+    const vidSrc = sceneVideoSrc() || "";
+    if (/^blob:/i.test(vidSrc)) v.removeAttribute("crossorigin");
+    else v.setAttribute("crossorigin", "anonymous");
+    v.src = vidSrc;
     try { await waitCanPlay(v, 8000); } catch {}
     const ctx = getCtx();
+    if (premPaused) { playNodes.forEach(n => { try { n.stop(); } catch {} }); playNodes = []; }   // Outtakes speichern, während der Film angehalten ist: Seine schon eingeplanten Stimmen liefen sonst mit los
     if (ctx.state === "suspended") try { await ctx.resume(); } catch {}
 
     // Audio-Bus: immer an destination hängen (auch quiet mit Gain 0).
@@ -12557,7 +14178,7 @@ async function playOuttakesReel(opts) {
       hearGain.gain.value = quiet ? 0 : 1;
       hearGain.connect(ctx.destination);
       vidGain = ctx.createGain();
-      vidGain.gain.value = 0.35;
+      vidGain.gain.value = 0;   // erst nach der Startprobe unten hörbar
       try { v.muted = false; } catch {}
       try { v.volume = 1; } catch {}
       const elSrc = elementSource(ctx, v);
@@ -12571,19 +14192,27 @@ async function playOuttakesReel(opts) {
       connectOuttakesTransBus(hearGain, null);
     } catch (e) { console.warn("Outtakes-Transition-Bus:", e); }
 
-    // Alle Takes parallel dekodieren — spart Sekunden beim Speichern
+    // iPhone/iPad/Safari starten Videos mit Ton nur nach einem Fingertipp. Beim Gast kommt der Start vom Host —
+    // deshalb vorher prüfen und fragen, sonst steht das Bild still, während die Stimmen laufen.
+    let blocked = false;
+    await Promise.race([v.play().then(() => v.pause(), e => { blocked = !!e && e.name === "NotAllowedError"; }), new Promise(r => setTimeout(r, 1500))]);
+    if (blocked && !outtakeAbort) {
+      if (quiet && !saveFile) { canCut = false; throw new Error("Video braucht einen Fingertipp"); }   // erst beim Anschauen/Speichern schneiden
+      outtakesSkipNow = () => { if (pendingMediaTap) pendingMediaTap.cancel(); };
+      await playMedia(v).then(() => v.pause(), () => { outtakeAbort = true; });
+      outtakesSkipNow = null;
+    }
+    if (vidGain) vidGain.gain.value = 0.35;
+
+    // Immer nur den aktuellen und den nächsten Take ausgepackt halten: alle zusammen waren bis zu 120 MB am Handy
+    const ausgepackt = new Map();
+    const auspacken = i => {
+      if (i < reel.length && !ausgepackt.has(i)) ausgepackt.set(i, outtakeAudioCopy(reel[i].buf).then(ab => ctx.decodeAudioData(ab))
+        .catch(e => { console.warn("Outtake decode:", e); return null; }));
+      return ausgepackt.get(i);
+    };
     reportOtProg(0, reel.length, "decode");
-    const decodedBufs = await Promise.all(reel.map(async (ot, idx) => {
-      try {
-        const ab = await outtakeAudioCopy(ot.buf);
-        const buf = await ctx.decodeAudioData(ab);
-        if (idx % 2 === 0 || idx === reel.length - 1) reportOtProg(idx + 1, reel.length, "decode");
-        return buf;
-      } catch (e) {
-        console.warn("Outtake decode:", e);
-        return null;
-      }
-    }));
+    await auspacken(0);
 
     if (auchCachen) {
       try {
@@ -12606,10 +14235,8 @@ async function playOuttakesReel(opts) {
         if (vTrack) try { vTrack.enabled = true; } catch {}
         const aTracks = recDest.stream.getAudioTracks();
         if (!aTracks.length) console.warn("Outtakes: keine Audio-Spur am Recorder");
-        const stream = new MediaStream([
-          ...frames.stream.getVideoTracks(),
-          ...aTracks
-        ]);
+        const stream = frames.stream;
+        aTracks.forEach(t => stream.addTrack(t));
         fileRec = new MediaRecorder(stream, {
           mimeType: mime,
           videoBitsPerSecond: quiet ? 2_500_000 : 3_500_000,
@@ -12627,6 +14254,8 @@ async function playOuttakesReel(opts) {
           recStat.textContent = tt("⚠ Can't record — watch only", "⚠ Aufnehmen nicht möglich — nur Anschauen");
           recStat.style.color = "var(--hot)";
         }
+        canCut = false;
+        if (quiet) throw e;   // ohne Recorder ist ein stiller Durchlauf sinnlos
       }
     }
 
@@ -12637,12 +14266,12 @@ async function playOuttakesReel(opts) {
       reportOtProg(i, reel.length, "cut");
       const ot = reel[i];
       const who = ot.name ? (" · " + ot.name) : "";
-      const lineTxt = String(ot.text || "").trim();
+      const lineTxt = String(linePrimaryText(scene && scene.lines && scene.lines[ot.lineIdx]) || ot.text || "").trim();   // in der eigenen Sprache
       outtakesOverlayLine = lineTxt;
       if (!quiet) {
         if (lab) lab.textContent = "OUTTAKE " + (i + 1) + "/" + reel.length + who;
-        if (lineEl) lineEl.textContent = lineTxt ? ("„" + lineTxt + "“") : "";
-        if (capEl) capEl.textContent = lineTxt ? ("„" + lineTxt + "“") : "";
+        if (lineEl) lineEl.textContent = quoted(lineTxt);
+        if (capEl) capEl.textContent = quoted(lineTxt);
       }
       let src = null;
       try {
@@ -12655,7 +14284,8 @@ async function playOuttakesReel(opts) {
           setTimeout(r, quiet ? 180 : 450);
         });
         if (frames) try { frames.paint(); } catch {}
-        const buf = decodedBufs[i];
+        const buf = await auspacken(i);
+        ausgepackt.delete(i); auspacken(i + 1);
         if (!buf) throw new Error("kein Buffer");
         src = ctx.createBufferSource();
         src.buffer = buf;
@@ -12666,18 +14296,22 @@ async function playOuttakesReel(opts) {
         else if (!quiet) g.connect(ctx.destination);
         if (recDest) g.connect(recDest);
         await Promise.race([v.play().catch(() => {}), new Promise(r => setTimeout(r, 400))]);
+        if (outtakeAbort) break;
         if (frames) try { frames.paint(); } catch {}
-        src.start();
-        const natural = Math.min(buf.duration, Math.max(0.8, (ot.end - ot.t) + 0.4));
+        const lead = Math.min(0.5, Math.max(0, ot.t - v.currentTime));   // Stimme erst, wenn das Bild am Zeilenanfang ist
+        src.start(ctx.currentTime + lead);
+        const natural = lead + Math.min(buf.duration, Math.max(0.8, (ot.end - ot.t) + 0.85));   // so lang läuft auch die Aufnahme nach
         const dur = natural / exportRate;
         await new Promise(r => {
           let done = false;
-          const finish = () => { if (done) return; done = true; clearTimeout(t); r(); };
+          const finish = () => { if (done) return; done = true; clearTimeout(t); if (outtakesSkipNow === skip) outtakesSkipNow = null; r(); };
           const t = setTimeout(finish, dur * 1000 + 40);
           const skip = () => { try { src.stop(); } catch {} finish(); };
+          outtakesSkipNow = skip;
           const btn = $("btn-outtakes-skip");
-          if (btn && !quiet) btn.onclick = skip;
+          if (btn && !quiet) btn.onclick = () => { skipped = true; skip(); };
           src.onended = finish;
+          if (outtakeAbort) skip();   // während des Spulens geschlossen
         });
       } catch (e) { console.warn("Outtake skip:", e); }
       try { if (src) src.stop(); } catch {}
@@ -12701,7 +14335,8 @@ async function playOuttakesReel(opts) {
     const wantSave = saveFile || outtakesSaveWhenReady;
     if (outtakesSaveWhenReady && !saveFile) outtakesSaveWhenReady = false;
 
-    if (fileRec && chunks.length && !outtakeAbort) {
+    const usable = !skipped && !wasHidden && cutGen === outtakesCutGen;
+    if (fileRec && chunks.length && !outtakeAbort && usable) {
       let blob = new Blob(chunks, { type: mime.split(";")[0] });
       // Echte Aufnahme-Länge in Echtzeit (exportRate ist immer 1 beim Mitschnitt)
       const durSec = outtakesRecT0
@@ -12714,7 +14349,8 @@ async function playOuttakesReel(opts) {
         cacheOk = outtakesCache;
         // Nur speichern wenn dieser Lauf explizit mit save:true gestartet wurde
         // (nicht bei saveWhenReady — sonst Doppel-Download mit downloadOuttakes)
-        if (saveFile) {
+        if (saveFile && outtakesNeedTap()) outtakesDidSaveBlob = true;
+        else if (saveFile) {
           const name = (scene?.id || "synchro") + "_outtakes." + endung;
           try {
             const wie = await saveBlob(blob, name);
@@ -12735,13 +14371,15 @@ async function playOuttakesReel(opts) {
         } else {
           status("play-status", tt("✅ Outtakes done — ready to save now!", "✅ Outtakes durch — Speichern ist jetzt sofort bereit!"));
         }
-      } else if (wantSave) {
-        status("play-status", tt("⚠ Outtakes capture was empty — keep the window in front and try again.", "⚠ Outtakes-Mitschnitt war leer — Fenster im Vordergrund lassen und nochmal versuchen."), true);
+      } else {
+        canCut = false;
+        if (wantSave) status("play-status", tt("⚠ Outtakes capture was empty — keep the window in front and try again.", "⚠ Outtakes-Mitschnitt war leer — Fenster im Vordergrund lassen und nochmal versuchen."), true);
       }
-    } else if (wantSave && !outtakeAbort) {
+    } else if (wantSave && !outtakeAbort && !skipped && cutGen === outtakesCutGen) {
       status("play-status", tt("⚠ Outtakes capture failed — keep the tab in front and save again.", "⚠ Outtakes-Mitschnitt fehlgeschlagen — Tab im Vordergrund lassen und nochmal speichern."), true);
     }
   } catch (e) {
+    canCut = false;
     console.warn("Outtakes-Reel Fehler:", e);
     if (saveFile) status("play-status", tt("⚠ Outtakes error — please save again.", "⚠ Outtakes-Fehler — bitte nochmal speichern."), true);
   } finally {
@@ -12763,10 +14401,11 @@ async function playOuttakesReel(opts) {
     outtakesPlaying = false;
     outtakesQuietJob = false;
     if (auchCachen) resolveOuttakesCachePending(cacheOk);
-    // Nach abgebrochenem Precache (wegen Premiere) später nochmal versuchen
-    if (!cacheOk && outtakes.length && !outtakesCacheReady()) {
+    // Abgebrochen (Premiere, Anschauen), übersprungen oder am Handy nur angeschaut → später still schneiden
+    if (canCut && !cacheOk && outtakes.length && !outtakesCacheReady()) {
       try { scheduleOuttakesPrecache(); } catch {}
     }
+    document.removeEventListener("visibilitychange", onHide);
     outtakesOverlayLine = "";
     if (capEl) capEl.textContent = "";
     if (recStat) { recStat.style.display = "none"; recStat.style.color = ""; }
@@ -12777,8 +14416,20 @@ async function playOuttakesReel(opts) {
   }
 }
 
+let outtakesSaveBusy = false;
 async function downloadOuttakes() {
-  if (!outtakes.length) return;
+  if (!outtakes.length || outtakesSaveBusy) return;   // Doppelklick speicherte zweimal
+  outtakesSaveBusy = true;
+  try { await downloadOuttakesNow(); } finally { outtakesSaveBusy = false; }
+}
+/** iOS öffnet das Teilen-Menü nur direkt nach einem Fingertipp — der ist nach dem Schneiden verbraucht. */
+function outtakesNeedTap() {
+  if (!IS_IOS || (navigator.userActivation && navigator.userActivation.isActive)) return false;
+  status("play-status", tt("✅ Outtakes are ready — now tap “Save now” once more.", "✅ Outtakes sind fertig — jetzt nochmal auf „Sofort speichern“ tippen."));
+  SFX.done(); updateOuttakesBtn();
+  return true;
+}
+async function downloadOuttakesNow() {
   // Schon fertig vom Hintergrund-Schnitt?
   if (outtakesCacheReady()) {
     const name = (scene?.id || "synchro") + "_outtakes." + outtakesCache.endung;
@@ -12794,11 +14445,13 @@ async function downloadOuttakes() {
     status("play-status", tt("⏳ Outtakes still cutting — progress is above …", "⏳ Outtakes werden noch geschnitten — Fortschritt steht oben …"));
     updateOuttakesBtn();
     try {
-      if (outtakesCachePending) {
+      while (outtakesCachePending || outtakesWatchWaiting) {   // „Anschauen“ bricht den stillen Schnitt ab und schneidet selbst mit
+        if (!outtakesCachePending) { await new Promise(r => setTimeout(r, 50)); continue; }
         const c = await outtakesCachePending;
         if (c && c.blob && c.blob.size > 1000) {
           // Falls Precache selbst schon gespeichert hat (saveWhenReady), fertig
           if (!outtakesCacheReady()) outtakesCache = c;
+          if (outtakesNeedTap()) return;
           const name = (scene?.id || "synchro") + "_outtakes." + c.endung;
           const wie = await saveBlob(c.blob, name);
           if (wie === "abort") return status("play-status", tt("Outtakes save cancelled.", "Outtakes-Speichern abgebrochen."));
@@ -12807,13 +14460,16 @@ async function downloadOuttakes() {
           updateOuttakesBtn();
           return;
         }
-      } else {
+        await new Promise(r => setTimeout(r, 0));
+      }
+      {
         // Quiet läuft, Pending fehlt kurz — auf Ende warten
         const t0 = performance.now();
         while (outtakesPlaying && performance.now() - t0 < 120000) {
           await new Promise(r => setTimeout(r, 100));
         }
         if (outtakesCacheReady()) {
+          if (outtakesNeedTap()) return;
           const name = (scene?.id || "synchro") + "_outtakes." + outtakesCache.endung;
           const wie = await saveBlob(outtakesCache.blob, name);
           if (wie === "abort") return status("play-status", tt("Outtakes save cancelled.", "Outtakes-Speichern abgebrochen."));
@@ -12842,6 +14498,7 @@ async function downloadOuttakes() {
   }
   if (outtakesCacheReady()) {
     outtakesSaveWhenReady = false;
+    if (outtakesNeedTap()) return;
     const name = (scene?.id || "synchro") + "_outtakes." + outtakesCache.endung;
     const wie = await saveBlob(outtakesCache.blob, name);
     if (wie === "abort") return status("play-status", tt("Outtakes save cancelled.", "Outtakes-Speichern abgebrochen."));
@@ -12861,10 +14518,7 @@ $("btn-outtakes") && ($("btn-outtakes").onclick = () => {
 $("btn-outtakes-dl") && ($("btn-outtakes-dl").onclick = () => { SFX.click(); downloadOuttakes(); });
 $("btn-outtakes-dl-overlay") && ($("btn-outtakes-dl-overlay").onclick = () => { SFX.click(); downloadOuttakes(); });
 $("btn-outtakes-close") && ($("btn-outtakes-close").onclick = () => {
-  outtakeAbort = true;
-  silenceOuttakesTransBus();
-  $("outtakes-overlay").classList.remove("show");
-  const v = $("outtakes-video"); if (v) v.pause();
+  abortOuttakes();
 });
 // Beep-Schalter (Leiste + Overlay) — speichert lokal, invalidiert Outtakes-Cache
 (() => {
@@ -12875,7 +14529,7 @@ $("btn-outtakes-close") && ($("btn-outtakes-close").onclick = () => {
     el.onchange = () => {
       setOuttakesBeepOn(el.checked);
       // Anderer Beep-Stand → altes Reel-Video verwerfen
-      outtakesCache = null;
+      outtakesCutStale();
       updateOuttakesBtn();
       scheduleOuttakesPrecache();
     };
@@ -12912,7 +14566,7 @@ $("btn-outtakes-close") && ($("btn-outtakes-close").onclick = () => {
     stripRoleFx = !!sx.checked;
     try { localStorage.setItem("ss_strip_role_fx", stripRoleFx ? "1" : "0"); } catch {}
     const l = myLines[curLine];
-    if (l) { renderFxPicker(l); fxPreviewCacheKey = null; if (fxPreviewSrc) startFxPreview(); }
+    if (l) { renderFxPicker(l); if (fxPreviewSrc || fxPreviewBusy) startFxPreview(); }
     SFX.click();
   };
 })();
@@ -12922,22 +14576,36 @@ $("btn-outtakes-close") && ($("btn-outtakes-close").onclick = () => {
 // WARTE-ARENA 3+4: Reaktions-Duell & Tipp-Renner
 // ═════════════════════════════════════════════════════════════
 // — Reaktion —
-let rxWaiting = false, rxGreenAt = 0, rxDone = false;
+let rxWaiting = false, rxGreenAt = 0, rxDone = false, rxOverAt = 0;
+let rxTimer = null, rxHideTimer = null, tpHideTimer = null, rxStartT = 0;   // gehören immer zur laufenden Runde
 const rxScores = new Map(), tpScores = new Map();
 
 $("btn-rx-start").onclick = () => {
-  const delay = 1500 + Math.random() * 3500;
-  if (isHost) { broadcast({ t: "rxGo", delay }); rxRun(delay); }
+  if (isHost) mgHostStart("rx");
   else sendHost({ t: "mg", k: "rxStart" });
 };
+function rxHide(ms) {
+  clearTimeout(rxHideTimer);
+  rxHideTimer = setTimeout(() => {
+    rxWaiting = false;
+    $("rx-pad").style.display = "none"; $("btn-rx-start").style.display = "";
+  }, ms);
+}
 function rxRun(delay) {
+  // Reste der vorigen Runde weg: sonst wurde es zu früh grün oder das Feld verschwand mittendrin
+  clearTimeout(rxTimer);
+  if (!onWaitScreen()) return;
+  mgJoin("rx");
+  rxStartT = performance.now();
+  rxOverAt = rxStartT + delay + 2500;            // bis dahin läuft die Runde für alle
+  rxHide(delay + 9000);                          // wer gar nicht klickt, bekommt den Start-Knopf zurück
   rxWaiting = true; rxDone = false;
   $("rx-pad").style.display = ""; $("btn-rx-start").style.display = "none";
   $("rx-result").innerHTML = "";
   const pad = $("rx-pad");
   pad.style.background = "#5c1a1e"; pad.textContent = tt("WAIT FOR GREEN …", "WARTE AUF GRÜN …");
   rxGreenAt = 0;
-  setTimeout(() => {
+  rxTimer = setTimeout(() => {
     if (!rxWaiting) return;
     rxGreenAt = performance.now();
     pad.style.background = "#1a5c34"; pad.textContent = tt("NOW! CLICK!", "JETZT! KLICK!");
@@ -12946,11 +14614,12 @@ function rxRun(delay) {
 }
 $("rx-pad") && ($("rx-pad").onclick = () => {
   if (!rxWaiting || rxDone) return;
+  if (performance.now() - rxStartT < 400) return;   // zweiter Klick vom Doppelklick auf „Runde starten“
   rxDone = true; rxWaiting = false;
   let ms;
   if (!rxGreenAt) { ms = 9999; $("rx-pad").textContent = tt("TOO EARLY! 😅", "ZU FRÜH! 😅"); SFX.err(); }
   else { ms = Math.round(performance.now() - rxGreenAt); $("rx-pad").textContent = ms + " ms!"; SFX.ok(); }
-  setTimeout(() => { $("rx-pad").style.display = "none"; $("btn-rx-start").style.display = ""; }, 1200);
+  rxHide(Math.max(1200, rxOverAt - performance.now()));   // neu starten erst, wenn auch die anderen durch sind
   if (isHost) mgScore("rx", myId, ms); else sendHost({ t: "mg", k: "rxScore", ms });
 });
 
@@ -12960,51 +14629,109 @@ const TP_PHRASES_EN = ["synchronstudio running hot", "clickers gonna speak", "mi
 function tpPhrases() { return getLang() === "de" ? TP_PHRASES_DE : TP_PHRASES_EN; }
 let tpPhrase = "", tpStartT = 0, tpDone = false;
 $("btn-tp-start").onclick = () => {
-  const phrase = tpPhrases()[Math.floor(Math.random() * tpPhrases().length)];
-  if (isHost) { broadcast({ t: "tpGo", phrase }); tpRun(phrase); }
+  if (isHost) mgHostStart("tp");
   else sendHost({ t: "mg", k: "tpStart" });
 };
+// Handy-Tastaturen machen aus ' automatisch ’ und setzen gern doppelte Leerzeichen — der Satz ließ sich damit nie
+// fertig tippen. Und nicht jede Tastatur hat ä/ö/ü/ß: ae/oe/ue/ss gilt auch.
+const tpPlain = s => String(s).toLowerCase().replace(/ß/g, "ss").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/([aou])e/g, "$1")
+  .replace(/[\u2018\u2019\u201b\u00b4`]/g, "'").replace(/\s+/g, " ").trim();
+function tpHide(ms) {
+  clearTimeout(tpHideTimer);
+  tpHideTimer = setTimeout(() => { $("tp-area").style.display = "none"; $("btn-tp-start").style.display = ""; }, ms);
+}
 function tpRun(phrase) {
+  if (!onWaitScreen()) return;
+  mgJoin("tp");
+  tpHide(62000);   // wer nicht mittippt, bekommt den Start-Knopf zurück
   tpPhrase = phrase; tpDone = false; tpStartT = performance.now();
   $("tp-area").style.display = ""; $("btn-tp-start").style.display = "none";
   $("tp-result").innerHTML = "";
-  $("tp-phrase").textContent = "„" + phrase + "“";
+  $("tp-phrase").textContent = quoted(phrase);
   const inp = $("tp-input");
-  inp.value = ""; inp.disabled = false; inp.focus();
+  inp.value = ""; inp.disabled = false;
+  inp.onpaste = inp.ondrop = e => e.preventDefault();   // abtippen, nicht einfügen
+  // Wer gerade etwas anderes spielt, soll weder Fokus (F/J!) noch Scrollposition verlieren
+  if (!BG.running && !cbActive && !rxWaiting && !drawing) inp.focus();
   inp.oninput = () => {
     if (tpDone) return;
-    if (inp.value.trim().toLowerCase() === tpPhrase) {
+    if (tpPlain(inp.value) === tpPlain(tpPhrase)) {
       tpDone = true; inp.disabled = true;
       const ms = Math.round(performance.now() - tpStartT);
       $("tp-phrase").textContent = "✅ " + (ms / 1000).toFixed(2) + "s!";
       SFX.ok();
-      setTimeout(() => { $("tp-area").style.display = "none"; $("btn-tp-start").style.display = ""; }, 1200);
+      tpHide(20000);   // das Ergebnis schließt das Feld — neu starten erst, wenn auch die anderen durch sind
       if (isHost) mgScore("tp", myId, ms); else sendHost({ t: "mg", k: "tpScore", ms });
     }
   };
 }
 
+// — Runden (Host): Werte zählen nur, solange die Runde offen ist. Vorher mischten sich Werte der Vorrunde
+// in die neue, und wer zu spät meldete, bekam eine eigene Liste und damit immer den Sieg. —
+const MG_MAX = { rx: 9999, tp: 600000 };          // rx: 9999 = zu früh
+const mgScores = { cb: cbScores, rx: rxScores, tp: tpScores };
+const mgOpen = { cb: false, rx: false, tp: false }, mgTimers = {}, mgStartedAt = {}, mgBusyTill = { cb: 0, rx: 0, tp: 0 };
+const mgIn = { cb: new Set(), rx: new Set(), tp: new Set() };   // wer mitspielt — haben alle gemeldet, kommt das Ergebnis sofort
+let rxHostGreen = 0;
+function mgJoin(game) { if (isHost) mgJoined(game, myId); else sendHost({ t: "mg", k: "in", game }); }
+function mgJoined(game, pid) { if (mgIn[game] && mgOpen[game]) mgIn[game].add(pid); }
+function mgAllIn(game) {
+  const da = [...mgIn[game]].filter(id => players.some(p => p.id === id && !p.offline));
+  return da.length > 0 && da.every(id => mgScores[game].has(id)) && performance.now() - mgStartedAt[game] > 1500;
+}
+function mgFinishIn(game, ms) { clearTimeout(mgTimers[game]); mgTimers[game] = setTimeout(() => mgFinish(game), ms); }
+function mgHostStart(game) {
+  if (!isHost) return;
+  const now = performance.now();
+  if (mgOpen[game] && now < mgBusyTill[game]) return;       // Doppelklick oder zwei Starter gleichzeitig
+  mgFinish(game);                                           // Vorrunde noch offen → jetzt auswerten
+  mgOpen[game] = true; mgStartedAt[game] = now; mgIn[game].clear(); mgScores[game].clear();
+  if (game === "cb") {
+    mgBusyTill.cb = now + 11000; mgFinishIn("cb", 13000);
+    broadcast({ t: "cbGo" }); cbRun();
+  } else if (game === "rx") {
+    const delay = 1500 + Math.random() * 3500;
+    rxHostGreen = now + delay; mgBusyTill.rx = rxHostGreen + 2400; mgFinishIn("rx", delay + 8000);
+    broadcast({ t: "rxGo", delay }); rxRun(delay);
+  } else {
+    const phs = tpPhrases(), phrase = phs[Math.floor(Math.random() * phs.length)];
+    mgBusyTill.tp = now + 5000; mgFinishIn("tp", 60000);    // schafft es keiner, wird der Startknopf trotzdem wieder frei
+    broadcast({ t: "tpGo", phrase }); tpRun(phrase);
+  }
+}
+function mgFinish(game) {
+  clearTimeout(mgTimers[game]);
+  if (!mgOpen[game]) return;
+  mgOpen[game] = false;
+  const dir = game === "cb" ? -1 : 1;
+  const list = [...mgScores[game].entries()].sort((a, b) => dir * (a[1] - b[1]));
+  mgScores[game].clear();
+  if (game === "cb") { broadcast({ t: "cbResult", list }); cbShowResult(list); }
+  else { broadcast({ t: "mgResult", game, list }); mgShowResult(game, list); }
+  const [a, b] = list;
+  const gilt = a && (game === "cb" ? a[1] > 0 : a[1] < MG_MAX[game]);
+  if (gilt && b && b[1] !== a[1]) addWin(a[0]);             // allein oder Gleichstand → kein Sieg
+}
+function mgAbort() {
+  for (const g of ["cb", "rx", "tp"]) { clearTimeout(mgTimers[g]); mgOpen[g] = false; mgScores[g].clear(); mgIn[g].clear(); }
+}
 // — Auswertung (Host sammelt, kleinste Zeit gewinnt) —
 function mgScore(game, pid, ms) {
-  if (game !== "rx" && game !== "tp") return;
+  if ((game !== "rx" && game !== "tp") || !mgOpen[game]) return;
   ms = Number(ms);
-  ms = Number.isFinite(ms) ? Math.max(0, Math.min(9999, Math.round(ms))) : 9999;
-  const map = game === "rx" ? rxScores : tpScores;
-  map.set(pid, ms);
-  clearTimeout(mgScore["_t" + game]);
-  mgScore["_t" + game] = setTimeout(() => {
-    const list = [...map.entries()].sort((a, b) => a[1] - b[1]);
-    broadcast({ t: "mgResult", game, list });
-    mgShowResult(game, list);
-    if (list.length && list[0][1] < 9999) addWin(list[0][0]);
-    map.clear();
-  }, game === "rx" ? 4000 : 15000);
+  ms = Number.isFinite(ms) ? Math.max(0, Math.min(MG_MAX[game], Math.round(ms))) : MG_MAX[game];
+  mgScores[game].set(pid, ms);
+  // Reaktion: nach einem Frühstart warten, bis die anderen überhaupt Grün hatten
+  mgFinishIn(game, mgAllIn(game) ? 500 : game === "rx" ? Math.max(3000, rxHostGreen + 4000 - performance.now()) : 15000);
 }
 function mgShowResult(game, list) {
+  // Runde ist vorbei — auch für alle, die nicht geklickt / nicht fertig getippt haben. Den eigenen Wert noch kurz stehen lassen.
+  if (game === "rx") { clearTimeout(rxTimer); rxWaiting = false; rxHide(rxDone && list.length ? 700 : 0); }
+  else { const fertig = tpDone; tpDone = true; tpHide(fertig && list.length ? 700 : 0); }
   const el = $(game === "rx" ? "rx-result" : "tp-result");
-  el.innerHTML = list.map(([pid, ms], i) =>
-    `<div>${i === 0 ? "🏆" : i === 1 ? "🥈" : i === 2 ? "🥉" : "•"} <b>${esc(nameOf(pid))}</b> — ${ms >= 9999 ? tt("too early 😅", "zu früh 😅") : game === "rx" ? ms + " ms" : (ms / 1000).toFixed(2) + "s"}</div>`).join("");
-  if (onWaitScreen()) SFX.done();
+  el.innerHTML = list.map(([pid, ms]) => [pid, zahl(ms, 600000)]).map(([pid, ms], i, all) =>
+    `<div>${mgMedal(all, ms, game === "tp" || ms < 9999)} <b>${esc(nameOf(pid))}</b> — ${game === "tp" ? (ms / 1000).toFixed(2) + "s" : ms >= 9999 ? tt("too early 😅", "zu früh 😅") : ms + " ms"}</div>`).join("");
+  if (list.length && onWaitScreen()) SFX.done();
 }
 
 // ═════════════════════════════════════════════════════════════
@@ -13015,17 +14742,22 @@ const collected = new Map();   // role → items
 // ── Redo starten: springt für GENAU eine Line zurück in die Booth-Aufnahme ──
 function redoLine(lineIdx, fromScreen, tool) {
   if (premiereLocked) return;
-  const idxInMyLines = myLines.findIndex(l => l.idx === lineIdx);
-  if (idxInMyLines < 0) return;
+  let idxInMyLines = myLines.findIndex(l => l.idx === lineIdx);
+  if (idxInMyLines < 0) {   // Seite neu geladen: die eigene Liste ist leer, die Lines stehen aber im Panel
+    const meine = myRoles();
+    myLines = scene.lines.map((l, i) => ({ ...l, idx: i })).filter(l => l.chars.some(c => meine.includes(c)));
+    idxInMyLines = myLines.findIndex(l => l.idx === lineIdx);
+    if (idxInMyLines < 0) return;
+  }
   redoMode = lineIdx;
   redoReturnScreen = fromScreen;
   curLine = idxInMyLines;
   const bv = $("booth-video");
-  bv.src = sceneVideoSrc();
-  const rid = roleOfLine(scene.lines[lineIdx]) ?? myRole();   // Rolle DIESER Line (bei Mehrfachrollen)
+  setSceneFilm(bv);
+  const rid = myRoleOfLine(scene.lines[lineIdx]) ?? myRole();   // Rolle DIESER Line (bei Mehrfachrollen)
   const av = scene.avatars?.[String(rid)];
   $("booth-avatar").style.display = av ? "" : "none";
-  if (av) $("booth-avatar").src = assetUrl(av);
+  if (av) $("booth-avatar").src = av;
   const lineRole = roleOf(rid) || { name: "?" };
   $("booth-rolename").textContent = lineRole.name + tt(" (fix)", " (Korrektur)");
   setBar("booth-bar", 30);
@@ -13040,7 +14772,7 @@ function redoLine(lineIdx, fromScreen, tool) {
 
 // ── Redo abschließen: aktualisierten Take an den Host schicken, zurück zur Warte-/Premiere-Ansicht ──
 function finishRedo() {
-  stopBoothPlayback();
+  stopBoothSound();
   const l = myLines[curLine];
   const buf = takes[l.idx];
   const startAt = l.t + lineShift(l);
@@ -13058,19 +14790,21 @@ function finishRedo() {
   const ots = serializeOuttakes(true);
   if (buf && buf !== "SKIP") {
     if (isHost) {
-      applyTrackUpdate(roleOfLine(scene.lines[lineIdx]) ?? myRole(), lineIdx, startAt, buf, effect, gate, boost, fxAmount, pan);
+      applyTrackUpdate(myRoleOfLine(scene.lines[lineIdx]) ?? myRole(), lineIdx, startAt, buf, effect, gate, boost, fxAmount, pan);
       ingestOuttakesFromPlayer(myId, myName, ots);
-    } else sendHost({
-      t: "trackUpdate", role: roleOfLine(scene.lines[lineIdx]) ?? myRole(), lineIdx, startAt, buf,
+    } else abgeben({
+      t: "trackUpdate", kid: outtakeUid(), role: myRoleOfLine(scene.lines[lineIdx]) ?? myRole(), lineIdx, startAt, buf,
       effect, gate, boost, fxAmount, pan,
       // Meta ohne Audio-Buffer — PeerJS streicht Nebenfelder neben buf manchmal
       trackMeta: { effect, gate, boost, fxAmount, pan },
       outtakes: ots,
       name: myName,
     });
-  } else if (ots.length) {
-    if (isHost) ingestOuttakesFromPlayer(myId, myName, ots);
-    else sendHost({ t: "trackUpdate", role: roleOfLine(scene.lines[lineIdx]) ?? myRole(), lineIdx, startAt, buf: null, outtakes: ots, name: myName });
+  } else {
+    // „Original lassen“: der alte Take muss aus dem Mix — vorher hieß es „aktualisiert“ und er lief trotzdem
+    const skip = buf === "SKIP", rolle = myRoleOfLine(scene.lines[lineIdx]) ?? myRole();
+    if (isHost) { if (skip) removeTrackLine(rolle, lineIdx); if (ots.length) ingestOuttakesFromPlayer(myId, myName, ots); }
+    else if (skip || ots.length) abgeben({ t: "trackUpdate", kid: outtakeUid(), role: rolle, lineIdx, startAt, buf: null, skip, outtakes: ots, name: myName });
   }
   status(back === "scr-playback" ? "play-status" : "wait-status", tt("✅ Line updated! It’ll be in the final mix.", "✅ Line aktualisiert! Wird im Endergebnis berücksichtigt."));
   renderRedoPanel("redo-panel-wait");
@@ -13082,14 +14816,16 @@ function finishRedo() {
 function renderRedoPanel(containerId) {
   const el = $(containerId);
   if (!el) return;
-  if (premiereLocked || !scene || !scene.lines) { el.innerHTML = ""; return; }
+  // Duell/Team-Battle: abgegeben ist abgegeben. Der Knopf versprach „aktualisiert“, die Änderung kam aber nie an.
+  const versus = (match.mode === "duell" && duelInfo) || (match.mode === "team" && teamInfo);
+  if (premiereLocked || versus || !scene || !scene.lines) { el.innerHTML = ""; return; }
   const meine = myRoles();
   if (!meine.length) { el.innerHTML = ""; return; }   // Zuschauer haben nichts zu korrigieren
   // Alle eigenen Rollen — wer zwei Rollen sprach, konnte vorher nur die Lines der ersten neu aufnehmen
   const mine = scene.lines.map((l, i) => ({ ...l, idx: i })).filter(l => l.chars.some(c => meine.includes(c)));
   if (!mine.length) { el.innerHTML = ""; return; }
   const fromScreen = containerId === "redo-panel-wait" ? "scr-wait" : "scr-playback";
-  el.innerHTML = `<div class="tag" style="margin:10px 0 6px">${esc(tt("🔁 Not happy with one of your lines?", "🔁 Eine deiner Lines noch nicht zufrieden?"))}</div>` +
+  el.innerHTML = `<div class="tag" style="margin:10px 0 6px">${esc(tt("🔁 Not happy with one of your lines?", "🔁 Mit einer deiner Lines noch nicht zufrieden?"))}</div>` +
     mine.map(l => `<div class="row" style="justify-content:space-between;background:#14141b;border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin-bottom:6px;gap:10px">
       <span style="font-size:.85rem;flex:1">${esc(linePrimaryText(l).slice(0, 55))}${linePrimaryText(l).length > 55 ? "…" : ""}</span>
       ${takes[l.idx] && takes[l.idx] !== "SKIP" ? `<button class="ghost redo-btn" data-idx="${l.idx}" data-tool="shift" style="padding:5px 12px;font-size:.8rem;white-space:nowrap">${esc(tt("↔ Shift", "↔ Verschieben"))}</button>` : ""}
@@ -13099,6 +14835,13 @@ function renderRedoPanel(containerId) {
 }
 
 // ── Host: patcht einen einzelnen Take in den bestehenden Mix und verteilt neu ──
+/** Host: Line beim Nachbessern doch auf Original gestellt → Take aus dem Mix nehmen. */
+function removeTrackLine(role, lineIdx) {
+  if (premiereLocked) return;
+  const ohne = items => items.filter(it => it.idx !== lineIdx);
+  if (!finalTracksData) { if (collected.has(role)) collected.set(role, ohne(collected.get(role))); return; }
+  publishMix(finalTracksData.map(tr => tr.role === role ? { role, items: ohne(tr.items) } : tr));
+}
 async function applyTrackUpdate(role, lineIdx, startAt, rawBuf, effect, gate, boost, fxAmount, pan) {
   if (premiereLocked) return;   // Premiere läuft schon — ein neuer Mix würde sie bei allen abbrechen
   try {
@@ -13122,21 +14865,52 @@ async function applyTrackUpdate(role, lineIdx, startAt, rawBuf, effect, gate, bo
 
 
 // ── Duell: beide Einreichungen sammeln, dann zwei komplette Mixe bauen ──
+let duelFirstSubAt = 0;          // Host: seit wann auf den zweiten Duellanten gewartet wird
+/** Namen gleich mitgeben: verlässt ein Duellant nach dem Abgeben den Raum, stand sonst überall „?“. */
+function newDuelInfo(roleId, aId, bId) {
+  duelFirstSubAt = 0;
+  return { roleId, aId, bId, names: { [aId]: nameOf(aId), [bId]: nameOf(bId) } };
+}
+function duelName(id) { return players.some(p => p.id === id) ? nameOf(id) : (duelInfo && duelInfo.names && duelInfo.names[id]) || "?"; }
 function collectDuelSubmit(playerId, items) {
-  if (!isHost || !duelInfo || (playerId !== duelInfo.aId && playerId !== duelInfo.bId)) return;
+  if (!isHost || !duelInfo || versusShow || (playerId !== duelInfo.aId && playerId !== duelInfo.bId)) return;
   duelSubs[playerId] = Array.isArray(items) ? items : [];
-  if (duelSubs[duelInfo.aId] && duelSubs[duelInfo.bId]) assembleDuelMixes();
+  if (!duelFirstSubAt) duelFirstSubAt = Date.now();
+  maybeFinishDuel();
+}
+function maybeFinishDuel(force) {
+  if (!isHost || !duelInfo || versusShow || match.mode !== "duell") return;
+  if (!force && !(duelSubs[duelInfo.aId] && duelSubs[duelInfo.bId])) {
+    clearTimeout(forceMixTimer);
+    forceMixTimer = setTimeout(syncForceMixBtn, 45000);
+    syncForceMixBtn();
+    return;
+  }
+  assembleDuelMixes();
+  syncForceMixBtn();
+}
+/** Host: beide Versionen an alle schicken und selbst vorbereiten. */
+function publishVersus(t, dataA, dataB) {
+  clearShow();
+  showId = newShowId();
+  versusShow = { t, dataA, dataB, started: false };
+  broadcast(versusMsg());
+  loadDuelSequence(dataA, dataB, t === "teamReady" ? teamInfo : duelInfo);
 }
 function assembleDuelMixes() {
   if (!isHost) return;
-  const dataA = [{ role: duelInfo.roleId, items: duelSubs[duelInfo.aId] }];
-  const dataB = [{ role: duelInfo.roleId, items: duelSubs[duelInfo.bId] }];
-  broadcast({
-    t: "duelReady", dataA, dataB, duelInfo,
-    metaA: metaMapsFromTracks(dataA),
-    metaB: metaMapsFromTracks(dataB),
-  });
-  loadDuelSequence(dataA, dataB, duelInfo);
+  // Fehlt ein Take (Duellant hängt, Host drückt „trotzdem starten“), spricht dort die Originalstimme
+  publishVersus("duelReady",
+    [{ role: duelInfo.roleId, items: duelSubs[duelInfo.aId] || [] }],
+    [{ role: duelInfo.roleId, items: duelSubs[duelInfo.bId] || [] }]);
+}
+/** Ein Duellant ist endgültig weg, bevor er aufgenommen hat — ohne ihn gibt es kein Duell. Vorher blieb der Raum hier hängen. */
+function abortDuelWithout(p) {
+  if (!isHost || !duelInfo || versusShow || match.mode !== "duell") return;
+  if ((p.id !== duelInfo.aId && p.id !== duelInfo.bId) || duelSubs[p.id]) return;
+  if (!["scr-booth", "scr-wait", "scr-record"].includes(aktuellePhase()) && !pendingGoLines) return;
+  duelBackToLobby();
+  status("lobby-status", tt("🥊 Duel cancelled — ", "🥊 Duell abgebrochen — ") + p.name + tt(" left the room.", " hat den Raum verlassen."), true);
 }
 
 // ── Beide Versionen nacheinander abspielen, dann Abstimm-Screen zeigen ──
@@ -13150,7 +14924,7 @@ async function decodeDuelData(data) {
       try {
         const ab = await toArrayBuffer(item.buf);
         if (stale()) return [];
-        items.push({ role: track.role, startAt: item.startAt, lineIdx: item.idx, buffer: await processTake(ctx, await ctx.decodeAudioData(ab), item.gate, item.effect || (roleOf(track.role) || {}).effect, item.fxAmount), effect: item.effect, fxAmount: item.fxAmount, boost: item.boost, pan: item.pan });
+        items.push({ role: track.role, startAt: item.startAt, lineIdx: item.idx, buffer: await processTake(ctx, await ctx.decodeAudioData(ab), item.gate, item.effect || effectiveRole(roleOf(track.role) || {}, scene.lines && scene.lines[item.idx]).effect, item.fxAmount), effect: item.effect, fxAmount: item.fxAmount, boost: item.boost, pan: item.pan });
       } catch (e) { console.warn("Duell-Spur kaputt:", e); }
       if (stale()) return [];
     }
@@ -13177,20 +14951,45 @@ async function decodeDuelData(data) {
   return items;
 }
 
-async function loadDuelSequence(dataA, dataB, info) {
+/** Duell/Team-Battle benutzen denselben Bildschirm wie die Premiere, aber ohne deren Knöpfe. Beim
+ *  nächsten normalen Durchlauf müssen sie zurückkommen — vorher blieben „Nochmal abspielen“,
+ *  „Speichern“, „Neue Runde“ und „Andere Szene“ nach einem Duell für den Rest des Abends weg. */
+let versusUi = false;
+function setVersusUi(on) {
+  versusUi = !!on;
+  for (const id of ["btn-replay", "btn-download-audio", "btn-download", "btn-again", "btn-back", "btn-outtakes", "btn-outtakes-dl"]) {
+    const b = $(id); if (b) b.style.display = on ? "none" : "";
+  }
+  if (!on) return;
+  // „X/Y geladen“ und der Premieren-Start gelten hier nicht
+  $("prem-status").textContent = "";
+  for (const id of ["btn-prem-start", "btn-prem-autobal", "btn-prem-pause", "prem-bar", "prem-bar-label", "prem-load-wrap"]) {
+    const b = $(id); if (b) b.style.display = "none";
+  }
+  clearLoadReassure("prem");
+}
+
+/** Der Host hat ohne uns weitergemacht: Aufnahme, Kabinen-Video und ON AIR beenden. */
+function kabineVerlassen() {
+  if (recording || recBusy || rtMicHold) stopSceneRecordings();
+  if (aktuellePhase() !== "scr-booth") return;
+  stopBoothSound();
+  cancelAnimationFrame(vizRAF);
+  $("onair").classList.remove("live");
+}
+async function loadDuelSequence(dataA, dataB, info, erneut) {
   const token = ++mixLoadToken, selectedScene = scene;
   const stale = () => token !== mixLoadToken || selectedScene !== scene;
-  pendingDuelGo = false;
-  window.__duelRunSequence = null;
+  if (!erneut) pendingDuelGo = false;
+  pendingGoLines = pendingGoRealtime = false;   // wie in loadMix
+  window.__duelRunSequence = window.__duelHostGo = null;
+  $("btn-duel-play-start").style.display = "none";   // Wird wegen eines Nachzüglers neu gebaut: Start erst wieder, wenn beide Versionen fertig sind
   const isTeam = !!(info && info.kind === "team");
   if (isTeam) teamInfo = info;
   else duelInfo = info;
+  kabineVerlassen();
   show("scr-playback");
-  $("btn-replay").style.display = "none"; $("btn-download-audio").style.display = "none";
-  $("btn-download").style.display = "none"; $("btn-again").style.display = "none"; $("btn-back").style.display = "none";
-  const otDuel = $("btn-outtakes"); if (otDuel) otDuel.style.display = "none";
-  $("prem-status").textContent = "";   // veraltete "X/Y geladen"-Anzeige vom normalen Modus ausblenden, gilt hier nicht
-  $("btn-prem-start").style.display = "none";
+  setVersusUi(true); renderRedoPanel("redo-panel-prem");   // sonst stehen dort noch Zeilen einer abgebrochenen Runde
   status("play-status", (isTeam ? "⚔ " : "🥊 ") + tt("Preparing both versions …", "Bereite beide Versionen vor …"));
 
   const itemsA = await decodeDuelData(dataA);
@@ -13199,12 +14998,13 @@ async function loadDuelSequence(dataA, dataB, info) {
   if (stale()) return;
 
   const pv = $("play-video");
-  pv.src = sceneVideoSrc();
+  ambilightCanvasOk = true;
+  setSceneFilm(pv);
   attachPrompter(pv, $("play-prompter"), null);
   try { await waitCanPlay(pv, 30000); }
   catch (error) {
     if (stale()) return;
-    loadFailure("play-status", () => loadDuelSequence(dataA, dataB, info));
+    loadFailure("play-status", () => loadDuelSequence(dataA, dataB, info, true));
     return;
   }
 
@@ -13229,17 +15029,17 @@ async function loadDuelSequence(dataA, dataB, info) {
     sequenceStarted = true;
     $("btn-duel-play-start").style.display = "none";
     if (stale()) return;
-    await playOnce(itemsA, "Take 1: " + (isTeam ? teamIcon("a") + " " + teamLabel("a") + " (" + teamNames("a", info.a) + ")" : nameOf(info.aId)));
+    await playOnce(itemsA, "Take 1: " + (isTeam ? teamIcon("a") + " " + teamLabel("a") + " (" + teamNames("a", info.a) + ")" : duelName(info.aId)));
     if (stale()) return;
     for (let s = 3; s >= 1; s--) { if (stale()) return; status("play-status", tt("⏳ Take 2 in ", "⏳ Take 2 in ") + s + " …"); await new Promise(r => setTimeout(r, 1000)); }
     if (stale()) return;
-    await playOnce(itemsB, "Take 2: " + (isTeam ? teamIcon("b") + " " + teamLabel("b") + " (" + teamNames("b", info.b) + ")" : nameOf(info.bId)));
+    await playOnce(itemsB, "Take 2: " + (isTeam ? teamIcon("b") + " " + teamLabel("b") + " (" + teamNames("b", info.b) + ")" : duelName(info.bId)));
     if (!stale()) (isTeam ? showTeamVote() : showDuelVote());
   };
 
   if (isHost) {
     // Raum-Besitzer: startet selbst oder auf Befehl des (weitergegebenen) Hosts
-    window.__duelHostGo = () => { window.__duelHostGo = null; broadcast({ t: "duelPlayGo" }); runSequence(); };
+    window.__duelHostGo = () => { window.__duelHostGo = null; if (versusShow) versusShow.started = true; broadcast({ t: "duelPlayGo" }); runSequence(); };
     status("play-status", iAmLogicalHost()
       ? tt("✅ Both versions ready — you decide when it starts!", "✅ Beide Versionen bereit — du entscheidest, wann's losgeht!")
       : tt("✅ Ready — waiting for the host to start …", "✅ Bereit — warte, bis der Host startet …"));
@@ -13263,17 +15063,48 @@ async function loadDuelSequence(dataA, dataB, info) {
 }
 
 // ── Abstimm-Screen: alle außer den beiden Duellanten stimmen ab ──
+/** Der Host hat den Raum während des Films geschlossen: auf dem Abstimm-Bildschirm gäbe es nichts mehr zu tun. */
+function abstimmungOhneRaum() {
+  if (!absichtlichWeg || roundOutcome) return false;
+  leaveRoom(tt("The host closed the room.", "Der Host hat den Raum geschlossen."));
+  return true;
+}
 function showDuelVote() {
+  if (abstimmungOhneRaum()) return;
   restoreDuelVoteScreen();
   show("scr-duel-vote");
   $("leave-btn").style.display = "";
   const pA = players.find(p => p.id === duelInfo.aId), pB = players.find(p => p.id === duelInfo.bId);
-  $("btn-vote-a").innerHTML = (pA ? avatarHTML(pA) : "") + `<b>${esc(nameOf(duelInfo.aId))}</b><span class="tag">Take 1</span>`;
-  $("btn-vote-b").innerHTML = (pB ? avatarHTML(pB) : "") + `<b>${esc(nameOf(duelInfo.bId))}</b><span class="tag">Take 2</span>`;
+  $("btn-vote-a").innerHTML = (pA ? avatarHTML(pA) : "") + `<b>${esc(duelName(duelInfo.aId))}</b><span class="tag">Take 1</span>`;
+  $("btn-vote-b").innerHTML = (pB ? avatarHTML(pB) : "") + `<b>${esc(duelName(duelInfo.bId))}</b><span class="tag">Take 2</span>`;
   $("duel-result").innerHTML = "";
-  $("btn-duel-back").style.display = "none";
+  $("btn-duel-back").style.display = "none"; $("btn-team-vote-force").style.display = "none";
+  $("duel-vote-sub").textContent = t("duelvote.sub");   // sonst stand hier noch der Stand vom letzten Duell
+  duelVoteSent = false; duelVoteState = "";
+  syncDuelVoteButtons(); notausgangAbstimmung();
+  // Als Letzter fertig geschaut und das Ergebnis steht schon?
+  if (roundOutcome && roundOutcome.t === "duelResult") showDuelResult(roundOutcome.result);
+}
+let duelVoteSent = false, duelVoteState = "", abstimmungLang = false;
+/** Nach 30 s darf der Host in Duell und Team-Battle immer auswerten. Stimmte niemand ab, gab es sonst gar keinen
+ *  Knopf (ein Host, der selbst Duellant ist, darf nicht abstimmen) — und flog der Host raus, hatte ihn auch sein Nachfolger nicht. */
+function notausgangAbstimmung() {
+  abstimmungLang = false;
+  const dieses = showId;
+  setTimeout(() => {
+    if (showId !== dieses || aktuellePhase() !== "scr-duel-vote") return;
+    abstimmungLang = true; syncHostUi();
+  }, 30000);
+}
+/** Wer gerade abstimmen darf, kann sich ändern: fällt der einzige Zuschauer raus, müssen die beiden
+ *  Duellanten selbst ran. Ihre Knöpfe blieben vorher gesperrt und der Raum hing in der Abstimmung. */
+function syncDuelVoteButtons() {
+  if (!duelInfo || duelVoteSent || (roundOutcome && roundOutcome.t === "duelResult")) return;
   const amDuelist = myId === duelInfo.aId || myId === duelInfo.bId;
   const soloDuel = duelNeutralIds().length === 0;   // nur die beiden Duellanten im Raum
+  const state = amDuelist + "/" + soloDuel;
+  if (state === duelVoteState) return;
+  duelVoteState = state;
   $("btn-vote-a").disabled = amDuelist && !soloDuel;
   $("btn-vote-b").disabled = amDuelist && !soloDuel;
   status("duel-vote-status", soloDuel
@@ -13282,32 +15113,46 @@ function showDuelVote() {
 }
 // Wer darf abstimmen? Normalerweise alle außer den Duellanten. Sind aber NUR die beiden
 // Duellanten im Raum, dürfen sie selbst ran — sonst könnte niemand abstimmen und der
-// Abstimm-Screen würde für immer stehen bleiben.
+// Abstimm-Screen würde für immer stehen bleiben. Wer keine Verbindung hat, zählt nicht mit.
 function duelNeutralIds() {
-  return players.filter(p => p.id !== duelInfo.aId && p.id !== duelInfo.bId).map(p => p.id);
+  return nochErwartet().filter(p => p.id !== duelInfo.aId && p.id !== duelInfo.bId).map(p => p.id);
 }
 function duelVoterIds() {
   const neutral = duelNeutralIds();
-  return neutral.length ? neutral : players.filter(p => p.id === duelInfo.aId || p.id === duelInfo.bId).map(p => p.id);
+  return neutral.length ? neutral : nochErwartet().filter(p => p.id === duelInfo.aId || p.id === duelInfo.bId).map(p => p.id);
+}
+/** Stimmenstand. Die der Duellanten zählen nur, solange sonst niemand da ist, der abstimmen kann. */
+function duelTally() {
+  const neutral = duelNeutralIds().length > 0, n = { a: 0, b: 0 };
+  Object.entries(duelVotes).forEach(([id, v]) => { if (v in n && !(neutral && (id === duelInfo.aId || id === duelInfo.bId))) n[v]++; });
+  return n;
 }
 $("btn-vote-a").onclick = () => castDuelVote("a");
 $("btn-vote-b").onclick = () => castDuelVote("b");
 function castDuelVote(choice) {
-  if (!duelVoterIds().includes(myId)) return;
+  if (duelVoteSent || !duelInfo || !duelVoterIds().includes(myId)) return;
+  duelVoteSent = true;
   $("btn-vote-a").disabled = true; $("btn-vote-b").disabled = true;
   status("duel-vote-status", tt("✅ Vote in — waiting for the others …", "✅ Stimme abgegeben — warte auf die anderen …"));
   SFX.click();
   if (isHost) collectDuelVote(myId, choice);
-  else sendHost({ t: "duelVote", choice });
+  else sendHost(myLastVote = { t: "duelVote", choice });
 }
 function collectDuelVote(voterId, choice) {
   if (!duelInfo || (choice !== "a" && choice !== "b") || !duelVoterIds().includes(voterId)) return;
   duelVotes[voterId] = choice;
   maybeFinishDuelVote();
 }
+/** „Jetzt auswerten“ wie im Team-Battle — sonst hing alles an einer Person, die nicht abstimmt. */
+function forceDuelVote() {
+  if (!isHost || !duelInfo || (roundOutcome && roundOutcome.t === "duelResult")) return;
+  finishDuelVote(duelTally());   // auch ganz ohne Stimmen: unentschieden
+}
 function maybeFinishDuelVote() {
-  if (!isHost || !duelInfo) return;
-  const tally = { a: Object.values(duelVotes).filter(v => v === "a").length, b: Object.values(duelVotes).filter(v => v === "b").length };
+  // Steht das Ergebnis, nicht nochmal auswerten — ging danach jemand aus dem Raum, bekam der
+  // Sieger seinen Punkt sonst ein zweites Mal
+  if (!isHost || !duelInfo || (roundOutcome && roundOutcome.t === "duelResult")) return;
+  const tally = duelTally();
   broadcast({ t: "duelVoteBroadcast", tally });
   showDuelVoteLive(tally);
   const voters = duelVoterIds();
@@ -13316,25 +15161,35 @@ function maybeFinishDuelVote() {
   if (voters.length && abgegeben >= voters.length) finishDuelVote(tally);
 }
 function showDuelVoteLive(tally) {
-  $("duel-vote-sub").textContent = tt("Votes so far: ", "Stimmen bisher: ") + nameOf(duelInfo.aId) + " " + tally.a + " : " + tally.b + " " + nameOf(duelInfo.bId);
+  if (!duelInfo) return;
+  $("duel-vote-sub").textContent = tt("Votes so far: ", "Stimmen bisher: ") + duelName(duelInfo.aId) + " " + tally.a + " : " + tally.b + " " + duelName(duelInfo.bId);
+  $("btn-team-vote-force").style.display = (iAmLogicalHost() && (abstimmungLang || tally.a + tally.b > 0) && !(roundOutcome && roundOutcome.t === "duelResult")) ? "" : "none";
 }
 function finishDuelVote(tally) {
   if (!isHost) return;
   let winner = tally.a > tally.b ? "a" : tally.b > tally.a ? "b" : "tie";
-  const result = { tally, winner, aName: nameOf(duelInfo.aId), bName: nameOf(duelInfo.bId) };
-  broadcast({ t: "duelResult", result });
+  const result = { tally, winner, aName: duelName(duelInfo.aId), bName: duelName(duelInfo.bId) };
+  roundOutcome = { t: "duelResult", id: newShowId(), result };
+  broadcast(roundOutcome);
   showDuelResult(result);
-  addWin(winner === "a" ? duelInfo.aId : winner === "b" ? duelInfo.bId : null);
+  addWin(winner === "a" ? duelInfo.aId : winner === "b" ? duelInfo.bId : null, true);
+}
+/** Ergebnis und „Zurück zur Lobby“ stehen ganz unten: Auf dem Handy lagen sie unter dem Bildrand oder unter „Patch Notes“ und „Raum verlassen“. */
+function zeigeErgebnis() {
+  const knopf = $("btn-duel-back");
+  if (iAmLogicalHost()) knopf.style.display = "";
+  try { (knopf.style.display === "none" ? $("duel-result") : knopf).scrollIntoView({ block: "nearest", behavior: "smooth" }); } catch {}
 }
 function showDuelResult(result) {
   try { achOnDuelResult(result); } catch (e) { console.warn("Erfolge:", e); }
-  $("btn-vote-a").disabled = true; $("btn-vote-b").disabled = true;
-  const { tally, winner, aName, bName } = result;
+  $("btn-vote-a").disabled = true; $("btn-vote-b").disabled = true; $("btn-team-vote-force").style.display = "none";
+  const { winner, aName, bName } = result;
+  const tally = { a: zahl(result.tally?.a), b: zahl(result.tally?.b) };
   $("duel-result").innerHTML = winner === "tie"
     ? `<div class="raterow">🤝 ${tt("Draw!", "Unentschieden!")} ${tally.a} : ${tally.b}</div>`
     : `<div class="raterow winner" style="border-color:var(--amber);box-shadow:0 0 16px rgba(255,201,92,.3)">🏆 <b>${esc(winner === "a" ? aName : bName)}</b> ${tt("wins the duel!", "gewinnt das Duell!")} (${tally.a} : ${tally.b})</div>`;
   status("duel-vote-status", "");
-  if (iAmLogicalHost()) $("btn-duel-back").style.display = "";
+  zeigeErgebnis();
   SFX.done();
   if (winner !== "tie") burstConfetti();
 }
@@ -13345,12 +15200,13 @@ $("btn-duel-back").onclick = () => {
 };
 function duelBackToLobby() {
   if (!isHost) return;
-  duelInfo = null; duelStagedScene = null;
+  duelInfo = null;   // die gewählte Szene bleibt stehen — sonst tat „Duell starten“ beim zweiten Mal nichts
   Object.keys(duelSubs).forEach(k => delete duelSubs[k]);
   Object.keys(duelVotes).forEach(k => delete duelVotes[k]);
-  resetTeamRound();
   broadcast({ t: "again" });
-  backToLobby();
+  resetForNewRound();   // hält auch eine noch ladende oder laufende Doppel-Vorführung an
+  status("duel-setup-status", ""); status("team-setup-status", "");
+  status("lobby-status", tt("🏠 Back in the lobby!", "🏠 Zurück in der Lobby!"));
 }
 
 // ═════════════════════════════════════════════════════════════
@@ -13391,12 +15247,12 @@ function ensureTeams() {
   return changed;
 }
 function shuffleTeams() {
-  if (!isHost) return;
+  if (!isHost || teamInfo) return;   // Battle läuft schon (eigenes Video lädt noch)
   mischen(players.slice()).forEach((p, i) => { p.team = i % 2 ? "b" : "a"; });
   broadcastState();
 }
 function setPlayerTeam(pid, team) {
-  if (!isHost || (team !== "a" && team !== "b")) return;
+  if (!isHost || teamInfo || (team !== "a" && team !== "b")) return;
   const p = players.find(x => x.id === pid);
   if (!p) return;
   p.team = team;
@@ -13435,9 +15291,10 @@ function populateTeamSceneSelect() {
   const hasLines = s => (s.lines && s.lines.length) || (s.lineCount > 0);
   const opts = sceneList.filter(s => hasLines(s) && s.id !== "testplace");
   const daily = typeof sceneOfTheDay === "function" ? sceneOfTheDay() : null;
-  sel.innerHTML = `<option value="">🎲 ${tt("Random scene", "Zufalls-Szene")}</option>`
+  // Unverändert → stehen lassen, sonst klappt die gerade geöffnete Auswahl mit jeder Statusmeldung zu
+  setHtmlIfChanged(sel, `<option value="">🎲 ${tt("Random scene", "Zufalls-Szene")}</option>`
     + (daily ? `<option value="${esc(daily.id)}">⭐ ${tt("Scene of the day: ", "Szene des Tages: ")}${esc(sceneTitleDisplay(daily.title))}</option>` : "")
-    + opts.map(s => `<option value="${esc(s.id)}">${esc(sceneTitleDisplay(s.title))}</option>`).join("");
+    + opts.map(s => `<option value="${esc(s.id)}">${esc(sceneTitleDisplay(s.title))}</option>`).join(""));
   if (keep && [...sel.options].some(o => o.value === keep)) sel.value = keep;
 }
 
@@ -13478,6 +15335,10 @@ async function startTeamBattle(sceneId) {
   if (!s) { status("team-setup-status", tt("No scenes loaded yet — one moment …", "Noch keine Szenen geladen — einen Moment …"), true); return; }
   status("team-setup-status", tt("⚔ Loading scene …", "⚔ Szene wird geladen …"));
   if (!await prepareSceneSelection(s, "team-setup-status", () => isHost && match.mode === "team")) return;
+  if (!["a", "b"].every(t => teamMembers(t).some(p => !p.offline))) {   // inzwischen jemand gegangen?
+    status("team-setup-status", tt("Each team needs at least one player!", "Jedes Team braucht mindestens einen Spieler!"), true); SFX.err();
+    return;
+  }
   if (!s.lines || !s.lines.length) { status("team-setup-status", tt("This scene has no lines — pick another one.", "Diese Szene hat keine Zeilen — nimm eine andere."), true); return; }
   scene = JSON.parse(JSON.stringify(s));
   scene.blind = false;
@@ -13496,7 +15357,7 @@ async function startTeamBattle(sceneId) {
   broadcastState();
   status("team-setup-status", "⚔ " + teamLabel("a") + " (" + teamNames("a") + ") vs " + teamLabel("b") + " (" + teamNames("b") + ")");
   rerollChaos();
-  broadcast({ t: "goLines" });
+  starteRunde("goLines");
   queueOrStartBooth();
 }
 
@@ -13504,7 +15365,7 @@ async function startTeamBattle(sceneId) {
 function tracksByRole(items) {
   const proRolle = new Map();
   for (const it of items) {
-    const rid = roleOfLine(scene.lines[it.idx]);
+    const rid = myRoleOfLine(scene.lines[it.idx]);
     if (rid == null) continue;
     if (!proRolle.has(rid)) proRolle.set(rid, []);
     proRolle.get(rid).push(it);
@@ -13514,16 +15375,21 @@ function tracksByRole(items) {
 }
 
 function collectTeamSubmit(pid, tracks) {
-  if (!isHost || !teamInfo || teamMixBuilt) return;
+  if (!isHost || !teamInfo) return;
   const p = players.find(x => x.id === pid);
   if (!p || !teamOf(p)) return;
+  // Ohne ihn gebaut (war länger offline), aber noch nicht gestartet: nachträglich dazunehmen, statt die Aufnahme wegzuwerfen
+  const nachtrag = teamMixBuilt;
+  if (nachtrag && (!versusShow || versusShow.started || teamSubs[pid])) return;
   teamSubs[pid] = Array.isArray(tracks) ? tracks.filter(t => t && Array.isArray(t.items)) : [];
   if (!teamFirstSubAt) teamFirstSubAt = Date.now();
-  maybeFinishTeam();
+  if (nachtrag) teamMixBuilt = false;
+  maybeFinishTeam(nachtrag);
 }
 /** Auf wen muss noch gewartet werden? Wer lange weg ist, zählt nicht mehr. */
 function teamMissing() {
-  return players.filter(p => teamOf(p) && rolesOfPlayer(p).length && !teamSubs[p.id] && !(p.offline && !nochInSchonzeit(p)));
+  const selbstWeg = alleWeg();
+  return players.filter(p => teamOf(p) && rolesOfPlayer(p).length && !teamSubs[p.id] && !(p.offline && !selbstWeg && !nochInSchonzeit(p)));
 }
 function maybeFinishTeam(force) {
   if (!isHost || !teamInfo || teamMixBuilt || match.mode !== "team") return;
@@ -13537,21 +15403,23 @@ function maybeFinishTeam(force) {
   teamMixBuilt = true;
   syncForceMixBtn();
   const build = (t) => {
-    const out = [];
-    players.filter(p => p.team === t && teamSubs[p.id]).forEach(p => out.push(...teamSubs[p.id]));
+    const out = [], ids = new Set(teamInfo[t] || []);
+    // Nach der Team-Liste vom Start gehen: wer nach dem Abgeben den Raum verlassen hat, dessen Takes zählen trotzdem
+    players.forEach(p => { if (p.team === t) ids.add(p.id); });
+    ids.forEach(id => { if (teamSubs[id]) out.push(...teamSubs[id]); });
     return out;
   };
   const dataA = build("a"), dataB = build("b");
-  const info = { kind: "team", sceneId: teamInfo.sceneId, a: teamInfo.a.slice(), b: teamInfo.b.slice(), names: Object.assign({}, teamInfo.names || {}) };
-  broadcast({ t: "teamReady", dataA, dataB, info, metaA: metaMapsFromTracks(dataA), metaB: metaMapsFromTracks(dataB) });
-  loadDuelSequence(dataA, dataB, info);
+  teamInfo = { kind: "team", sceneId: teamInfo.sceneId, a: teamInfo.a.slice(), b: teamInfo.b.slice(), names: Object.assign({}, teamInfo.names || {}) };
+  publishVersus("teamReady", dataA, dataB);
 }
 
 // ── Bewertung: jeder gibt dem anderen Team Sterne ──
-function teamVoterIds() { return players.filter(p => !p.offline).map(p => p.id); }
+function teamVoterIds() { return nochErwartet().map(p => p.id); }
 function teamRateable(voterTeam) { return ["a", "b"].filter(t => t !== voterTeam); }
 
 function showTeamVote() {
+  if (abstimmungOhneRaum()) return;
   show("scr-duel-vote");
   $("leave-btn").style.display = "";
   const h2 = document.querySelector("#scr-duel-vote h2");
@@ -13561,7 +15429,7 @@ function showTeamVote() {
   $("duel-result").innerHTML = "";
   $("btn-duel-back").style.display = "none";
   $("btn-team-vote-force").style.display = "none";
-  teamMyStars = {}; teamVoteSent = false;
+  teamMyStars = {}; teamVoteSent = false; notausgangAbstimmung();
   const me = players.find(p => p.id === myId);
   const myTeam = teamOf(me);
   const rateable = teamRateable(myTeam);
@@ -13593,6 +15461,8 @@ function showTeamVote() {
   $("btn-team-vote-submit").disabled = true;
   $("btn-team-vote-submit").style.display = "";
   status("duel-vote-status", tt("Give the other team 1–5 stars — be fair 😄", "Gib dem anderen Team 1–5 Sterne — sei fair 😄"));
+  // Als Letzter fertig geschaut und das Ergebnis steht schon?
+  if (roundOutcome && roundOutcome.t === "teamResult") showTeamResult(roundOutcome.result);
 }
 $("btn-team-vote-submit") && ($("btn-team-vote-submit").onclick = () => {
   if (teamVoteSent) return;
@@ -13602,12 +15472,12 @@ $("btn-team-vote-submit") && ($("btn-team-vote-submit").onclick = () => {
   SFX.click();
   const stars = { a: teamMyStars.a || null, b: teamMyStars.b || null };
   if (isHost) collectTeamVote(myId, stars);
-  else sendHost({ t: "teamVote", stars });
+  else sendHost(myLastVote = { t: "teamVote", stars });
 });
 $("btn-team-vote-force") && ($("btn-team-vote-force").onclick = () => {
   if (!iAmLogicalHost()) return;
   if (!isHost) { sendHost({ t: "hostCmd", cmd: "teamVoteForce" }); return; }
-  finishTeamVote();
+  if (match.mode === "duell") forceDuelVote(); else finishTeamVote();
 });
 function collectTeamVote(voterId, stars) {
   if (!isHost || !teamInfo || teamResultShown) return;
@@ -13633,7 +15503,7 @@ function maybeFinishTeamVote() {
 function showTeamVoteLive(live) {
   $("duel-vote-sub").textContent = tt("Ratings in: ", "Bewertungen: ") + live.done + "/" + live.total;
   const force = $("btn-team-vote-force");
-  if (force) force.style.display = (iAmLogicalHost() && live.done > 0 && live.done < live.total && !teamResultShown) ? "" : "none";
+  if (force) force.style.display = (iAmLogicalHost() && (abstimmungLang || live.done > 0) && live.done < live.total && !teamResultShown) ? "" : "none";
 }
 function finishTeamVote() {
   if (!isHost || !teamInfo || teamResultShown) return;
@@ -13643,15 +15513,16 @@ function finishTeamVote() {
   };
   const avgA = avg("a"), avgB = avg("b");
   let winner = "tie";
-  if (avgA != null && (avgB == null || avgA > avgB + 1e-9)) winner = "a";
-  else if (avgB != null && (avgA == null || avgB > avgA + 1e-9)) winner = "b";
-  if (avgA == null && avgB == null) winner = "tie";
+  // Wurde nur ein Team bewertet, gibt es nichts zu vergleichen
+  if (avgA != null && avgB != null) winner = avgA > avgB + 1e-9 ? "a" : avgB > avgA + 1e-9 ? "b" : "tie";
   const result = { avgA, avgB, winner, a: teamInfo.a.slice(), b: teamInfo.b.slice(), namesA: teamNames("a", teamInfo.a), namesB: teamNames("b", teamInfo.b) };
-  broadcast({ t: "teamResult", result });
+  roundOutcome = { t: "teamResult", id: newShowId(), result };
+  broadcast(roundOutcome);
   showTeamResult(result);
 }
 function showTeamResult(result) {
   teamResultShown = true;
+  teamVoteSent = true;   // nach dem Ergebnis nimmt niemand mehr Sterne an
   $("btn-team-vote-submit").disabled = true;
   $("btn-team-vote-force").style.display = "none";
   const fmt = (v) => v == null ? "–" : v.toFixed(1) + " ★";
@@ -13660,12 +15531,12 @@ function showTeamResult(result) {
       <div class="rateinfo"><span class="ratename team-tag team-${t}">${winner === t ? "🏆 " : ""}${teamIcon(t)} ${teamLabel(t)}</span><span class="tag">${esc(t === "a" ? result.namesA : result.namesB)}</span></div>
       <span class="resultscore">${fmt(t === "a" ? result.avgA : result.avgB)}</span></div>`;
   $("duel-result").innerHTML = (winner === "tie"
-    ? `<div class="raterow">🤝 ${tt("Draw!", "Unentschieden!")} ${fmt(result.avgA)} : ${fmt(result.avgB)}</div>`
+    ? `<div class="raterow">🤝 ${result.avgA == null || result.avgB == null ? tt("No winner — not both teams were rated.", "Kein Sieger — es wurden nicht beide Teams bewertet.") : tt("Draw!", "Unentschieden!")} ${fmt(result.avgA)} : ${fmt(result.avgB)}</div>`
     : `<div class="raterow winner" style="border-color:var(--amber)">🏆 <b>${teamLabel(winner)}</b>&nbsp;${tt("wins the team battle!", "gewinnt das Team-Battle!")}</div>`)
     + line("a") + line("b");
   status("duel-vote-status", "");
   $("duel-vote-sub").textContent = "";
-  if (iAmLogicalHost()) $("btn-duel-back").style.display = "";
+  zeigeErgebnis();
   SFX.done();
   if (winner !== "tie") burstConfetti();
   const mine = (winner === "a" ? result.a : winner === "b" ? result.b : []) || [];
@@ -13692,8 +15563,9 @@ $("btn-team-shuffle") && ($("btn-team-shuffle").onclick = () => {
   shuffleTeams();
 });
 $("btn-team-start") && ($("btn-team-start").onclick = () => {
-  if (!iAmLogicalHost()) return;
+  if (!iAmLogicalHost() || alreadyStarted()) return;
   const sceneId = $("team-scene-select").value || null;
+  if (!["a", "b"].every(t => teamMembers(t).some(p => !p.offline))) { status("team-setup-status", tt("Each team needs at least one player!", "Jedes Team braucht mindestens einen Spieler!"), true); SFX.err(); return; }
   if (!isHost) {
     sendHost({ t: "hostCmd", cmd: "teamStart", sceneId });
     status("team-setup-status", tt("⚔ Starting the team battle …", "⚔ Team-Battle wird gestartet …"));
@@ -13702,9 +15574,22 @@ $("btn-team-start") && ($("btn-team-start").onclick = () => {
   startTeamBattle(sceneId);
 });
 
+let lateMixTimer = null;
 function collectTracks(role, items, ots, fromId) {
+  if (finalTracksData) {   // die anderen haben schon ohne diese Spur angefangen
+    if (ots && ots.length && fromId != null) ingestOuttakesFromPlayer(fromId, nameOf(fromId), ots);
+    if (premiereLocked || role == null || !items || !items.length) return;
+    // Film läuft noch nicht: nachträglich dazunehmen, statt die Aufnahme wegzuwerfen
+    finalTracksData = [...finalTracksData.filter(t => t.role !== role), { role, items }];
+    clearTimeout(lateMixTimer);
+    lateMixTimer = setTimeout(() => { if (finalTracksData && !premiereLocked) publishMix(finalTracksData); }, 400);   // mehrere Rollen auf einmal
+    return;
+  }
   if (role != null) collected.set(role, items);
-  if (ots && ots.length && fromId != null) collectedOuttakes.set(fromId, ots);
+  if (ots && ots.length && fromId != null) {
+    const name = outtakeOwner(fromId);
+    collectedOuttakes.set(fromId, name ? ots.map(o => ({ ...o, name })) : ots);
+  }
   maybeFinishTracks();
 }
 function publishOuttakesPool() {
@@ -13729,17 +15614,10 @@ function publishOuttakesPool() {
     return { ...o, buf };
   });
   collectedOuttakes.clear();
-  outtakesCache = null;
+  outtakesCutStale();
   resolveOuttakesCachePending(null);
   updateOuttakesBtn();
-  broadcast({ t: "outtakesPool", items: outtakes.map(o => {
-    let buf = o.buf;
-    try {
-      if (buf instanceof ArrayBuffer) buf = buf.slice(0);
-      else if (ArrayBuffer.isView(buf)) buf = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
-    } catch {}
-    return { lineIdx: o.lineIdx, text: o.text, t: o.t, end: o.end, name: o.name, uid: o.uid, buf };
-  }) });
+  outtakesPoolToAll();
   scheduleOuttakesPrecache();
 }
 // Getrennt aufrufbar, damit auch ein Verbindungsabbruch die Premiere auslösen kann:
@@ -13770,6 +15648,22 @@ function maybeFinishTracks(force) {
   }, 800);
 }
 // Notausgang für den Host, falls jemand hängt, ohne die Verbindung sauber zu schließen
+/** Host im Warteraum, keine einzige Aufnahme da und niemand mehr, der noch eine abgeben könnte. */
+function niemandSprichtMehr() {
+  return isHost && match.mode !== "duell" && match.mode !== "team" && !!scene && rundenPhase() === "scr-wait" && !collected.size && !finalTracksData
+    && !players.some(p => rolesOfPlayer(p).length && (!p.offline || nochInSchonzeit(p)));
+}
+function ohneAufnahmeZurueck() {
+  const imMatch = match.mode === "rounds" || match.mode === "elimination";
+  broadcast({ t: "again" });
+  resetForNewRound();
+  const text = tt("All speakers left — back in the lobby.", "Alle Sprecher sind weg — zurück in der Lobby.");
+  status("lobby-status", text, true);
+  // Im Match verteilt der Zufall: dieselbe Runde mit neuer Szene und neuen Rollen
+  if (imMatch) pickRandomScene().then(ok => { checkStartable(); if (ok) status("lobby-status", text + tt(" New scene & roles — everyone hit “I’m ready”.", " Neue Szene & Rollen — alle „Bin bereit“ drücken."), true); }).catch(() => {});
+  return true;
+}
+let roundStuck = false;   // jemand hat noch nicht abgegeben, andere warten schon
 function syncForceMixBtn() {
   const btn = $("btn-force-mix");
   if (!btn) return;
@@ -13778,18 +15672,30 @@ function syncForceMixBtn() {
   const fehlen = [...benoetigteRollen()].filter(r => !collected.has(r));
   const teamWaiting = match.mode === "team" && !!teamInfo && !teamMixBuilt && teamFirstSubAt > 0 &&
     Date.now() - teamFirstSubAt >= 45000 && teamMissing().length > 0;
-  const waiting = iAmLogicalHost() && isHost && !!document.querySelector("#scr-wait.active") &&
-    (teamWaiting || (collected.size > 0 && fehlen.length > 0));
-  btn.style.display = waiting ? "" : "none";
+  const duelWaiting = match.mode === "duell" && !!duelInfo && !versusShow && duelFirstSubAt > 0 &&
+    Date.now() - duelFirstSubAt >= 45000 && !(duelSubs[duelInfo.aId] && duelSubs[duelInfo.bId]);
+  if (isHost) {
+    // Was noch fehlt, weiß nur der Raum-Besitzer. Hat er die Host-Rolle weitergegeben, muss er es dem
+    // neuen Host sagen — sonst sah niemand den Knopf und die Runde hing, wenn einer nicht mehr abgab.
+    const haengt = teamWaiting || duelWaiting || (collected.size > 0 && fehlen.length > 0) || niemandSprichtMehr();
+    if (haengt !== roundStuck) { roundStuck = haengt; if (!iAmLogicalHost()) broadcastState(); }
+  }
+  btn.style.display = iAmLogicalHost() && roundStuck && aktuellePhase() === "scr-wait" ? "" : "none";
 }
 $("btn-force-mix") && ($("btn-force-mix").onclick = () => {
   if (!iAmLogicalHost()) return;
   $("btn-force-mix").style.display = "none";
   status("wait-status", tt("🎬 Starting the premiere with the tracks we have …", "🎬 Starte die Premiere mit den vorhandenen Spuren …"));
   if (!isHost) { sendHost({ t: "hostCmd", cmd: "forceMix" }); return; }
-  if (match.mode === "team" && teamInfo) maybeFinishTeam(true);
-  else maybeFinishTracks(true);
+  forceMix();
 });
+/** Host: Premiere mit dem starten, was schon da ist. */
+function forceMix() {
+  if (match.mode === "team" && teamInfo) maybeFinishTeam(true);
+  else if (match.mode === "duell" && duelInfo) maybeFinishDuel(true);
+  else if (niemandSprichtMehr()) ohneAufnahmeZurueck();
+  else maybeFinishTracks(true);
+}
 function checkAllDone() { /* Fortschritt läuft über state-Broadcasts */ }
 
 // ═════════════════════════════════════════════════════════════
@@ -13959,6 +15865,7 @@ function dockPremPlayerVolPanel(cinema) {
   syncPpvToggleUi();
 }
 function enterCinemaMode() {
+  schliesseFenster();
   document.body.classList.add("cinema");
   document.body.classList.toggle("cinema-no-glow", !ambilightOn);
   setCinemaGlowFallback(false);
@@ -14004,6 +15911,15 @@ function bindCinemaGlowBtn() {
 bindCinemaGlowBtn();
 syncGlowBtn();
 
+// Fertig aufbereitete Takes des letzten Mixes: nach EINER nachgebesserten Line kommt der ganze Mix neu,
+// unveränderte Takes muss dann nicht jedes Gerät nochmal entrauschen.
+const takeCache = new Map();   // Bytes + Einstellungen → AudioBuffer
+function takeKey(ab, gate, effect, fxAmount) {
+  const b = new Uint8Array(ab);
+  let h = 2166136261;
+  for (let i = 0; i < b.length; i++) h = Math.imul(h ^ b[i], 16777619);
+  return [b.length, h >>> 0, gate, effect, fxAmount].join("|");
+}
 async function loadMix(data, metaMsg) {
   const token = ++mixLoadToken;
   const selectedScene = scene;
@@ -14012,14 +15928,23 @@ async function loadMix(data, metaMsg) {
     status("play-status", tt("⚠ Scene isn’t here yet — wait a moment or reload the page.", "⚠ Szene fehlt noch — kurz warten oder Seite neu laden."), true);
     return;
   }
+  pendingGoLines = pendingGoRealtime = false;   // Video war zu langsam für die Aufnahme: nicht mehr aus der Premiere in die Kabine springen
   // PeerJS streicht Boost/Pan oft neben den Audio-Buffern — Maps / eigene Booth-Werte nachziehen
   if (metaMsg) attachMetaToTracks(data, metaMsg);
   applyLocalLineMeta(data);
   if (metaMsg && metaMsg.playerGains) ingestPremPlayerGains(metaMsg.playerGains);
-  if (metaMsg && metaMsg.autoBal !== undefined) { premAutoBalance = !!metaMsg.autoBal; premLineMatch = metaMsg.lineMatch || {}; }
+  if (metaMsg && metaMsg.origOn !== undefined) { premOrigOn = !!metaMsg.origOn; premOrigMuted = new Set(metaMsg.origMuted || []); }
+  if (metaMsg && metaMsg.autoBal !== undefined) applyPremAutoBalMsg({ ...metaMsg, on: metaMsg.autoBal, gains: metaMsg.playerGains });
   // Bessert gerade selbst eine Line nach? Dann im Hintergrund laden statt aus der Kabine zu werfen
   if (redoMode !== null) redoReturnScreen = "scr-playback";
-  else show("scr-playback");
+  else {
+    kabineVerlassen();   // Host hat ohne mich weitergemacht: Mikro nicht weiterlaufen lassen
+    stopPremPlayback();   // Film (oder Start) des alten Mixes beenden
+    show("scr-playback");
+  }
+  setVersusUi(false);
+  ["btn-replay", "btn-download-audio", "btn-download"].forEach(id => { $(id).disabled = true; });   // Freigabe der letzten Premiere gilt nicht für den neuen Mix
+  if (metaMsg && metaMsg.premPaused) premPauseWish = {};   // Rückkehr, während der Host pausiert: nach dem Laden stehen bleiben
   exitCinemaMode();
   status("play-status", tt("Decoding tracks …", "Dekodiere Spuren …"));
   invalidatePremCache();
@@ -14036,15 +15961,24 @@ async function loadMix(data, metaMsg) {
   for (const track of data) totalItems += (track.items || []).length;
   let doneItems = 0;
   const jobs = data.flatMap(track => (track.items || []).map(item => ({ track, item })));
-  const loaded = new Array(jobs.length);
+  const loaded = new Array(jobs.length), usedTakes = new Set();
   let nextJob = 0;
   await Promise.all(Array.from({ length: Math.min(3, jobs.length) }, async () => {
     while (nextJob < jobs.length && !stale()) {
       const n = nextJob++, { track, item } = jobs[n];
       try {
-        const decoded = await ctx.decodeAudioData(await toArrayBuffer(item.buf));
-        if (stale()) return;
-        loaded[n] = { role: track.role, startAt: item.startAt, lineIdx: item.idx, buffer: await processTake(ctx, decoded, item.gate, item.effect || (roleOf(track.role) || {}).effect, item.fxAmount), effect: item.effect, fxAmount: item.fxAmount, boost: item.boost, pan: item.pan };
+        const raw = await toArrayBuffer(item.buf), eff = item.effect || effectiveRole(roleOf(track.role) || {}, scene.lines && scene.lines[item.idx]).effect;
+        const key = takeKey(raw, item.gate, eff, item.fxAmount);
+        let buffer = takeCache.get(key);
+        if (!buffer) {
+          const decoded = await ctx.decodeAudioData(raw);
+          if (stale()) return;
+          buffer = await processTake(ctx, decoded, item.gate, eff, item.fxAmount);
+          if (stale()) return;
+          takeCache.set(key, buffer);
+        }
+        usedTakes.add(key);
+        loaded[n] = { role: track.role, startAt: item.startAt, lineIdx: item.idx, buffer, effect: item.effect, fxAmount: item.fxAmount, boost: item.boost, pan: item.pan };
         okCount++;
       } catch (e) { failCount++; console.warn("Spur kaputt:", track.role, e); }
       if (stale()) return;
@@ -14053,6 +15987,7 @@ async function loadMix(data, metaMsg) {
     }
   }));
   if (stale()) return false;
+  for (const k of [...takeCache.keys()]) if (!usedTakes.has(k)) takeCache.delete(k);
   mixItems.push(...loaded.filter(Boolean));
   // Effekt-Lautstärken schon beim Laden messen — nach dem Countdown startete die Premiere sonst
   // auf langsamen Geräten später als bei den anderen
@@ -14093,13 +16028,9 @@ async function loadMix(data, metaMsg) {
   const pv = $("play-video");
   // Neues Video → Ambilight erneut versuchen (vorheriger CORS-Fail gilt nicht mehr)
   ambilightCanvasOk = true;
-  try {
-    const src = sceneVideoSrc() || "";
-    if (/^blob:/i.test(src)) pv.removeAttribute("crossorigin");
-    else pv.setAttribute("crossorigin", "anonymous");
-  } catch {}
-  pv.src = sceneVideoSrc();
+  setSceneFilm(pv);
   attachPrompter(pv, $("play-prompter"), null);
+  const trackWarn = failCount ? "⚠ " + failCount + tt(" track(s) couldn’t load — F12 → Console.", " Spur(en) konnten nicht geladen werden — F12 → Console.") : "";
   status("play-status", tt("⏳ Preloading video …", "⏳ Video wird vorgeladen …"));
   try {
     await waitCanPlayProgress(pv, pct => {
@@ -14109,13 +16040,18 @@ async function loadMix(data, metaMsg) {
     if (stale()) return false;
     clearLoadReassure("prem");
     reportPremLoad(55, false);
-    loadFailure("play-status", () => loadMix(data, metaMsg));
+    loadFailure("play-status", () => {
+      if (!isHost && metaMsg && metaMsg.premiereLocked && !metaMsg.ratingOpen) pendingPremGo = true;   // läuft beim Host schon: nach dem Laden einsteigen
+      loadMix(data, metaMsg && { ...metaMsg, premPaused: !!premPauseWish });
+    });
     return false;
   }
   if (stale()) return false;
   reportPremLoad(100, true);
   clearLoadReassure("prem");
   myPremLocalReady = true;
+  premReadyAt = Date.now(); clearTimeout(premForceTimer);
+  premForceTimer = setTimeout(renderPremState, PREM_FORCE_MS + 50);
   // Fertig geladen → beim Host melden
   $("btn-replay").disabled = true;
   $("btn-download").disabled = true;
@@ -14124,30 +16060,40 @@ async function loadMix(data, metaMsg) {
   updatePremAutoBalBtn();
   if (isHost) {
     broadcastState(); renderPremState(); broadcastPremOrig(); broadcastPremPlayerGains();
+    status("play-status", trackWarn || tt("✅ Loaded.", "✅ Fertig geladen."), !!trackWarn);
     if (premAutoBalance) setPremAutoBalance(true);   // nachgebesserte Line: neu messen
   }
   else {
     sendHost({ t: "premReady" });
-    status("play-status", tt("✅ Loaded — waiting for the host to start premiere …", "✅ Fertig geladen — warte, bis der Host die Premiere startet …"));
+    status("play-status", trackWarn || tt("✅ Loaded — waiting for the host to start premiere …", "✅ Fertig geladen — warte, bis der Host die Premiere startet …"), !!trackWarn);
   }
   renderRedoPanel("redo-panel-prem");
   updateOuttakesBtn();
   SFX.ok();
   // Host hat schon auf Start gedrückt, während wir noch geladen haben
-  if (!isHost && (pendingPremGo || premiereLocked)) {
-    const alreadyPlaying = premiereLocked && document.querySelector("#scr-playback.active")
+  if (!isHost && metaMsg && metaMsg.ratingOpen) {   // Rückkehr während der Bewertung: Film nicht nochmal abspielen
+    pendingPremGo = false; premiereLocked = true; pendingRate = false;
+    $("btn-replay").disabled = false; $("btn-download").disabled = false; $("btn-download-audio").disabled = false;
+    if (!rateSent) showRateCard();
+  } else if (!isHost && (pendingPremGo || premiereLocked)) {
+    const alreadyPlaying = premiereLocked && aktuellePhase() === "scr-playback"
       && $("play-video") && !$("play-video").paused && !$("play-video").ended;
     pendingPremGo = false;
     if (!alreadyPlaying) premStart({ skipCountdown: true, grund: "Mix fertig geladen, premGo lag vor" });
   }
 }
 
+const PREM_FORCE_MS = 45000;
+let premReadyAt = 0, premForceTimer = null;   // seit wann hier alles geladen ist
 function renderPremStateGuest() { renderPremState(); }
 function renderPremState() {
+  if (versusUi) return;   // Duell/Team-Battle: hier lädt keine Premiere
   const active = onlinePlayers();
   const total = active.length;
   const ready = active.filter(p => p.prem).length;
   const allReady = total > 0 && ready >= total;
+  // Hängt ein Gerät beim Laden, startet der Host nach 45 s ohne es — es steigt ein, sobald es fertig ist (der Raum-Besitzer selbst muss geladen haben)
+  const ohneNachzuegler = !allReady && myPremLocalReady && Date.now() - premReadyAt >= PREM_FORCE_MS && !!(isHost || players[0]?.prem);
   const pcts = active.map(p => p.prem ? 100 : Math.max(0, Math.min(100, p.premPct | 0)));
   const avg = pcts.length ? Math.round(pcts.reduce((a, b) => a + b, 0) / pcts.length) : 0;
   const bar = $("prem-bar");
@@ -14172,19 +16118,25 @@ function renderPremState() {
       el.textContent = iAmLogicalHost()
         ? tt("✅ Everyone loaded (", "✅ Alle fertig geladen (") + ready + "/" + total + tt(") — you can start!", ") — du kannst starten!")
         : tt("✅ Everyone loaded — wait for the host!", "✅ Alle fertig geladen — warte auf den Host!");
+      if (premiereLocked && (isRatingCardOpen() || !premFilmLaeuft && premStartLaeuft === -1)) el.textContent = isRatingCardOpen() && !rateSent && document.querySelector("#rate-rows .starbtn")
+        ? tt("⭐ Rate the others — the stars are right below!", "⭐ Jetzt bewerten — die Sterne sind gleich hier drunter!")
+        : tt("✅ Premiere finished — it continues right below.", "✅ Premiere durch — weiter geht es gleich hier drunter.");
     } else {
       const parts = active.map(p => {
         const pct = p.prem ? 100 : (p.premPct | 0);
         return p.name.replace(/\s*\(Host\)\s*/i, "") + " " + pct + "%";
       });
-      el.textContent = tt("⏳ Premiere loading … ", "⏳ Premiere lädt … ") + parts.join(" · ");
+      el.textContent = tt("⏳ Premiere loading … ", "⏳ Premiere lädt … ") + parts.join(" · ")
+        + (ohneNachzuegler && iAmLogicalHost() && !premiereLocked ? tt(" — you can start without waiting.", " — du kannst auch ohne zu warten starten.") : "");
     }
+    const ohne = players.filter(p => !p.offline && ohnePack(p)).map(p => p.name);
+    if (ohne.length) el.textContent += tt(" · 📦 Still without the pack: ", " · 📦 Noch ohne Pack: ") + ohne.join(", ");
   }
   if (iAmLogicalHost()) {
     const btn = $("btn-prem-start");
     if (btn) {
-      btn.style.display = "";
-      btn.disabled = total > 0 && ready < total;
+      btn.style.display = premiereLocked ? "none" : "";
+      btn.disabled = total > 0 && ready < total && !ohneNachzuegler;
     }
   } else {
     const btn = $("btn-prem-start");
@@ -14213,11 +16165,7 @@ function initPremOrigFromMix() {
   premOrigUnfilled = [...map.entries()].map(([id, name]) => ({ id, name }));
   // Beim frischen Mix: Standard an, nichts stumm — außer Host hatte schon Einstellungen
   // (bei Gästen überschreibt applyPremOrigMsg danach)
-  if (isHost) {
-    premOrigOn = true;
-    premOrigMuted = new Set();
-  }
-  renderPremOrigPanel();
+  renderPremOrigPanel();   // Zurückgesetzt wird beim Rundenwechsel (backToLobby / resetForNewRound)
 }
 
 function renderPremOrigPanel() {
@@ -14285,6 +16233,8 @@ function clampPremPlayerGain(g) {
   // 5 % … 300 %, in 5 %-Schritten
   return Math.max(0.05, Math.min(3, Math.round(n * 20) / 20));
 }
+/** Der Kompressor hebt den ganzen Mix von selbst um 3,1 dB an (Makeup). Ist er aus, muss der Gesamt-Regler das ausgleichen. */
+const PREM_COMP_MAKEUP = 1.43;
 /** Kompressor ausknipsen sobald jemand ≠100 % — sonst frisst er −/+ komplett. */
 function tunePremCompForPlayerGains() {
   if (!premNodes || !premNodes.comp) return;
@@ -14303,6 +16253,7 @@ function tunePremCompForPlayerGains() {
       premNodes.comp.ratio.value = 1;
       premNodes.comp.attack.value = 0.003;
       premNodes.comp.release.value = 0.1;
+      premNodes.masterGain.gain.value = premVol.master * PREM_COMP_MAKEUP;
       return;
     }
     premNodes.comp.threshold.value = -18;
@@ -14310,6 +16261,7 @@ function tunePremCompForPlayerGains() {
     premNodes.comp.ratio.value = 4;
     premNodes.comp.attack.value = 0.005;
     premNodes.comp.release.value = 0.15;
+    premNodes.masterGain.gain.value = premVol.master;
   } catch {}
 }
 function playerGainFor(role) {
@@ -14378,10 +16330,10 @@ function applyPremPlayerGainsMsg(msg) {
   schedulePremRecache();
 }
 function setPremPlayerGain(role, gain) {
-  if (!isHost) return;
   const k = roleKey(role);
   if (k == null) return;
   const g = clampPremPlayerGain(gain);
+  if (!isHost) { if (iAmLogicalHost()) sendHost({ t: "hostCmd", cmd: "premPlayerVol", role: k, gain: g }); return; }
   if (Math.abs(g - 1) < 0.001) delete premPlayerGains[k];
   else premPlayerGains[k] = g;
   applyPremPlayerGainsLive();
@@ -14407,6 +16359,7 @@ function setPremPlayerGain(role, gain) {
 function resetPremPlayerGains() {
   premPlayerGains = Object.create(null);
   premAutoBalance = false; premLineMatch = {}; autoBalRun++;
+  volVorAutoZurueck();
   clearPremPlayerGainNodes();
   tunePremCompForPlayerGains();
   const panel = $("prem-player-vol");
@@ -14561,6 +16514,7 @@ function applyAutoBalanceMix() {
     if (g > maxG) maxG = g;
   }
   // Musik leicht ducken, damit Stimmen klar vorne bleiben — abhängig von gemessener Lautstärke
+  if (!premVolVorAuto) premVolVorAuto = { voice: premVol.voice, video: premVol.video };
   premVol.voice = 1;
   premVol.video = target > 0.11 || maxG > 1.35 ? 0.68 : target < 0.055 ? 0.88 : 0.78;
   applyPremVol();
@@ -14571,13 +16525,18 @@ function applyAutoBalanceMix() {
 function updatePremAutoBalBtn() {
   const btn = $("btn-prem-autobal");
   if (!btn) return;
-  const show = isHost && mixItems.length > 0 && !!document.querySelector("#scr-playback.active");
+  const show = iAmLogicalHost() && mixItems.length > 0 && aktuellePhase() === "scr-playback";
   btn.style.display = show ? "" : "none";
   btn.classList.toggle("primary", premAutoBalance);
   btn.setAttribute("aria-pressed", premAutoBalance ? "true" : "false");
   btn.textContent = premAutoBalance ? t("prem.autobal.on") : t("prem.autobal");
 }
-let autoBalRun = 0;
+let autoBalRun = 0, premVolVorAuto = null;
+function volVorAutoZurueck() {
+  if (!premVolVorAuto) return;
+  premVol.voice = premVolVorAuto.voice; premVol.video = premVolVorAuto.video; premVolVorAuto = null;
+  applyPremVol(); syncAllPremVolSliders();
+}
 async function setPremAutoBalance(on) {
   if (!isHost) return;
   const run = ++autoBalRun, token = mixLoadToken;
@@ -14604,6 +16563,7 @@ async function setPremAutoBalance(on) {
       + (matched ? tt(`, ${matched} line(s) fitted to the original.`, `, ${matched} Line(s) an das Original angepasst.`) : "."));
   } else {
     premPlayerGains = Object.create(null);
+    volVorAutoZurueck();
     applyPremPlayerGainsLive();
     status("play-status", tt("🎚 Auto-balance off — everyone back to 100%.", "🎚 Auto-Ausgleich aus — alle wieder bei 100 %."));
   }
@@ -14619,7 +16579,7 @@ function broadcastPremAutoBalance() {
     on: premAutoBalance,
     lineMatch: premLineMatch,
     gains: Object.assign({}, premPlayerGains),
-    vol: { master: premVol.master, voice: premVol.voice, video: premVol.video }
+    vol: premAutoBalance ? { voice: premVol.voice, video: premVol.video } : null   // Gesamt-Lautstärke gehört jedem selbst
   });
 }
 function applyPremAutoBalMsg(msg) {
@@ -14627,8 +16587,9 @@ function applyPremAutoBalMsg(msg) {
   premAutoBalance = !!(msg && msg.on);
   premLineMatch = (msg && msg.lineMatch) || {};
   ingestPremPlayerGains(msg && msg.gains);
-  if (msg && msg.vol) {
-    if (msg.vol.master != null) premVol.master = msg.vol.master;
+  if (!premAutoBalance) volVorAutoZurueck();
+  else if (msg && msg.vol) {
+    if (!premVolVorAuto) premVolVorAuto = { voice: premVol.voice, video: premVol.video };
     if (msg.vol.voice != null) premVol.voice = msg.vol.voice;
     if (msg.vol.video != null) premVol.video = msg.vol.video;
     applyPremVol();
@@ -14652,14 +16613,14 @@ function bindPremPlayerVolClicks() {
   if (!list || premPlayerVolBound) return;
   premPlayerVolBound = true;
   // Delegation: überlebt Re-Render, kein stopPropagation-Konflikt mit Kinosaal
-  list.addEventListener("pointerup", (e) => {
+  list.addEventListener("click", (e) => {
     const btn = e.target && e.target.closest ? e.target.closest(".ppv-btn") : null;
     if (!btn || btn.disabled || !list.contains(btn)) return;
     e.preventDefault();
     e.stopPropagation();
     const row = btn.closest(".ppv-row");
     const k = row && row.dataset.role;
-    if (k == null || !isHost) return;
+    if (k == null || !iAmLogicalHost()) return;
     const delta = btn.dataset.delta === "+" ? 0.1 : -0.1;
     try { SFX.click(); } catch {}
     setPremPlayerGain(k, playerGainFor(k) + delta);
@@ -14672,7 +16633,7 @@ function renderPremPlayerVolPanel() {
   bindPremPlayerVolClicks();
   dockPremPlayerVolPanel(document.body.classList.contains("cinema"));
   // Nur Host sieht die Knöpfe — Gäste bekommen die Werte per Broadcast
-  if (!isHost) {
+  if (!iAmLogicalHost()) {
     panel.style.display = "none";
     list.innerHTML = "";
     return;
@@ -14737,16 +16698,18 @@ function updatePremPauseBtn() {
   const btn = $("btn-prem-pause");
   if (!btn) return;
   const v = $("play-video");
-  const laeuft = premiereLocked && aktuellePhase() === "scr-playback" && v && !v.ended;
-  if (!iAmLogicalHost() || !laeuft) {
+  // Nicht während des Countdowns: da gibt es noch nichts anzuhalten, der Klick verpuffte
+  const laeuft = premiereLocked && premFilmLaeuft && premStartLaeuft === -1 && aktuellePhase() === "scr-playback" && v && !v.ended;
+  if (!iAmLogicalHost() || !(premPauseAndere || (laeuft && !premLeise))) {   // premLeise: hier läuft nur das eigene stille Speichern — haben die anderen gerade Pause, bleibt „Weiter für alle“ trotzdem da
     btn.style.display = "none";
     return;
   }
   btn.style.display = "";
-  btn.textContent = premPaused ? tt("▶ Resume for everyone", "▶ Weiter für alle") : tt("⏸ Pause for everyone", "⏸ Pause für alle");
+  btn.textContent = premPaused || premPauseAndere ? tt("▶ Resume for everyone", "▶ Weiter für alle") : tt("⏸ Pause for everyone", "⏸ Pause für alle");
 }
 
 function premPauseAll(fromHostClick, syncT) {
+  if (premLeise && !fromHostClick) return;   // ich speichere gerade still für mich — die Pause gilt der Wiederholung der anderen
   premPaused = true;
   invalidatePremCache();
   const v = $("play-video");
@@ -14764,6 +16727,7 @@ function premPauseAll(fromHostClick, syncT) {
 }
 
 function premResumeAll(fromHostClick, syncT) {
+  if (premLeise && !fromHostClick) return;
   premPaused = false;
   premStalled = false;
   const ctx = getCtx();
@@ -14785,6 +16749,10 @@ function premResumeAll(fromHostClick, syncT) {
   status("play-status", "🍿 Premiere!");
 }
 
+/** Liegen die Mikro-Einstellungen über der Premiere, macht der Film sie zu — sonst lief die Lobby-Musik mit und die Bewertung blieb dahinter versteckt. */
+function filmNachVorn() {
+  if (aktuellePhase() === "scr-playback" && !document.querySelector("#scr-playback.active")) show("scr-playback");
+}
 function premStart(opts) {
   // Diagnose: Connor startete einmal, waehrend alle anderen noch luden. Der Weg
   // dorthin laesst sich nur am lebenden System unterscheiden — deshalb festhalten,
@@ -14800,13 +16768,13 @@ function premStart(opts) {
   } catch {}
   pendingPremGo = false;
   if (redoMode !== null) {   // noch beim Nachbessern → zurück zur Premiere, statt sie unsichtbar laufen zu lassen
-    stopSceneRecordings();
+    stopSceneRecordings(); stopBoothSound();   // „Original“ lief sonst über die Premiere weiter
     redoMode = null;
     cancelAnimationFrame(vizRAF);
-    try { $("booth-video").pause(); } catch {}
     show("scr-playback");
     showToast(tt("🍿 The premiere is starting — your old take stays in.", "🍿 Die Premiere startet — dein alter Take bleibt drin."), "join");
   }
+  filmNachVorn();
   myPremLocalReady = myPremLocalReady || mixItems.length > 0;
   premiereLocked = true;
   premPaused = false;
@@ -14814,6 +16782,7 @@ function premStart(opts) {
   pendingRate = true;
   $("btn-replay").disabled = false;
   $("btn-download").disabled = false;
+  $("btn-download-audio").disabled = false;
   $("btn-prem-start") && ($("btn-prem-start").style.display = "none");
   status("play-status", "🍿 Premiere!");
   updateOuttakesBtn();
@@ -14822,60 +16791,87 @@ function premStart(opts) {
   // Zahlen-Countdown — weiße Balken nur in der Booth, nie hier
   // Rejoin mitten in der Premiere: ohne Countdown sofort starten
   const token = premStartLaeuft = mixLoadToken;
-  const fertig = () => { if (premStartLaeuft === token) premStartLaeuft = -1; };
+  updatePremPauseBtn();
+  const fertig = () => {
+    if (premStartLaeuft !== token) return;
+    premStartLaeuft = -1;
+    if (premPauseWish) { const wish = premPauseWish; premPauseWish = null; if (!$("play-status").querySelector("button")) premPauseAll(false, wish.t); }   // „Erneut laden“ stehen lassen
+    updatePremPauseBtn();
+  };
   if (opts && opts.skipCountdown) playMix(false).finally(fertig);
   else countdown({ wipe: false }).then(() => {
     // Während des Countdowns zurück in die Lobby / neuer Mix? Dann nicht mehr losspielen
-    if (token !== mixLoadToken || !premiereLocked || !document.querySelector("#scr-playback.active")) return;
+    if (token !== mixLoadToken || !premiereLocked || aktuellePhase() !== "scr-playback") return;
     return playMix(false);
   }).finally(fertig);
   if (isHost) broadcastState();
 }
 
+// Pause vom Host, während es hier noch lädt oder herunterzählt: gilt, sobald das Bild läuft
+let premPauseWish = null;
+// Läuft (oder pausiert) hier gerade ein Durchgang? Sonst warf „Weiter für alle“ den Film ohne Stimmen hinter der
+// Bewertung nochmal an, und der Knopf „Erneut laden“ verschwand
+let premFilmLaeuft = false;
+function onPremPauseMsg(t) {
+  if (premStartLaeuft !== -1 || pendingPremGo || !myPremLocalReady) premPauseWish = { t };
+  else if (premFilmLaeuft) premPauseAll(false, t);
+}
+function onPremResumeMsg(t) {
+  premPauseWish = null;
+  if (premStartLaeuft === -1 && !pendingPremGo && myPremLocalReady && premFilmLaeuft) premResumeAll(false, t);
+}
+let premGoSeen = null;
 /** Gast: premGo reliable verarbeiten (auch wenn Mix noch lädt). */
 function onPremGoMsg(msg) {
   if (isHost) return;
+  // Der Host schickt denselben Start mehrmals (über gut 4 Sekunden). Hielt er in der Zeit an, fing der
+  // Film bei allen Gästen durch die Wiederholung nochmal von vorn an.
+  if (msg && msg.run) {
+    if (msg.run === premGoSeen && (premiereLocked || pendingPremGo)) return;
+    premGoSeen = msg.run;
+  }
   // Die Wiederholungen des Hosts kommen schon während des Countdowns an — früher startete der
   // Film beim Gast dadurch sofort und nach dem Countdown gleich noch einmal
   if (premStartLaeuft !== -1 && premStartLaeuft === mixLoadToken) return;
-  if (mixItems.length && $("play-video") && ($("play-video").src || sceneVideoSrc())) {
-    if (premiereLocked && document.querySelector("#scr-playback.active") && !$("play-video").paused && !$("play-video").ended) {
+  if (myPremLocalReady && $("play-video") && ($("play-video").src || sceneVideoSrc())) {   // auch ohne eine einzige Tonspur
+    if (premiereLocked && aktuellePhase() === "scr-playback" && !$("play-video").paused && !$("play-video").ended) {
       return; // läuft schon
     }
     premStart({ skipCountdown: !!(msg && msg.skipCountdown) });
     return;
   }
   pendingPremGo = true;
-  status("play-status", tt("🍿 Host started — finishing load, then we join …", "🍿 Host hat gestartet — Lade fertig, dann geht’s los …"));
+  if (!$("play-status")?.querySelector("button")) status("play-status", tt("🍿 Host started — finishing load, then we join …", "🍿 Host hat gestartet — Lade fertig, dann geht’s los …"));
 }
 
 /** Gast: Host hat laut State schon Premiere an — mitziehen, falls premGo untergegangen ist. */
 function tryFollowHostPremiere(paused) {
   if (isHost) return;
-  if (premiereLocked && document.querySelector("#scr-playback.active")) {
-    if (paused && !premPaused) premPauseAll(false);
-    else if (!paused && premPaused) premResumeAll(false);
+  if (premiereLocked && aktuellePhase() === "scr-playback") {
+    if (paused && !premPaused) onPremPauseMsg();
+    else if (!paused && (premPaused || premPauseWish)) onPremResumeMsg();
     return;
   }
-  if (!mixItems.length) {
+  if (!myPremLocalReady) {
     pendingPremGo = true;
     premiereLocked = true; // merken, bis loadMix fertig
+    if (pendingPhaseRestore) pendingPhaseRestore.premiereLocked = true;
     return;
   }
   premStart({ skipCountdown: true, grund: "Host-Zustand (premiereLocked)" });
-  if (paused) setTimeout(() => premPauseAll(false), 50);
+  if (paused) onPremPauseMsg();
 }
 
 function broadcastPremGoReliable() {
-  const payload = { t: "premGo", skipCountdown: false };
-  broadcast(payload);
+  const run = newShowId();
+  broadcast({ t: "premGo", run, skipCountdown: false });
   // Nochmal nachschicken — DataChannel kann nach großem Mix noch voll sein
   clearTimeout(premGoRetryTimer);
   let n = 0;
   const tick = () => {
     if (!premiereLocked) return;   // inzwischen zurück in der Lobby
     n++;
-    broadcast({ t: "premGo", skipCountdown: true });
+    broadcast({ t: "premGo", run, skipCountdown: true });
     broadcastState(); // premiereLocked mitschicken
     if (n < 4) premGoRetryTimer = setTimeout(tick, 700 * n);
   };
@@ -14884,6 +16880,7 @@ function broadcastPremGoReliable() {
 
 $("btn-prem-start").onclick = () => {
   if (!iAmLogicalHost()) return;
+  if (premiereLocked) return;
   if (!isHost) { sendHost({ t: "hostCmd", cmd: "premGo" }); return; }
   premiereLocked = true;
   broadcastPremGoReliable();
@@ -14892,6 +16889,7 @@ $("btn-prem-start").onclick = () => {
 $("btn-prem-pause") && ($("btn-prem-pause").onclick = () => {
   if (!iAmLogicalHost() || !premiereLocked) return;
   if (!isHost) { sendHost({ t: "hostCmd", cmd: "premPause" }); return; }
+  if (premPauseAndere) { premPauseAndere = false; broadcast({ t: "premResume" }); updatePremPauseBtn(); return; }
   if (premPaused) premResumeAll(true);
   else premPauseAll(true);
 });
@@ -14994,7 +16992,7 @@ function mixItemWindow(item) {
     const n = mixItems.find(it => it !== item && !it.isOrig && it.role === item.role && it.lineIdx != null && it.lineIdx !== item.lineIdx && scene.lines[it.lineIdx] && Math.abs(scene.lines[it.lineIdx].t - next) < 0.001);
     if (n) next = n.startAt;
   }
-  return Math.max(0.2, (next != null ? next - item.startAt : l.end + 0.8 - l.t) + 0.25);
+  return next != null ? Math.max(0.2, Math.max(next - item.startAt, l.end - l.t) + 0.25) : Infinity;   // danach spricht die Rolle nicht mehr: nichts zu schützen
 }
 /** Kurze Ein-/Ausblende pro Stimme: hartes Abschneiden am Zeilen-Ende knackte hörbar. */
 function lineEnvelope(ctx, src, when, durReal) {
@@ -15033,13 +17031,12 @@ function audioBufferToWav(buffer) {
   view.setUint16(22, numChannels, true); view.setUint32(24, sampleRate, true);
   view.setUint32(28, sampleRate * blockAlign, true); view.setUint16(32, blockAlign, true); view.setUint16(34, 16, true);
   writeStr(36, "data"); view.setUint32(40, dataSize, true);
-  const channels = []; for (let c = 0; c < numChannels; c++) channels.push(buffer.getChannelData(c));
-  let offset = 44;
-  for (let i = 0; i < numFrames; i++) {
-    for (let c = 0; c < numChannels; c++) {
-      const s = Math.max(-1, Math.min(1, channels[c][i]));
-      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
-      offset += 2;
+  const pcm = new Int16Array(buf, 44);   // rund 5x so schnell wie setInt16 (WAV ist Little-Endian wie alle Geräte hier)
+  for (let c = 0; c < numChannels; c++) {
+    const d = buffer.getChannelData(c);
+    for (let i = 0, k = c; i < numFrames; i++, k += numChannels) {
+      const s = Math.max(-1, Math.min(1, d[i]));
+      pcm[k] = s < 0 ? s * 0x8000 : s * 0x7FFF;
     }
   }
   return new Blob([buf], { type: "audio/wav" });
@@ -15047,6 +17044,9 @@ function audioBufferToWav(buffer) {
 
 // ── Schneller Ton-Export: rendert den kompletten Mix OHNE Echtzeit-Warten ──
 async function exportAudioFast() {
+  const btn = $("btn-download-audio"), mix = mixItems, nameBase = scene?.id || "synchro";
+  if (btn.dataset.busy) return;   // Doppelklick → sonst zwei Dateien
+  btn.dataset.busy = "1";
   try {
     status("play-status", tt("⚡ Rendering audio … (only takes seconds, no need to watch)", "⚡ Rendere Ton … (dauert nur Sekunden, kein Zuschauen nötig)"));
     const OfflineCtor = window.OfflineAudioContext || window.webkitOfflineAudioContext;
@@ -15062,7 +17062,7 @@ async function exportAudioFast() {
     const tweaked = Object.values(premPlayerGains).some(g => Math.abs(Number(g) - 1) > 0.02);
     if (tweaked) { comp.threshold.value = 0; comp.knee.value = 0; comp.ratio.value = 1; }
     else { comp.threshold.value = -18; comp.knee.value = 20; comp.ratio.value = 4; comp.attack.value = 0.005; comp.release.value = 0.15; }
-    const mGain = offlineCtx.createGain(); mGain.gain.value = premVol.master;
+    const mGain = offlineCtx.createGain(); mGain.gain.value = premVol.master * (tweaked ? PREM_COMP_MAKEUP : 1);
     const lim = makeLimiter(offlineCtx);
     comp.connect(mGain); mGain.connect(lim); lim.connect(offlineCtx.destination);
     const master = offlineCtx.createGain(); master.gain.value = premVol.voice; master.connect(comp);
@@ -15070,31 +17070,23 @@ async function exportAudioFast() {
     const duckG = offlineCtx.createGain(); duckG.connect(vidG);
     const duckWins = [];
 
-    // Video-eigene Tonspur (Musik/SFX) mit reinrechnen
-    try {
-      const videoBuf = await (await fetch(sceneVideoSrc())).arrayBuffer();
-      const videoAudio = await offlineCtx.decodeAudioData(videoBuf.slice(0));
-      const vSrc = offlineCtx.createBufferSource();
-      vSrc.buffer = videoAudio;
-      vSrc.connect(duckG);
-      vSrc.start(0);
-    } catch (e) { console.warn("Video-Ton nicht verfügbar für Offline-Export:", e); }
+    // Video-eigene Tonspur (Musik/SFX) nebenher holen. Die Stimmen kommen gleich hinein: Startet der Host
+    // während des Ladens die nächste Runde, ist mixItems leer — früher fehlten dann alle Stimmen in der Datei
+    const musik = fetch(sceneVideoSrc()).then(r => r.arrayBuffer()).then(b => offlineCtx.decodeAudioData(b))
+      .catch(e => { console.warn("Video-Ton nicht verfügbar für Offline-Export:", e); return null; });
 
     await prepareMixFxTrims();
-    for (const item of mixItems) {
+    for (const item of mix) {
       if (item.isOrig && !isOrigItemAudible(item)) continue;
       let role = mixItemBaseRole(item);
       if (item.boost != null && item.boost !== 1) role = { ...role, gain: (role.gain ?? 1) * item.boost };
       // Host-Mitspieler-Lautstärke auch im schnellen Ton-Export
-      if (!item.isOrig && item.role != null) {
-        const pg = playerGainFor(item.role);
-        if (pg !== 1) role = { ...role, gain: (role.gain ?? 1) * pg };
-      }
+      const pg = !item.isOrig && item.role != null ? playerGainFor(item.role) : 1;
       if (!item.isOrig) role = { ...role, pan: item.pan != null ? item.pan : 0 };
       else if (item.pan != null) role = { ...role, pan: item.pan };
       const src = offlineCtx.createBufferSource();
       src.buffer = item.buffer;
-      const rate = effectPitch(role.effect);
+      const rate = effectPitch(role.effect, role.fxAmount);
       src.playbackRate.value = rate;
       let maxDur = item.buffer.duration;
       if (scene.lines && item.lineIdx != null) {
@@ -15108,22 +17100,32 @@ async function exportAudioFast() {
       role = { ...role, match: lineMatchFor(item) };
       const t0 = item.startAt + syncOffsetMs / 1000, when = Math.max(0, t0), late = when - t0;   // vor den Anfang geschoben → vorne abschneiden
       const len = Math.max(0.05, maxDur / rate - late);
-      connectChain(src, offlineCtx, role, master, lineEnvelope(offlineCtx, src, when, len));
+      let ziel = master;   // Regler wie in der Premiere NACH dem Effekt, sonst schluckt ihn der Verzerrer
+      if (pg !== 1) { ziel = offlineCtx.createGain(); ziel.gain.value = pg; ziel.connect(master); }
+      connectChain(src, offlineCtx, role, ziel, lineEnvelope(offlineCtx, src, when, len), undefined, when);
       src.start(when, late * rate, len * rate);
       duckWins.push([when, when + len]);
     }
     scheduleDucking(duckG.gain, duckWins, 0);
+    const videoAudio = await musik;
+    if (videoAudio) {
+      const vSrc = offlineCtx.createBufferSource();
+      vSrc.buffer = videoAudio;
+      vSrc.connect(duckG);
+      vSrc.start(0);
+    }
 
     const rendered = await offlineCtx.startRendering();
     const blob = audioBufferToWav(rendered);
-    const wie = await saveBlob(blob, (scene?.id || "synchro") + "_ton.wav");
+    const wie = await saveBlob(blob, nameBase + "_ton.wav");
     if (wie === "abort") { status("play-status", tt("Save cancelled.", "Speichern abgebrochen.")); return; }
+    if (!videoAudio) return status("play-status", tt("⚠ Audio saved, but without the scene’s music and sounds — they couldn’t be loaded. Try again.", "⚠ Ton gespeichert, aber ohne Musik und Geräusche der Szene — sie ließen sich nicht laden. Bitte nochmal versuchen."), true);
     status("play-status", tt("✅ Audio saved (WAV, instant)! Just drop it on the video track in CapCut/Premiere/AE.", "✅ Ton gespeichert (WAV, sofort)! Einfach auf die Videospur in CapCut/Premiere/AE ziehen."));
     SFX.done();
   } catch (e) {
     console.error("Schneller Ton-Export fehlgeschlagen:", e);
     status("play-status", tt("❌ Audio export failed — F12 console for details.", "❌ Ton-Export hat nicht geklappt — F12-Konsole für Details."), true);
-  }
+  } finally { delete btn.dataset.busy; }
 }
 
 // Bestes Videoformat, das dieser Browser aufnehmen kann. MP4 hat Vorrang, weil man das
@@ -15236,7 +17238,7 @@ function drawOuttakesBadge(g2, w, h, lineText) {
   // Site-URL unten rechts (ohne https://)
   const siteSize = Math.max(10, Math.round(Math.min(w, h) * 0.018));
   g2.font = "500 " + siteSize + "px \"Space Mono\", monospace";
-  g2.letterSpacing = "0";
+  g2.letterSpacing = "0px";
   g2.textAlign = "right";
   g2.textBaseline = "bottom";
   g2.fillStyle = "rgba(220,220,228,.38)";
@@ -15255,7 +17257,7 @@ function drawOuttakesBadge(g2, w, h, lineText) {
     g2.textAlign = "left";
     g2.textBaseline = "bottom";
     g2.fillStyle = "rgba(245,245,248,.68)";
-    const lines = wrapOuttakeCaption(g2, "„" + caption + "“", maxW, 2);
+    const lines = wrapOuttakeCaption(g2, quoted(caption), maxW, 2);
     const lineH = Math.round(capSize * 1.25);
     let y = h - padY - siteReserve - (lines.length - 1) * lineH;
     for (const ln of lines) {
@@ -15277,16 +17279,16 @@ function frameSource(v, opts) {
   const lockW = (opts && opts.lockW) || 0;
   const lockH = (opts && opts.lockH) || 0;
   const c = document.createElement("canvas");
-  c.width = lockW || v.videoWidth || 1280;
-  c.height = lockH || v.videoHeight || 720;
-  const g2 = c.getContext("2d", { alpha: false, desynchronized: true });
+  const gerade = n => n - n % 2;   // H.264 kennt nur gerade Bildmaße; bei nicht ganz quadratischen Bildpunkten meldet der Browser auch ungerade
+  c.width = lockW || gerade(v.videoWidth) || 1280;
+  c.height = lockH || gerade(v.videoHeight) || 720;
+  const g2 = c.getContext("2d", { alpha: false, desynchronized: true }) || c.getContext("2d");
   let laeuft = true, bilder = 0, rafId = null;
 
   const malen = () => {
     if (!laeuft) return;
-    if (!lockW && v.videoWidth && (c.width !== v.videoWidth || c.height !== v.videoHeight)) {
-      c.width = v.videoWidth; c.height = v.videoHeight;
-    }
+    const vw = gerade(v.videoWidth), vh = gerade(v.videoHeight);
+    if (!lockW && vw && (c.width !== vw || c.height !== vh)) { c.width = vw; c.height = vh; }
     try {
       // WICHTIG: Rauschen nur auf Outtakes-Canvas (outtakesBadge).
       // Premiere nutzt dieselbe frameSource — global outtakesDrawTrans darf dort NIE greifen,
@@ -15312,15 +17314,18 @@ function frameSource(v, opts) {
   }
   malen();   // erstes Bild sofort, damit der Strom nicht schwarz anfängt
 
+  const stream = c.captureStream(30);
   return {
-    stream: c.captureStream(30),
+    stream,
     count: () => bilder,
     paint: malen,
-    stop: () => { laeuft = false; if (rafId) cancelAnimationFrame(rafId); }
+    // Spuren herausnehmen und beenden: Über die Tonspur hielt Chrome sonst nach jeder Aufnahme die Zeichenfläche (Videogröße) im Speicher
+    stop: () => { laeuft = false; if (rafId) cancelAnimationFrame(rafId); stream.getTracks().forEach(t => { stream.removeTrack(t); t.stop(); }); }
   };
 }
 // Outtakes: WebM bevorzugen — MP4-Encoder droppt bei Canvas-Capture oft die Bildspur
 function outtakesMime() {
+  if (IS_IOS || /^((?!chrome|chromium|android|crios|fxios|edg).)*safari/i.test(navigator.userAgent)) return videoMime();   // Safari ab 18.4 meldet auch WebM — Fotos und WhatsApp können damit nichts anfangen
   const kandidaten = [
     "video/webm;codecs=vp9,opus",
     "video/webm;codecs=vp8,opus",
@@ -15338,11 +17343,15 @@ let premCache = null;          // { blob, endung, volSig, fps }
 let premCachePending = null;   // Promise → premCache, solange gerade mitgeschnitten wird
 let premCacheResolve = null;   // Resolver zum sauberen Abbrechen
 let premCacheGen = 0;          // Generation — veraltete Mitschnitte nicht übernehmen
+let premSaveGen = 0;           // premCacheGen des laufenden Speicher-Durchgangs, sonst 0
+let premLeise = false;         // letzter Durchgang war ein stilles Speichern nur auf diesem Gerät
+let premPauseAndere = false;   // Raum-Besitzer: die anderen haben Pause, während hier still gespeichert wird
+let premRecDurch = 0;          // premCacheGen, dessen Film zu Ende ist — die Datei wird nur noch fertig geschrieben
+let premSaveWartet = -1;       // premCacheGen, auf dessen Mitschnitt schon ein Speichern-Klick wartet
 let premCacheDirty = false;    // Lautstärke/Sync geändert — alter Cache ggf. veraltet
 let premPreparedCleanup = null;
 let premActiveRecorder = null; // laufender MediaRecorder (zum sauberen Stoppen)
 let premRecacheTimer = null;
-let premWakeLock = null;
 function premVolSig() {
   return JSON.stringify(premVol) + "|" + syncOffsetMs + "|" + JSON.stringify(premPlayerGains) + "|" + JSON.stringify(premLineMatch);
 }
@@ -15357,10 +17366,13 @@ function stopPremRecorder() {
   }
 }
 function invalidatePremCache() {
+  if ($("dl-progress")) $("dl-progress").style.display = "none";
   clearTimeout(premRecacheTimer);
   premRecacheTimer = null;
   premCache = null;
   premCacheDirty = false;
+  const speichernWeg = premSaveGen && premSaveGen === premCacheGen && premCachePending;
+  premSaveGen = 0;
   premCacheGen++;              // laufende Recorder werden beim Stop irrelevant
   stopPremRecorder();
   if (premPreparedCleanup) { premPreparedCleanup(); premPreparedCleanup = null; }
@@ -15373,6 +17385,10 @@ function invalidatePremCache() {
     premCachePending = null;
   }
   updateDownloadBtnLabel();
+  if (speichernWeg) { stopPremPlayback(); toastSpeichernWeg(); }   // Film nicht stumm weiterlaufen lassen
+}
+function toastSpeichernWeg() {
+  showToast(tt("⚠ Saving the video was stopped because the game went on.", "⚠ Das Speichern des Videos wurde abgebrochen, weil es im Spiel weiterging."), "leave");
 }
 function updateDownloadBtnLabel() {
   const btn = $("btn-download");
@@ -15392,19 +17408,8 @@ function updateDownloadBtnLabel() {
     btn.title = tt("Cuts once in the background (please keep the window open)", "Schneidet einmal im Hintergrund (Fenster bitte offen lassen)");
   }
 }
-async function holdPremWakeLock() {
-  try {
-    if (premWakeLock) return;
-    if (navigator.wakeLock && navigator.wakeLock.request) {
-      premWakeLock = await navigator.wakeLock.request("screen");
-      premWakeLock.addEventListener("release", () => { premWakeLock = null; });
-    }
-  } catch {}
-}
-function releasePremWakeLock() {
-  try { if (premWakeLock) premWakeLock.release(); } catch {}
-  premWakeLock = null;
-}
+function holdPremWakeLock() { keepAwake("premiere", true); }
+function releasePremWakeLock() { keepAwake("premiere", false); }
 // Lautstärke/Sync geändert: Cache als veraltet markieren — aber NICHT automatisch
 // nochmal die ganze Premiere abspielen. Neu-Schnitt nur beim Speichern-Klick.
 function schedulePremRecache() {
@@ -15429,17 +17434,24 @@ function schedulePremRecache() {
 async function downloadPremiere() {
   const nameBase = (scene?.id || "synchro") + "_dub.";
   // Noch am Mitschneiden vom ersten Anschauen? Darauf warten — kein Zweitdurchlauf.
+  if (premCachePending && premSaveGen === premCacheGen)   // speichert schon — ein zweiter Klick lud die Datei doppelt
+    return status("play-status", tt("⏳ Already cutting your video — keep this page open …", "⏳ Dein Video wird schon geschnitten — Seite bitte offen lassen …"));
   if (premCachePending) {
+    const gen = premCacheGen;
+    if (premSaveWartet === gen) return;   // dieser Klick wartet schon
+    premSaveWartet = gen;
     status("play-status", tt("⏳ Still finishing the cut from first watch — one moment …", "⏳ Schneide noch vom ersten Anschauen fertig — einen Moment …"));
     $("dl-progress").style.display = "";
     try {
       const c = await premCachePending;
       $("dl-progress").style.display = "none";
+      if (gen !== premCacheGen) return toastSpeichernWeg();   // neue Runde, Wiederholung oder Pause: hier NICHT von selbst neu schneiden
       // Auch „veraltet“ (Lautstärke geändert): trotzdem speichern was angeschaut wurde
       if (!premCacheReady(c) && !premCacheReady(premCache)) throw new Error("leer");
       const use = premCacheReady(premCache) ? premCache : c;
       const wie = await saveBlob(use.blob, nameBase + use.endung);
       if (wie === "abort") return status("play-status", tt("Save cancelled.", "Speichern abgebrochen."));
+      if (use.steht) return status("play-status", bildStehtText(use.steht), true);
       status("play-status", use.endung === "mp4"
         ? tt("✅ Saved as MP4 — from watching, no second pass needed.", "✅ Gespeichert als MP4 — vom Anschauen, kein zweites Mal nötig.")
         : tt("✅ Saved!", "✅ Gespeichert!"));
@@ -15469,7 +17481,8 @@ async function downloadPremiere() {
       : "";
     const wie = await saveBlob(premCache.blob, nameBase + premCache.endung);
     if (wie === "abort") return status("play-status", tt("Save cancelled.", "Speichern abgebrochen."));
-    if (premCache.fps < 5) status("play-status", tt("⚠ Saved, but the picture may stutter or be black. Keep the window in front and watch the premiere again.", "⚠ Gespeichert, aber das Bild dürfte ruckeln oder schwarz sein. Bitte Fenster im Vordergrund lassen und Premiere nochmal anschauen."), true);
+    if (premCache.steht) status("play-status", bildStehtText(premCache.steht), true);
+    else if (premCache.fps < 5) status("play-status", tt("⚠ Saved, but the picture may stutter or be black. Keep the window in front and watch the premiere again.", "⚠ Gespeichert, aber das Bild dürfte ruckeln oder schwarz sein. Bitte Fenster im Vordergrund lassen und Premiere nochmal anschauen."), true);
     else status("play-status", (premCache.endung === "mp4"
       ? tt("✅ Saved instantly as MP4 — from watching.", "✅ Sofort gespeichert als MP4 — vom Anschauen.")
       : tt("✅ Saved instantly! Your browser only does .webm — for TikTok/Insta convert once to MP4 in CapCut.", "✅ Sofort gespeichert! Dein Browser kann nur .webm — für TikTok/Insta ggf. einmal in CapCut zu MP4.")) + dirtyNote);
@@ -15482,14 +17495,28 @@ async function downloadPremiere() {
   await playMix({ save: true, quiet: true });
 }
 
+function bildStehtText(sek) {
+  return tt(`⚠ Saved, but the picture freezes for about ${sek} s because the window was in the background. For a clean video: “Play again” with the window in front, then save.`,
+    `⚠ Gespeichert, aber das Bild bleibt etwa ${sek} s stehen, weil das Fenster im Hintergrund war. Für ein sauberes Video: „Nochmal abspielen“ mit dem Fenster im Vordergrund, dann speichern.`);
+}
+function aufnahmeGehtNicht() {
+  $("dl-progress").style.display = "none";
+  status("play-status", tt("❌ This browser can’t record the video. “Save audio only” still works — or open the game in Chrome, Edge or Safari.", "❌ Dieser Browser kann das Video nicht aufnehmen. „Nur Ton speichern“ geht trotzdem — oder das Spiel in Chrome, Edge oder Safari öffnen."), true);
+  return false;
+}
 async function playMix(opts) {
-  try { return await playMixInternal(opts); }
+  // Jeder Durchgang bekommt seine Nummer sofort. Vorher erst nach dem Laden: zweimal schnell auf „Nochmal
+  // abspielen“ ergab zwei Durchgänge mit derselben Nummer — alle Stimmen kamen doppelt.
+  const syncGen = ++premSyncGen;
+  premStalled = false; premFilmLaeuft = true;
+  try { return await playMixInternal(opts, syncGen); }
   catch (error) {
+    if (syncGen !== premSyncGen) return false;   // schon abgelöst oder beendet: den neueren Durchgang in Ruhe lassen
     console.warn("Premiere could not start:", error);
     $("play-video").pause();
-    premSyncGen++;
+    premSyncGen++; premFilmLaeuft = false;
     playNodes.forEach(node => { try { node.stop(); } catch {} });
-    playNodes = [];
+    playNodes = []; premSaveGen = 0;
     invalidatePremCache();
     releasePremWakeLock();
     exitCinemaMode();
@@ -15498,24 +17525,27 @@ async function playMix(opts) {
   }
 }
 
-async function playMixInternal(opts) {
+async function playMixInternal(opts, syncGen) {
   // opts: true/false (alt) oder { save, quiet, cache }
   const saveFile = opts === true || !!(opts && opts.save);
   const quiet = !!(opts && opts.quiet);
   // Normale Premiere: still mitschneiden für späteren Sofort-Download. Nicht auf Handy/Tablet —
   // gleichzeitig abspielen und ein Video aufnehmen überfordert sie, die Premiere ruckelt.
-  const auchCachen = !saveFile && !IS_PHONE;
+  const auchCachen = !saveFile && !IS_PHONE && match.mode !== "duell" && match.mode !== "team";
+  if (!quiet) filmNachVorn();
   if (!saveFile && IS_PHONE) holdPremWakeLock();
   const ctx = getCtx();
   const v = $("play-video");
-  premSyncGen++; premStalled = false;   // Stimmen-Planer eines früheren Laufs beenden
+  const abgeloest = () => syncGen !== premSyncGen;   // inzwischen neu gestartet oder beendet
   playNodes.forEach(n => { try { n.stop(); } catch {} });
   playNodes = [];
-  premPaused = false;
+  premPauseAndere = quiet && (premPaused || premPauseAndere);
+  premPaused = false; premLeise = quiet;
   // Outtakes-Hintergrundschnitt stoppen — Rausch-Bus/Flag darf Premiere nicht verunreinigen
-  if (outtakesPlaying && outtakesQuietJob) outtakeAbort = true;
+  if (outtakesPlaying && (outtakesQuietJob || !quiet)) abortOuttakes();   // auch ein offenes Reel: sonst liefe beides übereinander
   silenceOuttakesTransBus();
   try { await ctx.resume(); } catch {}
+  if (abgeloest()) return false;
   updatePremPauseBtn();
 
   const g = premGraph(ctx, v);
@@ -15526,33 +17556,64 @@ async function playMixInternal(opts) {
   tunePremCompForPlayerGains();
   v.playbackRate = 1;
 
-  let fileRec = null;
+  let fileRec = null, neuesBild = null;
   let myGen = 0;
+  let stopFrames = () => {};
   if (saveFile || auchCachen) {
     // Neue Generation — veraltete onstop-Handler dürfen Pending/Cache nicht mehr anfassen
     premCacheGen++;
     myGen = premCacheGen;
+    premSaveGen = saveFile ? myGen : 0;
     const dest = ctx.createMediaStreamDestination();
     g.out.connect(dest);
 
     // Bildquelle: Video Bild für Bild auf eine Leinwand malen und DIESE aufnehmen.
     // Der direkte Weg über video.captureStream() liefert auf manchen Rechnern nur
     // Schwarzbild (Hardware-Dekoder/Grafiktreiber) — der Ton war dann da, das Bild fehlte.
-    const frames = frameSource(v);
-    const cleanup = () => { try { g.out.disconnect(dest); } catch {} frames.stop(); };
+    let frames = null;
+    // Fenster verdeckt/minimiert, Tab gewechselt: Der Ton läuft weiter, aber es kommen keine neuen Bilder
+    let verdecktSeit = document.hidden ? performance.now() : 0, verdeckt = 0;
+    const sichtbarkeit = () => {
+      if (document.hidden) verdecktSeit = verdecktSeit || performance.now();
+      else if (verdecktSeit) { if (!v.paused) verdeckt += performance.now() - verdecktSeit; verdecktSeit = 0; }
+    };
+    document.addEventListener("visibilitychange", sichtbarkeit);
+    // Handy gesperrt, App gewechselt, Medientaste: Das Video hält an — der Recorder nähme nur noch Standbild und Stille auf
+    const angehalten = () => {
+      if (v.ended || premPaused || myGen !== premCacheGen || !fileRec || fileRec.state === "inactive") return;
+      if (v.duration - v.currentTime < 0.3) { premRecDurch = myGen; fileRec.stop(); return; }   // praktisch zu Ende
+      premSaveGen = 0;
+      invalidatePremCache();
+      if (!saveFile) return;
+      stopPremPlayback();
+      status("play-status", tt("⚠ Saving stopped because the video was paused (screen locked or app switched). Tap save again and keep this page open.", "⚠ Speichern abgebrochen, weil das Video angehalten wurde (Handy gesperrt oder App gewechselt). Nochmal auf Speichern tippen und die Seite offen lassen."), true);
+    };
+    v.addEventListener("pause", angehalten);
+    const cleanup = () => {
+      v.removeEventListener("pause", angehalten); document.removeEventListener("visibilitychange", sichtbarkeit);
+      try { g.out.disconnect(dest); } catch {}
+      if (frames) frames.stop();
+    };
+    stopFrames = cleanup;
     premPreparedCleanup = cleanup;
-    const stream = new MediaStream([...frames.stream.getVideoTracks(), ...dest.stream.getAudioTracks()]);
-    // MP4 wenn der Browser es kann: das laesst sich direkt bei TikTok/Insta hochladen,
-    // ohne vorher in CapCut umgewandelt zu werden. WebM nur noch als Rueckfalloption.
-    const mime = videoMime();
-    const endung = mime.startsWith("video/mp4") ? "mp4" : "webm";
+    let mime = "", endung = "webm";
+    const ueberallAbspielbar = () => endung === "mp4" && !/vp0?[89]|av01|opus/i.test(fileRec.mimeType || "");   // Chromium ohne H.264 packt VP9/Opus in die MP4
     try {
+      frames = frameSource(v);
+      neuesBild = frames.paint;
+      const stream = frames.stream; dest.stream.getAudioTracks().forEach(t => stream.addTrack(t));
+      // MP4 wenn der Browser es kann: das laesst sich direkt bei TikTok/Insta hochladen,
+      // ohne vorher in CapCut umgewandelt zu werden. WebM nur noch als Rueckfalloption.
+      mime = videoMime();
+      endung = mime.startsWith("video/mp4") ? "mp4" : "webm";
       fileRec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 4_000_000 });
     } catch (e) {
       console.warn("MediaRecorder startet nicht:", e);
       fileRec = null;
       cleanup();
       if (premPreparedCleanup === cleanup) premPreparedCleanup = null;
+      neuesBild = null; premSaveGen = 0;
+      if (saveFile) return aufnahmeGehtNicht();
     }
     const chunks = [];
     const volSig = premVolSig();
@@ -15567,17 +17628,22 @@ async function playMixInternal(opts) {
       updateDownloadBtnLabel();
       holdPremWakeLock();
       fileRec.onstop = async () => {
+        const zuEnde = v.ended || v.duration - v.currentTime < 0.5;
+        sichtbarkeit(); if (verdecktSeit) verdeckt += performance.now() - verdecktSeit;
         if (premActiveRecorder === fileRec) premActiveRecorder = null;
         cleanup();
         if (premPreparedCleanup === cleanup) premPreparedCleanup = null;
-        releasePremWakeLock(); // immer, auch bei veraltetem Mitschnitt
-        if (myGen !== premCacheGen) return; // veralteter Mitschnitt — Pending gehört dem neueren Lauf
+        if (syncGen === premSyncGen) releasePremWakeLock();   // läuft schon ein neuer Durchgang, braucht der den Bildschirm noch
+        if (myGen !== premCacheGen) return;   // veralteter Mitschnitt — Pending gehört dem neueren Lauf; den Hinweis zeigt invalidatePremCache sofort
         let blob = new Blob(chunks, { type: mime.split(";")[0] });
         const sek = Math.max(1, v.duration || ((performance.now() - recT0) / 1000) || 1);
         try { blob = await withRecordedDuration(blob, sek); } catch {}
+        if (myGen !== premCacheGen) return;   // inzwischen neue Runde oder neuer Durchgang
+        premSaveGen = 0;
         const fps = frames.count() / sek;
-        const ok = blob.size > 1000;
-        const result = ok ? { blob, endung, volSig, fps } : null;
+        const ok = blob.size > 1000 && zuEnde;   // Recorder mittendrin gestorben → nicht als fertig anbieten
+        const steht = verdeckt > 1000 ? Math.round(verdeckt / 1000) : 0;
+        const result = ok ? { blob, endung, volSig, fps, steht } : null;
         premCache = result;
         // Settings während des Mitschnitts geändert? Cache behalten, als dirty markieren
         if (ok) premCacheDirty = (volSig !== premVolSig());
@@ -15589,7 +17655,7 @@ async function playMixInternal(opts) {
         if (!ok && !saveFile) {
           status("play-status", tt("⚠ Instant save didn’t work this time (window in the background?). When saving, let it play through — please keep the tab in the foreground.", "⚠ Sofort-Speichern hat diesmal nicht geklappt (Fenster im Hintergrund?). Beim Speichern einmal durchlaufen — bitte Tab im Vordergrund lassen."), true);
         }
-        if (saveFile && ok && IS_IOS) {
+        if (saveFile && ok && IS_IOS && aktuellePhase() === "scr-playback") {   // im Finale gibt es den Knopf nicht: dort fragt saveBlob selbst nach dem Tipp
           // Das Teilen-Menü öffnet iOS nur direkt nach einem Fingertipp — der ist nach dem Schneiden zu lange her
           status("play-status", tt("✅ Video is ready — now tap “Save now” once more.", "✅ Video ist fertig — jetzt nochmal auf „Sofort speichern“ tippen."));
           SFX.done();
@@ -15597,17 +17663,18 @@ async function playMixInternal(opts) {
           const name = (scene?.id || "synchro") + "_dub." + endung;
           saveBlob(blob, name).then(wie => {
             if (wie === "abort") { status("play-status", tt("Save cancelled.", "Speichern abgebrochen.")); return; }
-            if (fps < 5) status("play-status", tt("⚠ Saved, but the picture may stutter or be black (only ", "⚠ Gespeichert, aber das Bild dürfte ruckeln oder schwarz sein (nur ") + fps.toFixed(1) + tt(" frames/sec.). The browser throttles recording when the window is in the background — please save again and keep the window open in the foreground.", " Bilder/Sek.). Der Browser drosselt das Aufnehmen, wenn das Fenster im Hintergrund ist — bitte nochmal speichern und das Fenster dabei offen im Vordergrund lassen."), true);
+            if (steht) status("play-status", bildStehtText(steht), true);
+            else if (fps < 5) status("play-status", tt("⚠ Saved, but the picture may stutter or be black (only ", "⚠ Gespeichert, aber das Bild dürfte ruckeln oder schwarz sein (nur ") + fps.toFixed(1) + tt(" frames/sec.). The browser throttles recording when the window is in the background — please save again and keep the window open in the foreground.", " Bilder/Sek.). Der Browser drosselt das Aufnehmen, wenn das Fenster im Hintergrund ist — bitte nochmal speichern und das Fenster dabei offen im Vordergrund lassen."), true);
             else {
-              status("play-status", endung === "mp4"
+              status("play-status", ueberallAbspielbar()
                 ? tt("✅ Saved as MP4 — you can upload it straight to TikTok, Insta or WhatsApp.", "✅ Gespeichert als MP4 — kann direkt bei TikTok, Insta oder WhatsApp hochgeladen werden.")
-                : tt("✅ Saved! Your browser can only do .webm — for TikTok/Insta export once to MP4 in CapCut or similar.", "✅ Gespeichert! Dein Browser kann nur .webm — für TikTok/Insta einmal in CapCut o. Ä. zu MP4 exportieren."));
+                : tt("✅ Saved! Your browser can only do ", "✅ Gespeichert! Dein Browser kann nur ") + (endung === "mp4" ? "MP4 (VP9)" : ".webm") + tt(" — for TikTok/Insta export once in CapCut or similar.", " — für TikTok/Insta einmal in CapCut o. Ä. neu exportieren."));
               SFX.done();
             }
           });
         } else if (saveFile && !ok) {
           status("play-status", tt("⚠ Save failed — please keep the tab in the foreground and try again.", "⚠ Speichern fehlgeschlagen — bitte Tab im Vordergrund lassen und nochmal versuchen."), true);
-        } else if (ok && !quiet) {
+        } else if (ok && !quiet && !steht) {
           status("play-status", tt("✅ Premiere finished — save is ready instantly now!", "✅ Premiere durch — Speichern ist jetzt sofort bereit!"));
         }
       };
@@ -15621,13 +17688,32 @@ async function playMixInternal(opts) {
   }
 
   await prepareMixFxTrims();   // Effekt-Lautstärken vorher messen (meist < 1 s, danach gemerkt)
+  if (abgeloest()) { stopFrames(); return false; }
   v.pause(); v.currentTime = 0;
-  await playMedia(v);
+  if (neuesBild) {   // sonst beginnt die Datei mit dem Bild, das gerade stand (nach der Premiere: das letzte)
+    try { await StudioReliability.seekMedia(v, 0, { timeoutMs: 1500 }); } catch {}
+    if (abgeloest()) { stopFrames(); return false; }
+    neuesBild();
+  }
+  if (!premPaused) {
+    try { await playMedia(v); }
+    catch (error) {
+      if (abgeloest()) stopFrames();
+      if (abgeloest() || !premPaused) throw error;   // sonst: Host hat genau beim Anlaufen pausiert → trotzdem fertig einrichten
+    }
+    if (abgeloest()) { stopFrames(); return false; }
+  }
+  if (fileRec && myGen !== premCacheGen) fileRec = null;   // Pause hat den Mitschnitt schon verworfen
+  if (!saveFile && !premPaused && !versusUi) status("play-status", "🍿 Premiere!");   // alten Ladefehler wegnehmen (im Duell steht dort „Take 1: …“)
+  updatePremPauseBtn();   // bei einer Wiederholung war v.ended bis hierher noch wahr
   const recT0 = performance.now();
   if (fileRec) {
     // Ohne timeslice: Chromium schreibt eher Duration. Fallback mit timeslice falls nötig.
     if (!startMediaRecorder(fileRec, 1000)) {
       console.warn("fileRec.start fehlgeschlagen");
+      premSaveGen = 0;
+      invalidatePremCache();   // löst wartende Klicks auf, räumt Leinwand und Wachhalten weg
+      if (saveFile) { stopPremPlayback(); return aufnahmeGehtNicht(); }
     }
     const progInterval = setInterval(() => {
       const pct = v.duration ? Math.round((v.currentTime / v.duration) * 100) : 0;
@@ -15641,7 +17727,6 @@ async function playMixInternal(opts) {
   // richten sich danach. (Früher wurde das Video an die Ton-Uhr angepasst — auf dem Handy dauert
   // so ein Sprung, danach passte es wieder nicht, und das Bild stotterte und sprang zurück.)
   // Jede Stimme wird erst kurz vor ihrem Einsatz eingeplant, immer nach der aktuellen Videozeit.
-  const syncGen = premSyncGen;
   const alive = () => syncGen === premSyncGen && !v.ended;
   const off = syncOffsetMs / 1000;
   const parts = [];
@@ -15653,7 +17738,7 @@ async function playMixInternal(opts) {
     // Spieler-Stimmen: Pan aus der Booth (Default Mitte). Original-Lücken behalten Szenen-Pan.
     if (!item.isOrig) role = { ...role, pan: item.pan != null ? item.pan : 0 };
     else if (item.pan != null) role = { ...role, pan: item.pan };
-    const rate = effectPitch(role.effect) || 1;
+    const rate = effectPitch(role.effect, role.fxAmount) || 1;
     // Spur auf ihr Line-Fenster begrenzen → kein Reinlabern in die nächste Line
     let maxDur = item.buffer.duration;
     if (scene.lines && item.lineIdx != null) {
@@ -15664,6 +17749,7 @@ async function playMixInternal(opts) {
     }
     parts.push({ item, role, rate, maxDur, start: item.startAt + off, len: maxDur / rate, src: null, base: 0, off: 0 });
   }
+  let offJetzt = off, steht = 0;
   const playPart = (p, videoT) => {
     const now = ctx.currentTime;
     const src = ctx.createBufferSource();
@@ -15676,7 +17762,7 @@ async function playMixInternal(opts) {
     const when = Math.max(now, p.base);
     const late = when - p.base;                  // schon verstrichene ECHTZEIT
     const rest = Math.max(0.05, p.len - late);
-    connectChain(src, ctx, { ...p.role, match: lineMatchFor(p.item) }, dest, lineEnvelope(ctx, src, when, rest));
+    connectChain(src, ctx, { ...p.role, match: lineMatchFor(p.item) }, dest, lineEnvelope(ctx, src, when, rest), undefined, when);
     src.start(when, late * p.rate, rest * p.rate);
     p.src = src; p.fixT = now;
     playNodes.push(src);
@@ -15686,6 +17772,8 @@ async function playMixInternal(opts) {
   const VORLAUF = 1.6;   // Sekunden im Voraus einplanen (auch bei gebremsten Timern im Hintergrund genug)
   const planVoices = () => {
     const now = ctx.currentTime, videoT = v.currentTime;
+    const offNeu = syncOffsetMs / 1000;   // Lippen-Sync-Regler wirkt sofort
+    if (offNeu !== offJetzt) { for (const p of parts) p.start += offNeu - offJetzt; offJetzt = offNeu; duckShift = null; }
     for (const p of parts) {
       if (p.src) {
         const soll = now + (p.start - videoT);
@@ -15733,6 +17821,12 @@ async function playMixInternal(opts) {
       return;
     }
     if (premStalled && v.readyState >= 3) resumeStall();
+    if (v.paused && !premPaused && !v.ended) {   // vom Gerät angehalten: Kopfhörer raus, Medientaste, Anruf
+      if (++steht > 3 && !pendingMediaTap && document.visibilityState === "visible") offerPremContinue(v, alive);   // erst nach 1 s: „Weiter für alle“ braucht selbst einen Moment
+      return;
+    }
+    steht = 0;
+    if (pendingMediaTap && pendingMediaTap.video === v && !v.paused) pendingMediaTap.done();   // läuft schon wieder (Medientaste)
     if (premPaused || premStalled || v.paused || v.seeking || v.readyState < 3 || ctx.state !== "running") return;
     planVoices();
   }, 250);
@@ -15741,13 +17835,14 @@ async function playMixInternal(opts) {
     if (syncGen !== premSyncGen) return;   // inzwischen läuft schon ein neuer Durchgang
     [...playNodes].forEach(n => { try { n.stop(); } catch {} });
     if (g.duckGain) { try { g.duckGain.gain.cancelScheduledValues(0); g.duckGain.gain.value = 1; } catch {} }
-    premPaused = false;
+    premPaused = premFilmLaeuft = false;
     updatePremPauseBtn();
+    if (!isHost) keepAwake("runde", false);   // Film vorbei — ab jetzt darf das Handy wieder schlafen
     if (pendingRate && !saveFile) { pendingRate = false; showRateCard(); }
     if (!saveFile) setTimeout(markPremWatched, 1500);   // Premiere-Mitschnitt zuerst fertig werden lassen
   }, { once: true });
 
-  if (fileRec) v.addEventListener("ended", () => { if (fileRec.state !== "inactive") fileRec.stop(); }, { once: true });
+  if (fileRec) v.addEventListener("ended", () => { if (fileRec.state !== "inactive") { premRecDurch = myGen; fileRec.stop(); } }, { once: true });
 }
 
 
@@ -15782,9 +17877,14 @@ bindVolSlider("cin-vol-master", "master", "vol-master");
 bindVolSlider("cin-vol-voice", "voice", "vol-voice");
 bindVolSlider("cin-vol-video", "video", "vol-video");
 syncAllPremVolSliders();
-$("btn-prem-autobal") && ($("btn-prem-autobal").onclick = () => { if (isHost) { try { SFX.click(); } catch {} setPremAutoBalance(!premAutoBalance); } });
+$("btn-prem-autobal") && ($("btn-prem-autobal").onclick = () => {
+  if (!iAmLogicalHost()) return;
+  try { SFX.click(); } catch {}
+  if (isHost) setPremAutoBalance(!premAutoBalance);
+  else sendHost({ t: "hostCmd", cmd: "premAutoBal", on: !premAutoBalance });
+});
 let boothVol = 0.55;
-$("booth-vol").oninput = e => { boothVol = parseFloat(e.target.value); $("booth-video").volume = boothVol; };
+$("booth-vol").oninput = e => { boothVol = parseFloat(e.target.value); setVolume($("booth-video"), boothVol); };
 
 $("sync-offset").oninput = (e) => {
   syncOffsetMs = parseInt(e.target.value);
@@ -15833,10 +17933,17 @@ function fxLoudnessOf(buf) {
   const rel = abs.filter(m => m > g * 0.1);
   return rel.reduce((a, b) => a + b, 0) / rel.length;
 }
+const _fxDryCache = new WeakMap();   // Lautheit ohne Effekt — je Aufnahme nur einmal messen
 async function measureFxTrim(buffer, role) {
   const sr = buffer.sampleRate;
   const len = Math.min(buffer.length, Math.round(sr * 12));
-  const rate = effectPitch(role.effect) || 1;
+  // Bei eigenen Videos kommt die Stimme oft erst später: die lautesten 12 s messen, nicht die ersten
+  let from = 0;
+  if (buffer.length > len) {
+    const d = buffer.getChannelData(0);
+    for (let at = 0, best = -1; at + len <= buffer.length; at += sr) { let e = 0; for (let i = at; i < at + len; i += 16) e += d[i] * d[i]; if (e > best) { best = e; from = at; } }
+  }
+  const rate = effectPitch(role.effect, role.fxAmount) || 1;
   const render = async (withFx) => {
     const ctx = new OfflineAudioContext(2, Math.ceil(len / Math.min(1, rate)) + Math.round(sr * 2), sr);
     const src = ctx.createBufferSource(); src.buffer = buffer;
@@ -15845,12 +17952,16 @@ async function measureFxTrim(buffer, role) {
     hp.connect(hs); hs.connect(ctx.destination);
     if (withFx) { src.playbackRate.value = rate; connectChain(src, ctx, { ...role, gain: 1, pan: 0 }, hp, null, 1); }
     else connectChain(src, ctx, { effect: "none", gain: 1, pan: 0 }, hp, null, 1);   // gleicher Weg (Panner) wie ohne Effekt
-    src.start(0, 0, len / sr);
+    src.start(0, from / sr, len / sr);
     return fxLoudnessOf(await ctx.startRendering());
   };
-  const dry = await render(false), wet = await render(true);
+  let dry = _fxDryCache.get(buffer);
+  if (dry === undefined) _fxDryCache.set(buffer, dry = await render(false));
+  const wet = await render(true);
   if (!(dry > 0) || !(wet > 0)) return 1;
-  return Math.max(0.05, Math.min(1, Math.sqrt(dry / wet)));
+  // Leiser machen, was der Effekt lauter macht. Umgekehrt darf eine helle Stimme hinter „Tür“ oder „weit weg“ höchstens 12 dB verlieren — sonst geht sie im Film unter
+  const r = Math.sqrt(dry / wet);
+  return Math.max(0.05, Math.min(Math.max(1, r / (role.effect === "underwater" ? 2 : 4)), r));   // „Unter Wasser“ soll dumpf klingen, nicht weit weg: höchstens 6 dB
 }
 function fxTrimFor(buffer, role) {
   if (!fxNeedsTrim(role)) return 1;
@@ -15884,7 +17995,7 @@ async function prepareFxTrims(pairs) {
 // Rolle einer Mix-Spur (Szenen-Rolle → Zeilen-Effekt → Spieler-Wahl) – gleich für Premiere und Export
 function mixItemBaseRole(item) {
   let role = item.role != null ? (roleOf(item.role) || { pan: 0, effect: "none", gain: 1 }) : { pan: 0, effect: "none", gain: 1 };
-  if (scene.lines && item.lineIdx != null) role = effectiveRole(role, scene.lines[item.lineIdx]);
+  if (scene.lines && item.lineIdx != null && !item.isOrig) role = effectiveRole(role, scene.lines[item.lineIdx]);
   if (item.effect) role = { ...role, effect: item.effect };   // Spieler-eigene Wahl übersticht alles andere
   if (item.fxAmount !== undefined) role = { ...role, fxAmount: item.fxAmount };
   return role;
@@ -15894,9 +18005,19 @@ async function prepareMixFxTrims() {
     await prepareFxTrims(mixItems.filter(it => it && it.buffer && !(it.isOrig && !isOrigItemAudible(it))).map(it => [it.buffer, mixItemBaseRole(it)]));
   } catch (e) { console.warn("Effekt-Lautstärken:", e); }
 }
-function connectChain(src, ctx, role, dest, via, trimOverride) {
-  const chain = buildChain(ctx, role, dest, trimOverride !== undefined ? trimOverride : fxTrimFor(src && src.buffer, role));
+// Kette festhalten, bis Hall und Echo verklungen sind — sonst räumt der Browser sie nach dem letzten Wort weg und der Raum bricht ab
+const _klingtAus = new Set();
+function connectChain(src, ctx, role, dest, via, trimOverride, at) {
+  // Zwei gleiche Kanäle legt der Panner ganz außen zusammen auf ein Ohr: „Links“ war 3 dB lauter als „Mitte“
+  if (role.pan && src && src.buffer && src.buffer.numberOfChannels > 1) role = { ...role, gain: (role.gain ?? 1) / Math.sqrt(1 + Math.cos((1 - Math.abs(role.pan)) * Math.PI / 2)) };
+  const chain = buildChain(ctx, role, dest, trimOverride !== undefined ? trimOverride : fxTrimFor(src && src.buffer, role), at);
   (via || src).connect(chain);
+  if (typeof OfflineAudioContext !== "undefined" && ctx instanceof OfflineAudioContext) (ctx._klingtAus = ctx._klingtAus || []).push(src);   // gibt der Kontext nach dem Rechnen von selbst frei
+  else {
+    _klingtAus.add(src);
+    if (_klingtAus.size > 600) _klingtAus.delete(_klingtAus.values().next().value);   // nie gestartete Quellen melden kein Ende
+    try { src.addEventListener("ended", () => setTimeout(() => _klingtAus.delete(src), 4000), { once: true }); } catch {}
+  }
   const lfos = chain._ssLfos;
   if (lfos && lfos.length) {
     const stopLfos = () => lfos.forEach(o => { try { o.stop(); } catch {} try { o.disconnect(); } catch {} });
@@ -16005,7 +18126,7 @@ function fxNoiseBuffer(ctx, kind) {
 let _absCurve = null;
 /** Mischt ein Gerätegeräusch dazu, das der Stimme folgt: rauscht nur, solange geredet wird, und klingt sanft aus.
  *  (Ein dauerndes Rauschen würde sonst schon beim Start der Premiere für alle Lines gleichzeitig laufen.) */
-function addFxNoise(ctx, node, kind, level, lfos) {
+function addFxNoise(ctx, node, kind, level, lfos, at) {
   if (!_absCurve) { _absCurve = new Float32Array(1025); for (let i = 0; i < 1025; i++) _absCurve[i] = Math.abs(i / 512 - 1); }
   const abs = ctx.createWaveShaper(); abs.curve = _absCurve;
   const f1 = ctx.createBiquadFilter(), f2 = ctx.createBiquadFilter();
@@ -16015,25 +18136,51 @@ function addFxNoise(ctx, node, kind, level, lfos) {
   node.connect(abs); abs.connect(f1); f1.connect(f2); f2.connect(depth); depth.connect(bed.gain);
   const n = ctx.createBufferSource(); n.buffer = fxNoiseBuffer(ctx, kind); n.loop = true;
   n.connect(bed);
-  try { n.start(); lfos.push(n); } catch {}
+  try { n.start(at || 0); lfos.push(n); } catch {}
   const mix = ctx.createGain(); node.connect(mix); bed.connect(mix);
   return mix;
 }
 /** Leiern: die Tonhöhe schwankt langsam (Platte) oder flattert schnell (Filmprojektor). */
-function addWow(ctx, node, hz, depth, lfos) {
+function addWow(ctx, node, hz, depth, lfos, at) {
   const dl = ctx.createDelay(); dl.delayTime.value = depth * 1.5;
   const o = ctx.createOscillator(); o.type = "sine"; o.frequency.value = hz;
   const g = ctx.createGain(); g.gain.value = depth;
   o.connect(g); g.connect(dl.delayTime); node.connect(dl);
-  try { o.start(); lfos.push(o); } catch {}
+  try { o.start(at || 0); lfos.push(o); } catch {}
   return dl;
 }
 let _stepCurve = null;
-function buildChain(ctx, role, dest, trim) {
+// Verzerrer (2x überabgetastet) und Kompressoren geben den Ton ein paar Millisekunden später aus: [Verzerrer, Kompressoren] je Effekt
+const FX_LATENCY = {
+  vintage_1990: [1, 0], radio: [1, 0], telefon: [1, 0], megaphone: [1, 0], monster: [1, 0], titan: [1, 0], demon: [1, 0], pa: [1, 0], tv: [1, 0],
+  helmet: [1, 0], brokenradio: [1, 0], oldtv: [1, 0], oldfilm: [1, 0], gramophone: [1, 0], intercom: [1, 0], shout: [1, 1],
+  studio: [0, 2], whisper: [0, 1], inner: [0, 1], narrator: [0, 1]
+};
+/** Mittlere Effekt-Stärke mischt Original und Effekt. Der Effekt kommt etwas später und seine Filter drehen die Phase —
+ *  ohne Ausgleich löschen sich dabei Töne gegenseitig aus (klingt hohl). Deshalb bekommt das Original denselben Weg, nur klangneutral. */
+function dryPath(ctx, from, latency, weg) {
+  const [shapers, comps] = latency || [0, 0];
+  const add = n => { from.connect(n); from = n; };
+  for (let i = 0; i < shapers; i++) {
+    const down = ctx.createGain(), w = ctx.createWaveShaper(), up = ctx.createGain();
+    down.gain.value = 1 / 8; w.curve = new Float32Array([-1, 0, 1]); w.oversample = "2x"; up.gain.value = 8;
+    add(down); add(w); add(up);
+  }
+  for (let i = 0; i < comps; i++) {
+    const c = ctx.createDynamicsCompressor(); c.threshold.value = 0; c.knee.value = 0; c.ratio.value = 1;
+    add(c);
+  }
+  for (const [type, freq] of weg) {   // Allpass 1. Ordnung: gleiche Phase wie ein Hoch-/Tiefpass 2. Ordnung
+    const x = Math.tan(Math.PI * Math.min(freq / ctx.sampleRate, 0.45)), c = (x - 1) / (x + 1), v = type === "highpass" ? -1 : 1;
+    try { add(ctx.createIIRFilter([v * c, v], [1, c])); } catch {}
+  }
+  return from;
+}
+function buildChain(ctx, role, dest, trim, at = 0) {   // at = Einsatz der Stimme: Schwanken/Aussetzer beginnen mit ihr
   const input = ctx.createGain();
   const lfos = [];
   input._ssLfos = lfos;
-  input.gain.value = role.gain ?? 1;
+  const vol = (role.gain ?? 1) * (role.match ? Math.pow(10, role.match[0] / 20) : 1);   // Lautstärke erst NACH dem Effekt: davor änderte sie bei Verzerrern nur den Klang
   const pan = ctx.createStereoPanner();
   pan.pan.value = role.pan ?? 0;
 
@@ -16045,21 +18192,23 @@ function buildChain(ctx, role, dest, trim) {
   const fxIn = ctx.createGain(), fxOut = ctx.createGain();
   const dryG = ctx.createGain(); dryG.gain.value = 1 - amt;
   const wetG = ctx.createGain(); wetG.gain.value = amt;
-  const head = role.match ? connectLineMatch(ctx, input, role.match) : input;
+  const head = role.match ? connectLineMatch(ctx, input, [0, ...role.match.slice(1)]) : input;
   head.connect(fxIn);
-  head.connect(dryG); dryG.connect(pan);
+  dryG.connect(pan);
   fxOut.connect(wetG); wetG.connect(pan);
-  if (trim != null && trim !== 1) {
-    const trimG = ctx.createGain(); trimG.gain.value = trim;   // Effekt nie lauter als die Stimme ohne Effekt
+  if ((trim ?? 1) * vol !== 1) {
+    const trimG = ctx.createGain(); trimG.gain.value = (trim ?? 1) * vol;   // Effekt nie lauter als die Stimme ohne Effekt
     pan.connect(trimG); trimG.connect(dest);
   } else pan.connect(dest);
 
   let node = fxIn;
+  const weg = [];   // Hoch-/Tiefpässe des Effekts, siehe dryPath
   const filt = (type, freq, q, gain) => {
     const f = ctx.createBiquadFilter();
     f.type = type; f.frequency.value = freq;
     if (q) f.Q.value = q; if (gain) f.gain.value = gain;
     node.connect(f); node = f;
+    if (type === "highpass" || type === "lowpass") weg.push([type, freq]);
   };
 
   switch (role.effect) {
@@ -16088,7 +18237,7 @@ function buildChain(ctx, role, dest, trim) {
       const uwLfo = ctx.createOscillator(); uwLfo.type = "sine"; uwLfo.frequency.value = 3.1;
       const uwDepth = ctx.createGain(); uwDepth.gain.value = 230;
       uwLfo.connect(uwDepth); uwDepth.connect(lp.frequency);
-      try { uwLfo.start(); lfos.push(uwLfo); } catch {}
+      try { uwLfo.start(at); lfos.push(uwLfo); } catch {}
       break;
     }
     case "helium":
@@ -16107,7 +18256,7 @@ function buildChain(ctx, role, dest, trim) {
       const merge = ctx.createGain();
       ringGain.connect(merge); dcOffset.connect(merge);
       node = merge;
-      try { lfo.start(); lfos.push(lfo); } catch {}
+      try { lfo.start(at); lfos.push(lfo); } catch {}
       filt("bandpass", 1800, 0.7);
       break;
     }
@@ -16119,7 +18268,7 @@ function buildChain(ctx, role, dest, trim) {
       const chLfo = ctx.createOscillator(); chLfo.type = "sine"; chLfo.frequency.value = 0.9;
       const chDepth = ctx.createGain(); chDepth.gain.value = 0.006;
       chLfo.connect(chDepth); chDepth.connect(delay.delayTime);
-      try { chLfo.start(); lfos.push(chLfo); } catch {}
+      try { chLfo.start(at); lfos.push(chLfo); } catch {}
       node.connect(dry); node.connect(delay); delay.connect(wet);
       const merge2 = ctx.createGain();
       dry.connect(merge2); wet.connect(merge2);
@@ -16282,7 +18431,7 @@ function buildChain(ctx, role, dest, trim) {
       node.connect(rm); node.connect(rmDc);
       const rmMix = ctx.createGain(); rm.connect(rmMix); rmDc.connect(rmMix);
       node = rmMix;
-      try { rmLfo.start(); lfos.push(rmLfo); } catch {}
+      try { rmLfo.start(at); lfos.push(rmLfo); } catch {}
       node = chainShaper(ctx, node, 26);
       const ddry = ctx.createGain(); ddry.gain.value = 0.85;
       const dwet = ctx.createGain(); dwet.gain.value = 0.4;
@@ -16301,7 +18450,7 @@ function buildChain(ctx, role, dest, trim) {
       const gLfo = ctx.createOscillator(); gLfo.type = "sine"; gLfo.frequency.value = 0.35;
       const gDepth = ctx.createGain(); gDepth.gain.value = 0.012;
       gLfo.connect(gDepth); gDepth.connect(gdl1.delayTime);
-      try { gLfo.start(); lfos.push(gLfo); } catch {}
+      try { gLfo.start(at); lfos.push(gLfo); } catch {}
       const gdry = ctx.createGain(); gdry.gain.value = 0.6;
       const gch = ctx.createGain(); gch.gain.value = 0.5;
       node.connect(gdry); node.connect(gdl1); gdl1.connect(gch);
@@ -16321,7 +18470,7 @@ function buildChain(ctx, role, dest, trim) {
       const am = ctx.createGain(); am.gain.value = 0;
       const amLfo = ctx.createOscillator(); amLfo.type = "sine"; amLfo.frequency.value = 170;
       amLfo.connect(am.gain);
-      try { amLfo.start(); lfos.push(amLfo); } catch {}
+      try { amLfo.start(at); lfos.push(amLfo); } catch {}
       const adry = ctx.createGain(); adry.gain.value = 0.45;
       node.connect(am); node.connect(adry);
       const amix = ctx.createGain(); am.connect(amix); adry.connect(amix);
@@ -16343,7 +18492,7 @@ function buildChain(ctx, role, dest, trim) {
       const trem = ctx.createGain(); trem.gain.value = 0.85;
       const tDepth = ctx.createGain(); tDepth.gain.value = 0.15;
       vLfo.connect(tDepth); tDepth.connect(trem.gain);
-      try { vLfo.start(); lfos.push(vLfo); } catch {}
+      try { vLfo.start(at); lfos.push(vLfo); } catch {}
       node.connect(vdl); vdl.connect(trem); node = trem;
       break;
     }
@@ -16370,7 +18519,7 @@ function buildChain(ctx, role, dest, trim) {
       const flick = ctx.createOscillator(); flick.type = "sawtooth"; flick.frequency.value = 7.7;
       const fDepth = ctx.createGain(); fDepth.gain.value = 0.12;
       flick.connect(fDepth); fDepth.connect(gate.gain);
-      try { gLfo2.start(); flick.start(); lfos.push(gLfo2, flick); } catch {}
+      try { gLfo2.start(at); flick.start(at); lfos.push(gLfo2, flick); } catch {}
       node.connect(gate); node = gate;
       break;
     }
@@ -16404,7 +18553,7 @@ function buildChain(ctx, role, dest, trim) {
       filt("highpass", 190, 0.8); filt("lowpass", 3900, 0.7); filt("lowpass", 4600, 0.7);
       filt("peaking", 430, 1.8, 5); filt("peaking", 1750, 1.2, 4);
       node = chainShaper(ctx, node, 14);
-      node = addFxNoise(ctx, node, "tube", 0.13, lfos);
+      node = addFxNoise(ctx, node, "tube", 0.13, lfos, at);
       node = connectRoom(ctx, node, "small", 0.95, 0.16);
       break;
     case "oldfilm":
@@ -16412,8 +18561,8 @@ function buildChain(ctx, role, dest, trim) {
       filt("highpass", 240, 0.8); filt("lowpass", 3300, 0.7); filt("lowpass", 4200, 0.7);
       filt("peaking", 1250, 1, 5);
       node = chainShaper(ctx, node, 18);
-      node = addWow(ctx, node, 9, 0.00012, lfos);
-      node = addFxNoise(ctx, node, "film", 0.15, lfos);
+      node = addWow(ctx, node, 9, 0.00012, lfos, at);
+      node = addFxNoise(ctx, node, "film", 0.15, lfos, at);
       node = connectRoom(ctx, node, "small", 0.92, 0.24);
       break;
     case "gramophone":
@@ -16421,20 +18570,20 @@ function buildChain(ctx, role, dest, trim) {
       filt("highpass", 340, 0.9); filt("lowpass", 2900, 0.8); filt("lowpass", 3600, 0.7);
       filt("peaking", 850, 2.6, 6); filt("peaking", 1900, 3, 6);
       node = chainShaper(ctx, node, 12);
-      node = addWow(ctx, node, 0.556, 0.0024, lfos);
-      node = addFxNoise(ctx, node, "crackle", 0.17, lfos);
+      node = addWow(ctx, node, 0.556, 0.0024, lfos, at);
+      node = addFxNoise(ctx, node, "crackle", 0.17, lfos, at);
       break;
     case "intercom":
       // Türsprechanlage: winziger Lautsprecher, quäkig, brummt
       filt("highpass", 480, 1); filt("lowpass", 3000, 0.9);
       filt("peaking", 1050, 3, 8); filt("peaking", 2300, 4, 6);
       node = chainShaper(ctx, node, 34);
-      node = addFxNoise(ctx, node, "hum", 0.12, lfos);
+      node = addFxNoise(ctx, node, "hum", 0.12, lfos, at);
       break;
     case "videocall": {
       // Schlechte Verbindung: grob gerechneter, metallischer Klang mit kurzen Aussetzern — Wörter bleiben verständlich
       filt("highpass", 260); filt("lowpass", 3400, 0.8);
-      if (!_stepCurve) { _stepCurve = new Float32Array(4097); for (let i = 0; i < 4097; i++) _stepCurve[i] = Math.round((i / 2048 - 1) * 22) / 22; }
+      if (!_stepCurve) { _stepCurve = new Float32Array(4097); for (let i = 0; i < 4097; i++) { const x = i / 2048 - 1; _stepCurve[i] = Math.sign(x) * (Math.round(Math.sqrt(Math.abs(x)) * 16) / 16) ** 2; } }
       const pre = ctx.createGain(), steps = ctx.createWaveShaper(), post = ctx.createGain();
       pre.gain.value = 1.4; steps.curve = _stepCurve; post.gain.value = 1 / 1.4;
       node.connect(pre); pre.connect(steps); steps.connect(post);
@@ -16446,7 +18595,7 @@ function buildChain(ctx, role, dest, trim) {
       const dg = ctx.createGain(); dg.gain.value = 0.85;
       const gate = ctx.createGain(); gate.gain.value = 1;
       drop.connect(dg); dg.connect(gate.gain); sum.connect(gate);
-      try { drop.start(); lfos.push(drop); } catch {}
+      try { drop.start(at); lfos.push(drop); } catch {}
       node = gate;
       filt("lowpass", 4300, 0.7); filt("peaking", 2100, 1.6, 3);
       break;
@@ -16483,6 +18632,7 @@ function buildChain(ctx, role, dest, trim) {
       break;
   }
   node.connect(fxOut);
+  (amt > 0 && amt < 1 ? dryPath(ctx, head, FX_LATENCY[role.effect], weg) : head).connect(dryG);
   return input;
 }
 
@@ -16493,7 +18643,12 @@ function effectiveRole(role, line) {
   if (line && line.effect) return { ...role, effect: line.effect };
   return role;
 }
-function effectPitch(effect) {
+/** Abspielrate = Tonhöhe des Effekts; die Stärke zieht sie zur eigenen Stimme zurück (0 = unverändert). */
+function effectPitch(effect, amount) {
+  const r = effectRate(effect);
+  return r === 1 || amount == null ? r : Math.pow(r, Math.max(0, Math.min(1, amount)));
+}
+function effectRate(effect) {
   if (effect === "helium") return 1.35;
   if (effect === "monster") return 0.72;
   if (effect === "titan") return 0.6;
@@ -16529,25 +18684,35 @@ function attachPrompter(videoEl, promptEl, myRoleId) {
   // myRoleId darf eine einzelne Rolle ODER eine Liste sein (Mehrfachrollen)
   const meine = Array.isArray(myRoleId) ? myRoleId : (myRoleId == null ? [] : [myRoleId]);
   promptEl.innerHTML = "";
+  videoEl.ontimeupdate = null;   // sonst laufen die Zeilen der vorigen Szene weiter
   if (!scene?.lines?.length) return;
-  const lines = scene.lines;
-  let lastIdx = -2;
+  const diese = scene, lines = diese.lines;   // „Andere Szene“ leert scene, während das Video noch einmal die Zeit meldet
+  let lastKey = "", lastSek = "";
   videoEl.ontimeupdate = () => {
     const t = videoEl.currentTime;
-    let idx = -1;
-    for (let i = 0; i < lines.length; i++) if (t >= lines[i].t && t < lines[i].end) { idx = i; break; }
-    if (idx === lastIdx) return;
-    lastIdx = idx;
+    // Reden mehrere gleichzeitig: die eigene Zeile, sonst die zuletzt begonnene. Vorher gewann immer die erste —
+    // 112 Zeilen mit anderem Text waren dadurch nie zu lesen
+    let idx = -1, eigen = false;
+    for (let i = 0; i < lines.length; i++) {
+      if (t < lines[i].t || t >= lines[i].end) continue;
+      const mir = lines[i].chars.some(c => meine.includes(c));
+      if (mir || !eigen) { idx = i; eigen = mir; }
+    }
     const cur = idx >= 0 ? lines[idx] : null;
     const next = lines.find(l => l.t > t);
+    const sek = next ? Math.max(0, next.t - t).toFixed(0) : "";
+    if (sek !== lastSek) { lastSek = sek; const s = promptEl.querySelector(".psek"); if (s) s.textContent = sek; }   // „Gleich (3s)“ zählt mit
+    const key = idx + "|" + (next ? next.t : "") + "|" + tt("en", "de");   // Sprachwechsel baut neu
+    if (key === lastKey) return;
+    lastKey = key;
     const mine = !!(cur && cur.chars.some(c => meine.includes(c)));
-    const av = cur && scene.avatars ? scene.avatars[String(cur.chars[0])] : null;
+    const av = cur ? diese.avatars?.[String(cur.chars[0])] : null;
     promptEl.innerHTML =
       (cur ? `<div class="pline ${mine ? "mine" : ""}">
-          ${av ? `<img src="${esc(assetUrl(av))}" alt="" data-mono="${esc(cur.who || "?")}">` : ""}
+          ${av ? `<img src="${esc(av)}" alt="" data-mono="${esc(cur.who || "?")}">` : ""}
           <div class="ptext"><div class="pwho">${esc(cur.who)}${mine ? tt(" — 🎙 YOU!", " — 🎙 DU!") : ""}</div><div class="pcap">${esc(linePrimaryText(cur))}</div>${lineSecondaryText(cur) ? `<div style="font-size:.85rem;color:var(--amber)">${esc(lineSecondaryText(cur))}</div>` : ""}</div>
         </div>` : `<div class="pline"><div class="ptext"><div class="pwho">…</div><div class="pcap" style="color:var(--muted)">${esc(tt("Quiet in the studio", "Ruhe im Studio"))}</div></div></div>`) +
-      (next ? `<div class="pnext">${esc(tt("Next", "Gleich"))} (${Math.max(0, next.t - t).toFixed(0)}s): <b>${esc(next.who)}</b> — ${esc(linePrimaryText(next))}</div>` : "");
+      (next ? `<div class="pnext">${esc(tt("Next", "Gleich"))} (<span class="psek">${sek}</span>s): <b>${esc(next.who)}</b> — ${esc(linePrimaryText(next))}</div>` : "");
   };
 }
 
@@ -16562,45 +18727,58 @@ $("btn-again").onclick = () => {
 $("btn-back").onclick = () => {
   if (!iAmLogicalHost()) return status("play-status", tt("Only the host can change the scene.", "Nur der Host kann die Szene wechseln."), true);
   if (!isHost) { sendHost({ t: "hostCmd", cmd: "backScene" }); return; }
-  SFX.back(); if (packMode) setPackMode(false); scene = null; broadcast({ t: "again" }); resetForNewRound(); $("scene-card").style.display = "none";
+  zurSzenenwahl();
 };
+/** Host: „Andere Szene“ — alle zurück in die Lobby. Die alte Szene muss auch bei den Gästen weg, sonst wählten sie dort noch Rollen. */
+function zurSzenenwahl() {
+  SFX.back();
+  if (packMode) setPackMode(false);
+  clearRoomScene();
+  broadcast({ t: "again" });
+  broadcast({ t: "sceneReset" });
+  resetForNewRound();
+}
 /** Laufende Premiere/Wiederholung anhalten — sonst liefen Bild und Ton nach dem Weiterschalten
  *  des Hosts unsichtbar in Lobby und Kabine weiter. */
 function stopPremPlayback() {
-  premSyncGen++; premStalled = false;
+  premSyncGen++; premStalled = premFilmLaeuft = false; premPauseWish = null;
+  cancelCountdown();
+  releasePremWakeLock();
   playNodes.forEach(n => { try { n.stop(); } catch {} });
   playNodes = [];
   try { $("play-video").pause(); } catch {}
+  if (premCachePending && premRecDurch !== premCacheGen) invalidatePremCache();   // sonst nähme der Recorder in Lobby und Kabine weiter auf
 }
 function resetForNewRound() {
   stopPremPlayback();
   resetTeamRound();
   nextRoundArmed = false;
-  players.forEach(p => {
-    p.ready = false; p.done = 0; p.total = 0; p.prem = false; p.premPct = 0;
-    p.loadPct = 0; p.videoReady = false;
-  });
-  mixItems = []; collected.clear(); collectedOuttakes.clear(); takes = {}; outtakes = []; meineAbgaben = []; outtakesCache = null;
+  // Die Video-Anzeige (loadPct/videoReady) bleibt stehen: bei derselben Szene ist das Video schon da und
+  // niemand meldet es ein zweites Mal — der Start blieb sonst nach „Nochmal“ für immer gesperrt.
+  // Beim Szenenwechsel setzt clearSceneVideoState() sie zurück.
+  players.forEach(p => { p.ready = false; p.done = 0; p.total = 0; p.prem = false; p.premPct = 0; });
+  mixItems = []; takeCache.clear(); collected.clear(); collectedOuttakes.clear(); takes = {}; outtakes = []; meineAbgaben = []; outtakesCache = null;
+  if (isHost) naechsteNr();   // was von eben noch nachkommt, gehört zu keiner Runde mehr
   clearTimeout(outtakesPrecacheTimer); outtakesPrecacheTimer = null; premWatched = false;
-  outtakeAbort = true; outtakesPlaying = false; outtakesQuietJob = false;
+  abortOuttakes(); outtakesPlaying = false; outtakesQuietJob = false;
   outtakesSaveWhenReady = false; outtakesDidSaveBlob = false;
   silenceOuttakesTransBus();
   resolveOuttakesCachePending(null);
-  premOrigOn = true; premOrigUnfilled = []; premOrigMuted = new Set(); premPaused = false;
+  premOrigOn = true; premOrigUnfilled = []; premOrigMuted = new Set(); premPaused = premPauseAndere = false;
   resetPremPlayerGains();
   invalidatePremCache();
   clearSceneCaches();
-  pendingPhaseRestore = null;
+  if (pendingPhaseRestore) { pendingPhaseRestore = null; wvBannerAus(); }   // sonst blieb „Hole Video vom Host …“ für immer stehen
   finalTracksData = null; premiereLocked = false; pendingPremGo = false; redoMode = null;
+  pendingGoLines = false; pendingGoRealtime = false;   // ein altes Startsignal gilt nicht für die neue Runde
   // Booth-Anzeige und Vorhören nicht im Hintergrund weiterlaufen lassen
   try { cancelAnimationFrame(vizRAF); vizRAF = null; } catch {}
-  try { if (origSrc) { origSrc.stop(); origSrc = null; } } catch {}
-  try { if (previewSrc) { previewSrc.stop(); previewSrc = null; } } catch {}
-  try { stopFxPreview(); } catch {}
+  stopBoothSound();
   try { if (audioCtx && audioCtx.state === "suspended") audioCtx.resume(); } catch {}
   const pop = $("prem-orig-panel"); if (pop) pop.style.display = "none";
   updatePremPauseBtn();
-  pendingRate = false; rateSent = false; allRatings.clear(); myStars = {}; myBuddy = null;
+  pendingRate = false; rateSent = false; myStars = {}; myBuddy = null;
+  clearShow(); stopFinalShow();
   exitCinemaMode();
   const c = $("cinema-curtains"); if (c) c.classList.remove("show", "open");
   $("rate-card").style.display = "none";
@@ -16609,8 +18787,13 @@ function resetForNewRound() {
   $("btn-rate-submit").disabled = true;
   $("btn-next-round").style.display = "none";
   updateOuttakesBtn();
-  if (isHost) { ttt = { p: [], board: Array(9).fill(null), turn: 0, winner: null }; broadcast({ t: "tttState", ttt }); renderTTT(); }
+  arenaFreeSeats();
   show("scr-lobby");
+  syncForceMixBtn();   // der Notausgang der letzten Runde stand sonst schon wieder da
   if (isHost) broadcastState(); else { renderPlayers(); renderRoles(); }
-  status("lobby-status", tt("New round — hit “I’m ready” again when you want to go.", "Neue Runde — wieder „Bin bereit“ drücken, wenn's losgehen soll."));
+  if (scene && !iAmLogicalHost()) zeigeSceneCard();
+  renderPackUi();
+  status("lobby-status", match.mode === "duell" || match.mode === "team"
+    ? tt("🏠 Back in the lobby!", "🏠 Zurück in der Lobby!")
+    : tt("New round — hit “I’m ready” again when you want to go.", "Neue Runde — wieder „Bin bereit“ drücken, wenn's losgehen soll."));
 }

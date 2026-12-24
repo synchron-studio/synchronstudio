@@ -80,3 +80,32 @@ test('a broken download resumes where it stopped (Range) instead of starting ove
   assert.deepEqual(new Uint8Array(await blob.arrayBuffer()), data);
   assert.deepEqual(ranges, ['', 'bytes=3-']);
 });
+
+test('a download survives several seconds without network and only gives up when nothing moves anymore', async t => {
+  const data = new Uint8Array(12).map((_, i) => i);
+  let calls = 0, offline = 0;
+  const drop = (from, n) => new Response(new ReadableStream({ start(c) { c.enqueue(data.slice(from, from + n)); setTimeout(() => c.error(new TypeError('network')), 3); } }),
+    { status: from ? 206 : 200, headers: from ? { 'content-range': `bytes ${from}-11/12` } : { 'content-length': '12' } });
+  t.mock.method(global, 'fetch', async (url, opts) => {
+    calls++;
+    const from = Number(/bytes=(\d+)-/.exec(opts.headers?.Range || 'bytes=0-')[1]);
+    if (from === 3 && offline < 3) { offline++; throw new TypeError('Failed to fetch'); }   // kein Netz
+    return drop(from, 3);                                                                  // wackelt alle 3 Bytes
+  });
+  const blob = await downloadBlob('test', { resumeWaits: [0, 5, 5, 5] });
+  assert.deepEqual(new Uint8Array(await blob.arrayBuffer()), data, 'complete, although the last connection also ended badly');
+  assert.equal(offline, 3);
+  calls = 0; offline = -100;
+  await assert.rejects(downloadBlob('test', { resumeWaits: [0, 2, 2] }), /fetch/);
+  assert.equal(calls, 4, 'first try, then three resumes without any progress');
+});
+test('compressed text files are restarted instead of resumed', async t => {
+  const ranges = [];
+  t.mock.method(global, 'fetch', async (url, opts) => {
+    ranges.push(opts.headers?.Range || '');
+    if (ranges.length === 1) return new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array([123])); setTimeout(() => c.error(new TypeError('network')), 3); } }));
+    return new Response('{"a":1}');
+  });
+  const blob = await downloadBlob('x.json', { type: 'application/json', resumeWaits: [0] });
+  assert.equal(await blob.text(), '{"a":1}'); assert.deepEqual(ranges, ['', '']);
+});

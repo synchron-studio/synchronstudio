@@ -60,10 +60,16 @@ export async function toPngBlob(blob: Blob, max = 256): Promise<Blob | null> {
   }
 }
 
+/** Kann der Browser dieses Bild anzeigen? (HEIC mit .jpg-Namen, beschädigte Dateien: nein) */
+export function isReadableImage(blob: Blob): Promise<boolean> {
+  const url = URL.createObjectURL(blob);
+  return loadImage(url).then(() => true, () => false).finally(() => URL.revokeObjectURL(url));
+}
+
 /** Bild-Datei verkleinern und als data:-URL liefern (für das Speichern im Projekt). */
 export async function fileToSmallDataUrl(file: Blob, max = 512): Promise<string> {
-  const png = await toPngBlob(file, max);
-  const source = png || file;
+  const source = (await isReadableImage(file)) ? await toPngBlob(file, max) : null;
+  if (!source) throw new Error('Unreadable picture');   // vorher landete die Originaldatei (viele MB) im Projektspeicher
   return await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result || ''));

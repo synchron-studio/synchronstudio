@@ -252,6 +252,11 @@
       "cin.voice": "Voices",
       "cin.music": "Music",
       "cin.vol": "Volume",
+      "aria.lang": "Language",
+      "aria.strength": "Strength",
+      "aria.shift": "Shift take",
+      "aria.video": "Video volume",
+      "aria.orig": "Original volume",
 
       "ot.h2": "🎬 Outtakes reel",
       "ot.sub": "Takes that didn’t make the premiere.",
@@ -511,6 +516,11 @@
       "cin.voice": "Stimmen",
       "cin.music": "Musik",
       "cin.vol": "Lautstärke",
+      "aria.lang": "Sprache",
+      "aria.strength": "Stärke",
+      "aria.shift": "Take verschieben",
+      "aria.video": "Video-Lautstärke",
+      "aria.orig": "Lautstärke Original",
 
       "ot.h2": "🎬 Outtakes-Reel",
       "ot.sub": "Takes, die's nicht in die Premiere geschafft haben.",
@@ -541,14 +551,25 @@
     return getLang() === "de" ? de : en;
   }
 
+  // Steht im Element noch ein Text aus dem Wörterbuch? Laufende Anzeigen („Du bist: Gojo“, „Finale zeigen!“,
+  // „Mikro blockiert“) ersetzte ein Sprachwechsel früher durch den Standardtext.
+  const plain = (x) => x;
+  const normHtml = (x) => { const d = document.createElement("div"); d.innerHTML = x; return d.innerHTML; };
+  function isDefaultText(el, key, cur, norm) {
+    if (el.__i18nSet === undefined || el.__i18nSet === cur) return true;
+    return [I18N.en[key], I18N.de[key]].some((x) => x != null && norm(x) === cur);
+  }
   function applyDomI18n() {
     document.querySelectorAll("[data-i18n]").forEach((el) => {
       const key = el.getAttribute("data-i18n");
-      if (key) el.textContent = t(key);
+      if (!key || !isDefaultText(el, key, el.textContent, plain)) return;
+      el.textContent = el.__i18nSet = t(key);
     });
     document.querySelectorAll("[data-i18n-html]").forEach((el) => {
       const key = el.getAttribute("data-i18n-html");
-      if (key) el.innerHTML = t(key);
+      if (!key || !isDefaultText(el, key, el.innerHTML, normHtml)) return;
+      el.innerHTML = t(key);
+      el.__i18nSet = el.innerHTML;
     });
     document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
       const key = el.getAttribute("data-i18n-placeholder");
